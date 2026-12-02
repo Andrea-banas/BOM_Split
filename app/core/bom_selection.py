@@ -1,13 +1,11 @@
 """Výběr skupin kořenových sestav z načteného Oracle BOM."""
 
-import re
 from dataclasses import dataclass
 from itertools import chain
 from typing import Sequence
 
 from .bom_import import BomImport
-
-_ITEM_PREFIX = re.compile(r"^[\s-]+")
+from .item_normalization import normalize_item
 
 
 class BomSelectionError(ValueError):
@@ -22,7 +20,7 @@ class AssemblyGroup:
     root_items: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        keys = tuple(_ITEM_PREFIX.sub("", item) for item in self.root_items)
+        keys = tuple(normalize_item(item) for item in self.root_items)
         if not keys or any(not key for key in keys):
             raise BomSelectionError(f"Řádek zadání {self.line_number}: chybí Item kořene.")
         seen: set[str] = set()
@@ -47,7 +45,7 @@ def parse_assembly_groups(text: str) -> tuple[AssemblyGroup, ...]:
     if not text.strip():
         raise BomSelectionError("Zadání je prázdné. Zadejte alespoň jeden kořenový Item.")
     return tuple(
-        AssemblyGroup(line_number, tuple(_ITEM_PREFIX.sub("", item) for item in line.split(",")))
+        AssemblyGroup(line_number, tuple(normalize_item(item) for item in line.split(",")))
         for line_number, line in enumerate(text.splitlines(), start=1)
     )
 
@@ -60,11 +58,11 @@ def _index_root_ranges(bom: BomImport) -> dict[str, list[range]]:
             continue
         # Level 0 i Level 1 uzavírají předchozí podstrom.
         if start is not None:
-            key = _ITEM_PREFIX.sub("", bom.rows[start].item)
+            key = normalize_item(bom.rows[start].item)
             ranges.setdefault(key, []).append(range(start, index))
         start = index if row.level == 1 else None
     if start is not None:
-        key = _ITEM_PREFIX.sub("", bom.rows[start].item)
+        key = normalize_item(bom.rows[start].item)
         ranges.setdefault(key, []).append(range(start, len(bom.rows)))
     return ranges
 
@@ -82,7 +80,7 @@ def select_assembly_groups(
     for group in groups:
         selected: list[range] = []
         for item in group.root_items:
-            matches = root_ranges.get(_ITEM_PREFIX.sub("", item))
+            matches = root_ranges.get(normalize_item(item))
             if not matches:
                 errors.append(f"Řádek zadání {group.line_number}: kořen {item!r} mezi Level=1 chybí.")
             elif len(matches) > 1:

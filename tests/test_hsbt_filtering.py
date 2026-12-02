@@ -17,6 +17,28 @@ def row(line: int, level: int, item: str, *, documentation: bool = False) -> Bom
 
 
 class TestHsbtFiltering(unittest.TestCase):
+    def test_normalizes_hsbt_prefix_without_changing_original_items_or_boundaries(self) -> None:
+        rows = (
+            row(2, 1, "A"),
+            row(3, 2, f" \t-  --{HSBT}", documentation=True),
+            row(4, 3, "DOC-CHILD", documentation=True),
+            row(5, 4, "DESCENDANT"),
+            row(6, 2, f"--{HSBT}-OTHER"),
+            row(7, 3, "SIBLING-CHILD"),
+            row(8, 2, f" -{HSBT} "),
+            row(9, 2, f"--{HSBT}"),
+            row(10, 3, "SECOND-DESCENDANT"),
+            row(11, 2, "SIBLING"),
+        )
+        original, = select_assembly_groups(BomImport(HEADERS, (), rows), parse_assembly_groups("A"))
+        result = filter_hsbt(original, filter_documentation(original))
+        self.assertEqual(result.filtered_group.bom.rows, (rows[0], *rows[4:7], rows[9]))
+        self.assertEqual(tuple(entry.row.line_number for entry in result.removed_hsbt_rows), (3, 4, 5, 9, 10))
+        self.assertEqual(tuple(entry.row.line_number for entry in result.removed_documentation_rows), (3, 4))
+        self.assertIs(result.removed_hsbt_rows[0].row, rows[1])
+        self.assertEqual(result.removed_hsbt_rows[0].row.item, f" \t-  --{HSBT}")
+        self.assertEqual(original.bom.rows, rows)
+
     def test_removes_deep_descendants_and_preserves_same_item_outside(self) -> None:
         rows = (
             row(2, 1, "A"),

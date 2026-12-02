@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from .bom_filtering import BomFilteringResult, RemovedRow
 from .bom_import import BomRow
 from .bom_selection import SelectedAssemblyGroup
+from .item_normalization import normalize_item
 
 _HSBT_ITEM = "HSBT456401R0001"
 
@@ -31,7 +32,7 @@ def filter_hsbt(
             active_roots.clear()
         while active_roots and row.level <= active_roots[-1].level:
             active_roots.pop()
-        if row.item == _HSBT_ITEM:
+        if normalize_item(row.item) == _HSBT_ITEM:
             active_roots.append(row)
         if active_roots:
             root = active_roots[-1]
