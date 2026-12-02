@@ -1,0 +1,208 @@
+"""Export jedné ověřené skupiny Oracle BOM do osmilistového XLSX."""
+
+import math
+import os
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Iterable
+
+from openpyxl import Workbook
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+
+from .bom_aggregation import AggregatedItem, BomAggregationResult, aggregate_bom
+from .bom_filtering import filter_documentation
+from .bom_import import BomRow, import_bom
+from .bom_selection import SelectedAssemblyGroup, parse_assembly_groups, select_assembly_groups
+from .bom_split import BomSplitResult, split_bom
+from .hsbt_filtering import filter_hsbt
+from .item_normalization import normalize_item
+from .sourcing_lookup import SourcingRecord, lookup_sourcing
+
+_SUMMARY_HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
+_NUMBER_FORMAT = "0.###############"
+_UNSAFE_FILENAME = re.compile(r"[^\w.-]+")
+
+
+class BomExportError(ValueError):
+    """Výstupní sešit nelze bezpečně vytvořit."""
+
+
+@dataclass(frozen=True)
+class ExcelPrecisionWarning:
+    sheet: str
+    cell: str
+    value: Decimal
+
+
+@dataclass(frozen=True)
+class BomExportResult:
+    path: Path
+    precision_warnings: tuple[ExcelPrecisionWarning, ...]
+
+
+def _output_name(group: SelectedAssemblyGroup) -> str:
+    parts = tuple(
+        _UNSAFE_FILENAME.sub("_", normalize_item(item)).strip("._")
+        for item in group.group.root_items
+    )
+    name = f"BOM_Sourcing_Split_{'_'.join(parts)}_rev.A00.xlsx"
+    if not all(parts) or len(name.encode("utf-8")) > 240:
+        raise BomExportError(f"Skupina {group.group.line_number}: kořeny netvoří bezpečný název souboru.")
+    return name
+
+
+def _split_headers(headers: tuple[str, ...]) -> tuple[str, ...]:
+    bases = tuple(header if header.strip() else f"Blank_{index}" for index, header in enumerate(headers, 1))
+    reserved = {base.casefold() for base in bases}
+    used: set[str] = set()
+    result: list[str] = []
+    for base in bases:
+        name = base
+        suffix = 2
+        while name.casefold() in used or (name != base and name.casefold() in reserved):
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used.add(name.casefold())
+        result.append(name)
+    return tuple(result)
+
+
+def _append_row(
+    sheet: Worksheet, row_number: int, values: Iterable[str | Decimal], warnings: list[ExcelPrecisionWarning]
+) -> None:
+    for column, value in enumerate(values, start=1):
+        cell = sheet.cell(row_number, column)
+        if isinstance(value, Decimal):
+            number = float(value)
+            if not math.isfinite(number):
+                raise BomExportError(f"{sheet.title}!{cell.coordinate}: hodnota je mimo číselný rozsah XLSX.")
+            if Decimal(format(number, ".15g")) != value or Decimal(str(number)) != value:
+                warnings.append(ExcelPrecisionWarning(sheet.title, cell.coordinate, value))
+            cell.value = number
+            cell.number_format = _NUMBER_FORMAT
+        else:
+            if len(value) > 32767:
+                raise BomExportError(f"{sheet.title}!{cell.coordinate}: text je delší než kapacita buňky XLSX.")
+            cell.value = value
+            # Text z Oracle včetně Item nebo hodnot začínajících '=' zůstane textem.
+            cell.data_type = "s"
+
+
+def _finish_sheet(sheet: Worksheet) -> None:
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    for index, cells in enumerate(sheet.columns, 1):
+        width = max((len(str(cell.value)) for cell in cells if cell.value is not None), default=0)
+        sheet.column_dimensions[get_column_letter(index)].width = min(45, max(12, width + 2))
+
+
+def _summary_sheet(
+    sheet: Worksheet,
+    items: tuple[AggregatedItem, ...],
+    warnings: list[ExcelPrecisionWarning],
+    *,
+    with_cost_headers: bool = False,
+) -> None:
+    headers = (*_SUMMARY_HEADERS, "Unit Cost", "Total Cost") if with_cost_headers else _SUMMARY_HEADERS
+    _append_row(sheet, 1, headers, warnings)
+    for row_number, item in enumerate(items, start=2):
+        _append_row(
+            sheet, row_number, (item.item, item.description, item.type, item.total, item.material_type, item.sourcing),
+            warnings,
+        )
+    _finish_sheet(sheet)
+
+
+def _raw_sheet(
+    sheet: Worksheet,
+    headers: tuple[str, ...],
+    rows: Iterable[BomRow],
+    warnings: list[ExcelPrecisionWarning],
+    *,
+    normalize: bool = False,
+) -> None:
+    _append_row(sheet, 1, _split_headers(headers) if normalize else headers, warnings)
+    for row_number, row in enumerate(rows, start=2):
+        values: list[str | Decimal] = list(row.values)
+        if normalize:
+            values[1] = normalize_item(row.item)
+        # Číselné hodnoty čteme z fyzických sloupců O a R přes výsledek importu.
+        values[14] = row.quantity
+        values[17] = row.extended_quantity
+        _append_row(sheet, row_number, values, warnings)
+    _finish_sheet(sheet)
+
+
+def _save_workbook(
+    path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult
+) -> tuple[ExcelPrecisionWarning, ...]:
+    warnings: list[ExcelPrecisionWarning] = []
+    workbook = Workbook()
+    try:
+        workbook.remove(workbook.active)
+        for category in aggregation.categories:
+            _summary_sheet(workbook.create_sheet(category.name), category.items, warnings)
+        _summary_sheet(workbook.create_sheet("Sourcing"), aggregation.sourcing_items, warnings, with_cost_headers=True)
+        _raw_sheet(workbook.create_sheet("BOMs"), group.bom.headers, group.bom.rows, warnings)
+        _raw_sheet(
+            workbook.create_sheet("BOMs_Split"), group.bom.headers, (entry.row for entry in split.kept_rows),
+            warnings, normalize=True,
+        )
+        workbook.save(path)
+    finally:
+        workbook.close()
+    return tuple(warnings)
+
+
+def export_bom_workbooks(
+    tsv_path: str | Path,
+    groups_text: str,
+    sourcing_records: Iterable[SourcingRecord],
+    output_directory: str | Path,
+    *,
+    overwrite: bool = False,
+) -> tuple[BomExportResult, ...]:
+    """Ověří všechny skupiny a uloží jeden XLSX pro každý řádek zadání."""
+    bom = import_bom(tsv_path)
+    groups = select_assembly_groups(bom, parse_assembly_groups(groups_text))
+    records = tuple(sourcing_records)
+    directory = Path(output_directory)
+    names: set[str] = set()
+    prepared: list[tuple[Path, SelectedAssemblyGroup, BomSplitResult, BomAggregationResult]] = []
+    for group in groups:
+        name = _output_name(group)
+        target = directory / name
+        if name.casefold() in names:
+            raise BomExportError(f"Kolize názvu výstupního souboru: {name}")
+        names.add(name.casefold())
+        if not overwrite and (target.exists() or target.is_symlink()):
+            raise FileExistsError(f"Výstupní soubor již existuje: {target}")
+        filtered = filter_hsbt(group, filter_documentation(group))
+        split = split_bom(group, lookup_sourcing(filtered, records))
+        prepared.append((target, group, split, aggregate_bom(split)))
+
+    directory.mkdir(parents=True, exist_ok=True)
+    results: list[BomExportResult] = []
+    with TemporaryDirectory(prefix=".bom-export-", dir=directory) as staging:
+        # Nejdřív se zapíšou všechny sešity. Zveřejní se až jako hotové soubory.
+        for target, group, split, aggregation in prepared:
+            warnings = _save_workbook(Path(staging) / target.name, group, split, aggregation)
+            results.append(BomExportResult(target, warnings))
+        for result in results:
+            source = Path(staging) / result.path.name
+            if overwrite:
+                os.replace(source, result.path)
+            elif os.name == "nt":
+                # Windows rename selže, pokud mezitím vznikl cílový soubor.
+                os.rename(source, result.path)
+            else:
+                # Na POSIXu zabrání přepsání existujícího cíle pevný odkaz.
+                os.link(source, result.path)
+    return tuple(results)
