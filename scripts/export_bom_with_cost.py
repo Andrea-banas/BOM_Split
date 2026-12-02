@@ -32,13 +32,17 @@ def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExpo
             else:
                 os.link(entry.path, result.path)
             published.append((result.path, staged_stat))
-    except OSError:
+    except OSError as publish_error:
         for path, staged_stat in reversed(published):
             try:
-                if os.path.samestat(path.lstat(), staged_stat):
+                current = path.lstat()
+                # Stejná cesta může od zveřejnění patřit jinému souboru.
+                if (current.st_dev, current.st_ino) == (staged_stat.st_dev, staged_stat.st_ino):
                     path.unlink()
             except FileNotFoundError:
                 continue
+            except OSError as cleanup_error:
+                publish_error.add_note(f"Úklid {path}: {cleanup_error}")
         raise
     return results
 
@@ -60,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         output = args.output.resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         # Dočasná složka je vedle výstupu, aby finální přesun proběhl na stejném svazku.
-        with TemporaryDirectory(prefix=".bom-split-cost-", dir=output.parent) as temp:
+        with TemporaryDirectory(prefix=".bom-split-cost-", dir=output.parent, ignore_cleanup_errors=True) as temp:
             split_workbooks = export_bom_workbooks(args.tsv, args.groups, sourcing.records, temp)
             staged: list[BomExportResult] = []
             for split in split_workbooks:
@@ -71,6 +75,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             SyntaxError, KeyError) as error:
         message = str(error) or "Vstup obsahuje znak, který nelze zapsat do XLSX."
         print(f"Chyba exportu BOM Split + COST: {message}", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(f"Upozornění: {note}", file=sys.stderr)
         return 1
 
     for result in results:

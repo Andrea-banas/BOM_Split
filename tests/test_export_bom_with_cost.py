@@ -1,10 +1,14 @@
 import csv
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
+
+from app.core.bom_export import BomExportResult
+from scripts.export_bom_with_cost import _publish
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHEETS = (
@@ -111,3 +115,57 @@ def test_existing_final_workbook_blocks_publication_without_overwriting(tmp_path
     assert "Výstupní soubor již existuje" in result.stderr and existing.name in result.stderr
     assert tuple(output.iterdir()) == (existing,)
     assert existing.read_bytes() == b"existing output"
+
+
+@pytest.mark.parametrize("failure", ["collision", "replaced", "cleanup"])
+def test_second_publication_failure_rolls_back_only_owned_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    output = tmp_path / "output"
+    output.mkdir()
+    unrelated = output / "preexisting.xlsx"
+    unrelated.write_bytes(b"preexisting")
+    first, second = (staging / final_name(item) for item in ("0007", "0008"))
+    for path in (first, second):
+        path.write_bytes(b"new export")
+    first_target, second_target = (output / path.name for path in (first, second))
+    replacement = tmp_path / "replacement.xlsx"
+    replacement.write_bytes(b"replacement")
+    publish_error = FileExistsError("Druhý výstup nelze zveřejnit.")
+    operation = "rename" if os.name == "nt" else "link"
+    publish_file = getattr(os, operation)
+
+    def fail_second(source: Path, target: Path) -> None:
+        if target == second_target:
+            target.write_bytes(b"concurrent output")
+            if failure == "replaced":
+                replacement.replace(first_target)
+            raise publish_error
+        publish_file(source, target)
+
+    monkeypatch.setattr(os, operation, fail_second)
+    if failure == "cleanup":
+        unlink = Path.unlink
+
+        def fail_rollback(path: Path, *args: object, **kwargs: object) -> None:
+            if path == first_target:
+                raise PermissionError("Výstup je zamčený.")
+            unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", fail_rollback)
+
+    with pytest.raises(FileExistsError) as caught:
+        _publish((BomExportResult(first, ()), BomExportResult(second, ())), output)
+
+    assert caught.value is publish_error
+    assert unrelated.read_bytes() == b"preexisting"
+    assert second_target.read_bytes() == b"concurrent output"
+    if failure == "collision":
+        assert not first_target.exists()
+    elif failure == "replaced":
+        assert first_target.read_bytes() == b"replacement"
+    else:
+        assert first_target.read_bytes() == b"new export"
+        assert any("Výstup je zamčený" in note for note in caught.value.__notes__)
