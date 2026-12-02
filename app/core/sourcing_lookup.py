@@ -96,13 +96,17 @@ class SourcingValidationError(ValueError):
 def lookup_sourcing(
     filtered: HsbtFilteringResult, records: Iterable[SourcingRecord]
 ) -> SourcingLookupResult:
-    """Ověří sourcing a vrátí nalezené řádky i položky k doplnění."""
+    """Ověří sourcing pro očištěný BOM a vrátí řádky i položky k doplnění."""
+    bom_rows = filtered.filtered_group.bom.rows
+    used_keys = {_ITEM_PREFIX.sub("", row.item) for row in bom_rows}
     record_positions: dict[str, list[int]] = {}
     valid_values: dict[str, tuple[str, str]] = {}
     errors: list[str] = []
     for position, record in enumerate(records, start=1):
         # Stejný klíč na obou stranách odhalí i duplicity vzniklé oříznutím.
         key = _ITEM_PREFIX.sub("", record.item)
+        if key not in used_keys:
+            continue
         record_positions.setdefault(key, []).append(position)
         label = f"Sourcingový záznam {position}, Item {record.item!r}"
         sourcing = record.sourcing
@@ -126,7 +130,7 @@ def lookup_sourcing(
 
     missing: dict[str, list[BomRow]] = {}
     found: list[SourcedRow] = []
-    for row in filtered.filtered_group.bom.rows:
+    for row in bom_rows:
         key = _ITEM_PREFIX.sub("", row.item)
         values = valid_values.get(key)
         if values is not None:

@@ -94,14 +94,23 @@ class TestSourcingLookup(unittest.TestCase):
         with self.assertRaises(SourcingValidationError) as caught:
             lookup_sourcing(filtered, records)
         errors = caught.exception.record_errors
-        self.assertEqual(len(errors), 6)
+        self.assertEqual(len(errors), 5)
         self.assertTrue(any("záznam 2" in error and "chybí Sourcing" in error for error in errors))
         self.assertTrue(any("záznam 2" in error and "chybí Material type" in error for error in errors))
         self.assertTrue(any("nepovolený Sourcing 'Buy America '" in error for error in errors))
         self.assertTrue(any("záznam 3" in error and "chybí Material type" in error for error in errors))
-        self.assertTrue(any("záznam 4" in error and "chybí Sourcing" in error for error in errors))
         self.assertTrue(any("Duplicitní Item 'BAD'" in error for error in errors))
         self.assertEqual(caught.exception.missing_items, (MissingSourcingItem("MISSING", (missing,)),))
+
+    def test_incomplete_unused_record_is_validated_when_item_is_used(self) -> None:
+        incomplete = SourcingRecord("0007", material_type="Metal")
+        records = (record("ROOT"), incomplete)
+        result = lookup_sourcing(filtered_bom(), records)
+        self.assertTrue(result.ready_for_split_export)
+        self.assertEqual(tuple(entry.row.item for entry in result.found_rows), ("ROOT",))
+
+        with self.assertRaisesRegex(SourcingValidationError, r"Item '0007': chybí Sourcing"):
+            lookup_sourcing(filtered_bom(row(5, 2, " -0007")), records)
 
     def test_incomplete_matching_record_raises_validation_error(self) -> None:
         filtered = filtered_bom(row(5, 2, " -0007"))
@@ -125,7 +134,13 @@ class TestSourcingLookup(unittest.TestCase):
             second,
         )
         original_rows = filtered.filtered_group.bom.rows
-        records = (record("ROOT"), record("X", "Assemble Secheron"))
+        records = (
+            record("ROOT"),
+            record("X", "Assemble Secheron"),
+            SourcingRecord("DOC"),
+            SourcingRecord("HSBT-CHILD", sourcing="Invalid"),
+            SourcingRecord(" -HSBT-CHILD"),
+        )
         result = lookup_sourcing(filtered, iter(records)).found_rows
         self.assertEqual(tuple(entry.row.line_number for entry in result), (2, 10, 18))
         self.assertEqual(tuple(entry.row.item for entry in result), ("ROOT", "X", "X"))
