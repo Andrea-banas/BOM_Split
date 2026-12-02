@@ -1,14 +1,36 @@
-# Do Gitu patří pouze výslovně uvedené soubory projektu.
-# Nové zdrojové soubory přidejte do seznamu po kontrole jejich obsahu.
-*
-!/.gitignore
-!/README.md
-!/requirements.txt
-!/.env.example
-!/app/
-!/app/__init__.py
-!/app/core/
-!/app/core/__init__.py
-!/app/core/bom_import.py
-!/tests/
-!/tests/test_bom_import.py
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Flask a lokální přihlašovací údaje
+/instance/
+.env
+.env.*
+!.env.example
+.flaskenv
+.secrets/
+secrets.local.*
+credentials.local.*
+passwords.local.*
+passwords.txt
+
+# SQLite a doprovodné soubory
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+
+# Systémové a dočasné soubory
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.temp
+*.swp
+*~
+~$*
