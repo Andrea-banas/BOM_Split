@@ -1,0 +1,1 @@
+"""Aplikace BOM Split + COST."""

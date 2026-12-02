@@ -1,0 +1,14 @@
+# Do Gitu patří pouze výslovně uvedené soubory projektu.
+# Nové zdrojové soubory přidejte do seznamu po kontrole jejich obsahu.
+*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/.env.example
+!/app/
+!/app/__init__.py
+!/app/core/
+!/app/core/__init__.py
+!/app/core/bom_import.py
+!/tests/
+!/tests/test_bom_import.py

@@ -1,0 +1,1 @@
+"""Výpočtové jádro použitelné samostatně."""
