@@ -1,0 +1,184 @@
+"""Doplnění Oracle cen do nového sešitu BOM Split COST."""
+
+import csv
+import math
+import os
+from copy import copy
+from dataclasses import dataclass
+from decimal import Decimal
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Iterable, Mapping
+
+from openpyxl import load_workbook
+from openpyxl.utils.cell import get_column_letter, range_boundaries
+from openpyxl.worksheet.table import TableColumn
+from openpyxl.worksheet.worksheet import Worksheet
+
+from .bom_export import ExcelPrecisionWarning, _NUMBER_FORMAT
+from .bom_import import _decode
+from .cost_lookup import lookup_unit_costs
+from .item_normalization import normalize_item
+from .sourcing_import import _item_text
+
+_HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
+_COST_HEADERS = ("Unit cost", "Total cost")
+_METADATA_HEADERS = {
+    "měna": {
+        "currency", "currency code", "cost currency", "unit cost currency", "price currency",
+        "cost currency code", "unit cost currency code", "price currency code",
+    },
+    "cenová jednotka": {
+        "price unit", "price uom", "cost unit", "cost uom", "unit cost uom", "unit cost unit",
+        "price unit of measure", "cost unit of measure", "unit cost unit of measure",
+        "pricing unit", "pricing uom", "pricing unit of measure",
+    },
+}
+
+
+class CostExportError(ValueError):
+    """Sešit nelze bezpečně ocenit."""
+
+
+@dataclass(frozen=True)
+class CostExportResult:
+    path: Path
+    precision_warnings: tuple[ExcelPrecisionWarning, ...]
+
+
+def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decimal | None]) -> None:
+    # Jednotka běžného BOM množství sama o sobě neurčuje jednotku ceny.
+    seen: dict[tuple[str, str], tuple[str, str, Path]] = {}
+    for path in paths:
+        with StringIO(_decode(path.read_bytes()), newline="") as stream:
+            reader = csv.reader(stream, delimiter="\t", strict=True)
+            headers = [name.strip().casefold() for name in next(reader)]
+            cost_column = headers.index("unit cost")
+            columns = [
+                (index, kind)
+                for index, name in enumerate(headers)
+                for kind, names in _METADATA_HEADERS.items()
+                if name in names
+            ]
+            if not columns:
+                continue
+            for cells in reader:
+                if len(cells) <= max(1, cost_column) or not cells[cost_column].strip():
+                    continue
+                item = normalize_item(cells[1])
+                if prices.get(item) is None:
+                    continue
+                for column, kind in columns:
+                    value = cells[column].strip() if column < len(cells) else ""
+                    if not value:
+                        continue
+                    key = (item, kind)
+                    previous_key, previous_value, previous_path = seen.setdefault(
+                        key, (value.casefold(), value, path)
+                    )
+                    if previous_key != value.casefold():
+                        raise CostExportError(
+                            f"Item {item!r}: konfliktní {kind} {previous_value!r} ({previous_path.name}) "
+                            f"a {value!r} ({path.name})."
+                        )
+
+
+def _extend_cost_columns(sheet: Worksheet) -> None:
+    for column, title in enumerate(_COST_HEADERS, start=7):
+        header = sheet.cell(1, column)
+        if not header.has_style:
+            header._style = copy(sheet["F1"]._style)
+        header.value = title
+        letter = get_column_letter(column)
+        dimension = sheet.column_dimensions[letter]
+        dimension.width = max(dimension.width, 18)
+
+    if sheet.auto_filter.ref:
+        left, top, right, bottom = range_boundaries(sheet.auto_filter.ref)
+        if left == top == 1 and 6 <= right < 8:
+            sheet.auto_filter.ref = f"A1:H{bottom}"
+
+    for table in sheet.tables.values():
+        left, top, right, bottom = range_boundaries(table.ref)
+        if left != 1 or top != 1 or right < 6:
+            continue
+        # Zachovej rozsah řádků tabulky i případný souhrnný řádek mimo filtr.
+        if right < 8:
+            table.ref = f"A1:H{bottom}"
+        if table.autoFilter is not None and table.autoFilter.ref:
+            filter_left, filter_top, filter_right, filter_bottom = range_boundaries(table.autoFilter.ref)
+            if filter_right < 8:
+                table.autoFilter.ref = f"{get_column_letter(filter_left)}{filter_top}:H{filter_bottom}"
+        next_id = max(column.id for column in table.tableColumns) + 1
+        for index, title in enumerate(_COST_HEADERS, start=6):
+            if index >= len(table.tableColumns):
+                table.tableColumns.append(TableColumn(id=next_id, name=title))
+                next_id += 1
+            else:
+                column = table.tableColumns[index]
+                column.name = title
+                column.calculatedColumnFormula = None
+
+
+def export_cost_workbook(
+    xlsx_path: str | Path, tsv_paths: str | Path | Iterable[str | Path]
+) -> CostExportResult:
+    """Vytvoří nový sešit se suffixem _COST vedle původního XLSX."""
+    source = Path(xlsx_path)
+    if source.suffix.lower() != ".xlsx" or not source.name.startswith("BOM_Sourcing_Split_"):
+        raise CostExportError("Očekává se soubor BOM_Sourcing_Split_*.xlsx.")
+    target = source.with_name(f"{source.stem}_COST.xlsx")
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f"Výstupní soubor již existuje: {target}")
+    paths = (Path(tsv_paths),) if isinstance(tsv_paths, (str, Path)) else tuple(map(Path, tsv_paths))
+    if not paths:
+        raise CostExportError("Zadejte alespoň jeden Oracle TSV se sloupcem Unit Cost.")
+
+    warnings: list[ExcelPrecisionWarning] = []
+    with source.open("rb") as stream:
+        book = load_workbook(stream)
+        try:
+            if "Sourcing" not in {sheet.title for sheet in book.worksheets}:
+                raise CostExportError("Chybí list Sourcing.")
+            sheet = book["Sourcing"]
+            if tuple(sheet.cell(1, col).value for col in range(1, 7)) != _HEADERS:
+                raise CostExportError("List Sourcing má neplatnou hlavičku v A1:F1.")
+
+            items = {
+                cell.row: item
+                for (cell,) in sheet.iter_rows(min_row=2, max_col=1)
+                if (item := normalize_item(_item_text(cell)))
+            }
+            lookup = lookup_unit_costs(paths, items.values())
+            if any(price is not None for price in lookup.prices.values()):
+                _validate_price_metadata(paths, lookup.prices)
+            _extend_cost_columns(sheet)
+
+            for row, item in items.items():
+                price = lookup.prices[item]
+                unit = sheet.cell(row, 7)
+                total = sheet.cell(row, 8)
+                unit.value = total.value = None
+                if price is None:
+                    continue
+                number = float(price)
+                if not math.isfinite(number):
+                    raise CostExportError(f"Sourcing!G{row}: cena je mimo číselný rozsah XLSX.")
+                if Decimal(format(number, ".15g")) != price or Decimal(format(number, ".16g")) != price:
+                    warnings.append(ExcelPrecisionWarning(sheet.title, unit.coordinate, price))
+                unit.value = number
+                total.value = f'=IF(G{row}="","",G{row}*D{row})'
+                unit.number_format = total.number_format = _NUMBER_FORMAT
+
+            # Hotový soubor zveřejníme až po úspěšném zápisu bez přepsání cíle.
+            with TemporaryDirectory(prefix=".bom-cost-", dir=target.parent) as staging:
+                pending = Path(staging) / target.name
+                book.save(pending)
+                if os.name == "nt":
+                    os.rename(pending, target)
+                else:
+                    os.link(pending, target)
+        finally:
+            book.close()
+    return CostExportResult(target, tuple(warnings))
