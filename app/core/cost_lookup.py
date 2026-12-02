@@ -28,19 +28,6 @@ class UnitCostConflict:
     candidates: tuple[UnitCostCandidate, ...]
 
 
-class UnitCostConflictError(UnitCostLookupError):
-    def __init__(self, conflicts: tuple[UnitCostConflict, ...]) -> None:
-        self.conflicts = conflicts
-        lines: list[str] = []
-        for conflict in conflicts:
-            details = ", ".join(
-                f"{candidate.price} ({', '.join(path.name for path in candidate.sources)})"
-                for candidate in conflict.candidates
-            )
-            lines.append(f"Item {conflict.item!r} má konfliktní Unit Cost: {details}.")
-        super().__init__("\n".join(lines))
-
-
 @dataclass(frozen=True)
 class InvalidUnitCost:
     item: str
@@ -49,10 +36,38 @@ class InvalidUnitCost:
     value: str
 
 
+class UnitCostValidationError(UnitCostLookupError):
+    """Souhrn neplatných hodnot a konfliktů pro požadovaná Item."""
+
+    def __init__(
+        self,
+        conflicts: tuple[UnitCostConflict, ...] = (),
+        invalid_prices: tuple[InvalidUnitCost, ...] = (),
+    ) -> None:
+        self.conflicts = conflicts
+        self.invalid_prices = invalid_prices
+        lines: list[str] = []
+        for conflict in conflicts:
+            details = ", ".join(
+                f"{candidate.price} ({', '.join(path.name for path in candidate.sources)})"
+                for candidate in conflict.candidates
+            )
+            lines.append(f"Item {conflict.item!r} má konfliktní Unit Cost: {details}.")
+        for invalid in invalid_prices:
+            lines.append(
+                f"Item {invalid.item!r} má neplatnou Unit Cost {invalid.value!r} "
+                f"({invalid.source}, řádek {invalid.line_number})."
+            )
+        super().__init__("\n".join(lines))
+
+
+class UnitCostConflictError(UnitCostValidationError):
+    """Alespoň jedna položka má více různých platných cen."""
+
+
 @dataclass(frozen=True)
 class UnitCostLookupResult:
     prices: Mapping[str, Decimal | None]
-    invalid_prices: tuple[InvalidUnitCost, ...]
 
     @property
     def missing_items(self) -> tuple[str, ...]:
@@ -86,12 +101,12 @@ def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[st
 def lookup_unit_costs(
     tsv_paths: str | Path | Iterable[str | Path], requested_items: Iterable[str]
 ) -> UnitCostLookupResult:
-    """Vrátí ceny podle normalizovaných Item, s None pro chybějící platnou cenu."""
+    """Vrátí ceny podle normalizovaných Item a odmítne neplatné nebo konfliktní vstupy."""
     candidates: dict[str, dict[Decimal, dict[Path, None]]] = {
         normalize_item(item): {} for item in requested_items
     }
     if not candidates:
-        return UnitCostLookupResult(MappingProxyType({}), ())
+        return UnitCostLookupResult(MappingProxyType({}))
 
     paths = (tsv_paths,) if isinstance(tsv_paths, (str, Path)) else tsv_paths
     invalid: list[InvalidUnitCost] = []
@@ -113,6 +128,8 @@ def lookup_unit_costs(
         for item, prices in candidates.items() if len(prices) > 1
     )
     if conflicts:
-        raise UnitCostConflictError(conflicts)
+        raise UnitCostConflictError(conflicts, tuple(invalid))
+    if invalid:
+        raise UnitCostValidationError(invalid_prices=tuple(invalid))
     prices = {item: next(iter(options), None) for item, options in candidates.items()}
-    return UnitCostLookupResult(MappingProxyType(prices), tuple(invalid))
+    return UnitCostLookupResult(MappingProxyType(prices))
