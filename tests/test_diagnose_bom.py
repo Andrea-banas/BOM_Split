@@ -13,9 +13,9 @@ def make_row(level: int, item: str, item_type: str = "Part", quantity: str = "1"
 
 
 class TestDiagnoseBom(unittest.TestCase):
-    def run_diagnostic(self, path: Path, groups: str, *options: str) -> subprocess.CompletedProcess[str]:
+    def run_diagnostic(self, path: Path, groups: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-X", "utf8", "-m", "scripts.diagnose_bom", str(path), "--groups", groups, *options],
+            [sys.executable, "-X", "utf8", "-m", "scripts.diagnose_bom", str(path), f"--groups={groups}"],
             cwd=PROJECT,
             capture_output=True,
             encoding="utf-8",
@@ -61,18 +61,16 @@ class TestDiagnoseBom(unittest.TestCase):
             self.assertIn("Řádek 1: Chybí požadované sloupce", result.stderr)
             self.assertEqual(result.stdout, "")
 
-    def test_padded_root_requires_opt_in_and_rejects_ambiguous_match(self) -> None:
+    def test_padded_root_resolves_by_default_and_rejects_ambiguous_match(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "padded.tsv"
             with path.open("w", encoding="utf-8", newline="") as stream:
                 writer = csv.writer(stream, delimiter="\t")
                 writer.writerow(f"Column {i}" for i in range(18))
-                writer.writerows((make_row(1, " A "), make_row(1, "B "), make_row(1, " B")))
-            self.assertEqual(self.run_diagnostic(path, "A").returncode, 1)
-            result = self.run_diagnostic(path, "A", "--match-padded-roots")
+                writer.writerows((make_row(1, " - 0082"), make_row(1, "ZX-14"), make_row(1, " --ZX-14")))
+            result = self.run_diagnostic(path, "--0082")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("vybráno: 1", result.stdout)
-            self.assertIn("okrajové bílé znaky", result.stderr)
-            ambiguous = self.run_diagnostic(path, "B", "--match-padded-roots")
+            ambiguous = self.run_diagnostic(path, "ZX-14")
             self.assertEqual(ambiguous.returncode, 1)
-            self.assertIn("více variant", ambiguous.stderr)
+            self.assertIn("shoda je nejednoznačná", ambiguous.stderr)

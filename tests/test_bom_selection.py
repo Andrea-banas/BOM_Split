@@ -34,7 +34,7 @@ class TestBomSelection(unittest.TestCase):
 
     def test_two_roots_follow_tsv_order_and_skip_other_assemblies(self) -> None:
         bom = make_bom((1, "A"), (2, "X"), (1, "B"), (2, "Y"), (1, "C"), (2, "Z"))
-        result, = select_assembly_groups(bom, parse_assembly_groups(" C, A "))
+        result, = select_assembly_groups(bom, parse_assembly_groups(" C, A"))
         self.assertEqual(result.group.root_items, ("C", "A"))
         self.assertEqual(result.bom.rows, bom.rows[:2] + bom.rows[4:])
 
@@ -68,6 +68,28 @@ class TestBomSelection(unittest.TestCase):
             select_assembly_groups(bom, parse_assembly_groups("A"))
         result, = select_assembly_groups(bom, parse_assembly_groups("B"))
         self.assertEqual(result.bom.rows, bom.rows[-1:])
+
+    def test_normalizes_only_leading_whitespace_and_dashes_on_both_sides(self) -> None:
+        bom = make_bom(
+            (1, "\t -  -00071"), (2, "X"), (1, "--ZX-402 "), (2, "Y"), (1, "ZX-402")
+        )
+        result, = select_assembly_groups(bom, parse_assembly_groups(" - ZX-402 ,\t--00071"))
+        self.assertEqual(result.group.root_items, ("--ZX-402 ", "\t -  -00071"))
+        self.assertEqual(result.bom.rows, bom.rows[:4])
+        self.assertIs(result.bom.rows[0], bom.rows[0])
+        exact_tail, = select_assembly_groups(bom, parse_assembly_groups("ZX-402"))
+        self.assertEqual(exact_tail.bom.rows, bom.rows[-1:])
+
+    def test_normalized_collision_rejects_even_an_exact_match(self) -> None:
+        bom = make_bom((1, "A-772"), (2, "X"), (1, " \t--A-772"))
+        with self.assertRaisesRegex(BomSelectionError, r"shoda je nejednoznačná.*řádky TSV 2, 4"):
+            select_assembly_groups(bom, parse_assembly_groups("A-772"))
+
+    def test_rejects_duplicate_and_empty_normalized_requests(self) -> None:
+        with self.assertRaisesRegex(BomSelectionError, "opakovaně"):
+            parse_assembly_groups("019, - -019")
+        with self.assertRaisesRegex(BomSelectionError, "chybí Item"):
+            parse_assembly_groups("019, - -")
 
     def test_repeated_root_in_one_group_is_invalid(self) -> None:
         with self.assertRaisesRegex(BomSelectionError, r"Řádek zadání 2:.*'A'.*opakovaně"):

@@ -1,10 +1,13 @@
 """Výběr skupin kořenových sestav z načteného Oracle BOM."""
 
+import re
 from dataclasses import dataclass
 from itertools import chain
 from typing import Sequence
 
 from .bom_import import BomImport
+
+_ITEM_PREFIX = re.compile(r"^[\s-]+")
 
 
 class BomSelectionError(ValueError):
@@ -19,15 +22,16 @@ class AssemblyGroup:
     root_items: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        if not self.root_items or any(not item.strip() for item in self.root_items):
+        keys = tuple(_ITEM_PREFIX.sub("", item) for item in self.root_items)
+        if not keys or any(not key for key in keys):
             raise BomSelectionError(f"Řádek zadání {self.line_number}: chybí Item kořene.")
         seen: set[str] = set()
-        for item in self.root_items:
-            if item in seen:
+        for item, key in zip(self.root_items, keys, strict=True):
+            if key in seen:
                 raise BomSelectionError(
                     f"Řádek zadání {self.line_number}: kořen {item!r} je zadán opakovaně."
                 )
-            seen.add(item)
+            seen.add(key)
 
 
 @dataclass(frozen=True)
@@ -39,11 +43,11 @@ class SelectedAssemblyGroup:
 
 
 def parse_assembly_groups(text: str) -> tuple[AssemblyGroup, ...]:
-    """Rozdělí zadání po řádcích a čárkách a ořízne mezery kolem Item."""
+    """Rozdělí zadání po řádcích a čárkách a normalizuje začátek Item."""
     if not text.strip():
         raise BomSelectionError("Zadání je prázdné. Zadejte alespoň jeden kořenový Item.")
     return tuple(
-        AssemblyGroup(line_number, tuple(item.strip() for item in line.split(",")))
+        AssemblyGroup(line_number, tuple(_ITEM_PREFIX.sub("", item) for item in line.split(",")))
         for line_number, line in enumerate(text.splitlines(), start=1)
     )
 
@@ -56,10 +60,12 @@ def _index_root_ranges(bom: BomImport) -> dict[str, list[range]]:
             continue
         # Level 0 i Level 1 uzavírají předchozí podstrom.
         if start is not None:
-            ranges.setdefault(bom.rows[start].item, []).append(range(start, index))
+            key = _ITEM_PREFIX.sub("", bom.rows[start].item)
+            ranges.setdefault(key, []).append(range(start, index))
         start = index if row.level == 1 else None
     if start is not None:
-        ranges.setdefault(bom.rows[start].item, []).append(range(start, len(bom.rows)))
+        key = _ITEM_PREFIX.sub("", bom.rows[start].item)
+        ranges.setdefault(key, []).append(range(start, len(bom.rows)))
     return ranges
 
 
@@ -76,18 +82,21 @@ def select_assembly_groups(
     for group in groups:
         selected: list[range] = []
         for item in group.root_items:
-            matches = root_ranges.get(item)
+            matches = root_ranges.get(_ITEM_PREFIX.sub("", item))
             if not matches:
                 errors.append(f"Řádek zadání {group.line_number}: kořen {item!r} mezi Level=1 chybí.")
             elif len(matches) > 1:
                 lines = ", ".join(str(bom.rows[match.start].line_number) for match in matches)
                 errors.append(
-                    f"Řádek zadání {group.line_number}: kořen {item!r} je mezi Level=1 duplicitní "
+                    f"Řádek zadání {group.line_number}: kořen {item!r} je mezi Level=1 duplicitní, shoda je nejednoznačná "
                     f"(řádky TSV {lines})."
                 )
             else:
                 selected.append(matches[0])
-        validated.append((group, selected))
+        if len(selected) == len(group.root_items):
+            # Výsledek identifikuje vybrané kořeny jejich přesnými hodnotami z TSV.
+            resolved_items = tuple(bom.rows[span.start].item for span in selected)
+            validated.append((AssemblyGroup(group.line_number, resolved_items), selected))
 
     if errors:
         raise BomSelectionError("\n".join(errors))
