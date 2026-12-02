@@ -76,6 +76,7 @@ class TestDiagnoseFullSplit(unittest.TestCase):
         self.assertIn("Ponecháno po dokumentaci a HSBT: 8", result.stdout)
         self.assertIn("Ponecháno po hierarchickém splitu: 6", result.stdout)
         self.assertIn("Odstraněno pravidly Assemble Secheron / Noble: 2", result.stdout)
+        self.assertIn("Noble výskyty odstraněné hierarchickým splitem: 0", result.stdout)
         self.assertIn("Unikátní agregované kombinace: 5", result.stdout)
         for category in ("Buy America", "Assembly in America", "Noble part", "Buy Secheron USA", "Assemble + Buy Secheron"):
             self.assertIn(f"    {category}: 1", result.stdout)
@@ -84,6 +85,31 @@ class TestDiagnoseFullSplit(unittest.TestCase):
             self.assertIn(f"{label}: 8.87500000000000000000000000001", result.stdout)
         self.assertEqual(self.tsv.read_bytes(), original_tsv)
         self.assertEqual(self.xlsx.read_bytes(), original_xlsx)
+
+    def test_counts_both_noble_variants_and_reports_only_removed_occurrences(self) -> None:
+        self.write_inputs(
+            (
+                bom_row(1, "ROOT", "1"),
+                bom_row(2, "ASSEMBLY", "1"),
+                bom_row(3, "NOBLE-A", "1"),
+                bom_row(4, " -NOBLE-B", "1"),
+                bom_row(4, "NOBLE-A", "1"),
+                bom_row(3, "NOBLE-B", "1"),
+            ),
+            {"ROOT": "Buy America", "ASSEMBLY": "Assemble Secheron",
+             "NOBLE-A": "Noble part", "NOBLE-B": "Noble parts"},
+        )
+        result = self.run_diagnostic("ROOT")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Noble výskyty před hierarchickým splitem (Noble part: 2, Noble parts: 2)", result.stdout)
+        self.assertIn("Noble výskyty po hierarchickém splitu (Noble part: 1, Noble parts: 1)", result.stdout)
+        self.assertIn("Noble výskyty odstraněné hierarchickým splitem: 2", result.stdout)
+        details = tuple(line.strip() for line in result.stdout.splitlines() if line.startswith("    Item "))
+        self.assertEqual(details, (
+            "Item ' -NOBLE-B' | řádek TSV 5 | Noble parts",
+            "Item 'NOBLE-A' | řádek TSV 6 | Noble part",
+        ))
 
     def test_blocks_incomplete_and_invalid_groups_and_processes_valid_group(self) -> None:
         self.write_inputs(

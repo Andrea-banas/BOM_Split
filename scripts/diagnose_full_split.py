@@ -22,6 +22,8 @@ from app.core.sourcing_import import SourcingImportError, import_sourcing_xlsx
 from app.core.sourcing_lookup import SourcingLookupResult, SourcingValidationError, lookup_sourcing
 from scripts.diagnose_sourcing import _print_missing
 
+_NOBLE_SOURCING = ("Noble part", "Noble parts")
+
 
 class DiagnosticError(ValueError):
     """Výstup splitu nebo agregace neprošel kontrolou."""
@@ -70,6 +72,19 @@ def _diagnose_split(original: SelectedAssemblyGroup, sourcing: SourcingLookupRes
 
     print(f"  Ponecháno po hierarchickém splitu: {len(after)}")
     print(f"  Odstraněno pravidly Assemble Secheron / Noble: {len(removed)}")
+    noble_before = Counter(entry.sourcing for entry in sourcing.found_rows)
+    noble_after = Counter(entry.sourcing for entry in split.kept_rows)
+    for label, counts in (("před hierarchickým splitem", noble_before), ("po hierarchickém splitu", noble_after)):
+        details = ", ".join(f"{variant}: {counts[variant]}" for variant in _NOBLE_SOURCING)
+        print(f"  Noble výskyty {label} ({details})")
+    # Vyřazené výskyty spojujeme podle fyzického řádku, protože Item se může opakovat.
+    removed_noble = tuple(
+        entry for entry in sourcing.found_rows
+        if entry.row.line_number in removed_lines and entry.sourcing in _NOBLE_SOURCING
+    )
+    print(f"  Noble výskyty odstraněné hierarchickým splitem: {len(removed_noble)}")
+    for entry in removed_noble:
+        print(f"    Item {entry.row.item!r} | řádek TSV {entry.row.line_number} | {entry.sourcing}")
     print(f"  Unikátní agregované kombinace: {len(aggregation.sourcing_items)}")
     for category in aggregation.categories:
         print(f"    {category.name}: {len(category.items)}")
