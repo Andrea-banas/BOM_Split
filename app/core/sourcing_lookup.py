@@ -40,8 +40,41 @@ class SourcedRow:
 
 @dataclass(frozen=True)
 class MissingSourcingItem:
-    item: str
-    line_numbers: tuple[int, ...]
+    """Jedna položka k doplnění se všemi původními výskyty."""
+
+    normalized_item: str
+    occurrences: tuple[BomRow, ...]
+
+    # Pro zobrazení nabízíme hodnoty prvního výskytu, ostatní zůstávají v occurrences.
+    @property
+    def item(self) -> str:
+        return self.occurrences[0].item
+
+    @property
+    def description(self) -> str:
+        return self.occurrences[0].values[2]
+
+    @property
+    def type(self) -> str:
+        return self.occurrences[0].values[4]
+
+    @property
+    def line_numbers(self) -> tuple[int, ...]:
+        return tuple(row.line_number for row in self.occurrences)
+
+    @property
+    def occurrence_count(self) -> int:
+        return len(self.occurrences)
+
+
+@dataclass(frozen=True)
+class SourcingLookupResult:
+    found_rows: tuple[SourcedRow, ...]
+    missing_items: tuple[MissingSourcingItem, ...]
+
+    @property
+    def ready_for_split_export(self) -> bool:
+        return not self.missing_items
 
 
 class SourcingValidationError(ValueError):
@@ -62,8 +95,8 @@ class SourcingValidationError(ValueError):
 
 def lookup_sourcing(
     filtered: HsbtFilteringResult, records: Iterable[SourcingRecord]
-) -> tuple[SourcedRow, ...]:
-    """Ověří záznamy a doplní údaje ke každému ponechanému výskytu BOM."""
+) -> SourcingLookupResult:
+    """Ověří sourcing a vrátí nalezené řádky i položky k doplnění."""
     record_positions: dict[str, list[int]] = {}
     valid_values: dict[str, tuple[str, str]] = {}
     errors: list[str] = []
@@ -91,19 +124,18 @@ def lookup_sourcing(
                 f"Duplicitní Item {key!r} v sourcingu (záznamy {', '.join(map(str, positions))})."
             )
 
-    missing: dict[str, list[int]] = {}
-    matched_rows: list[tuple[BomRow, str]] = []
+    missing: dict[str, list[BomRow]] = {}
+    found: list[SourcedRow] = []
     for row in filtered.filtered_group.bom.rows:
         key = _ITEM_PREFIX.sub("", row.item)
-        if key not in record_positions:
-            missing.setdefault(row.item, []).append(row.line_number)
-        else:
-            matched_rows.append((row, key))
+        values = valid_values.get(key)
+        if values is not None:
+            found.append(SourcedRow(row, *values))
+        elif key not in record_positions:
+            # Neúplný záznam zůstává validační chybou i při shodě s BOM.
+            missing.setdefault(key, []).append(row)
 
-    # Výsledné řádky vznikají až po ověření všech záznamů a výskytů BOM.
-    if errors or missing:
-        raise SourcingValidationError(
-            tuple(errors),
-            tuple(MissingSourcingItem(item, tuple(lines)) for item, lines in missing.items()),
-        )
-    return tuple(SourcedRow(row, *valid_values[key]) for row, key in matched_rows)
+    missing_items = tuple(MissingSourcingItem(key, tuple(rows)) for key, rows in missing.items())
+    if errors:
+        raise SourcingValidationError(tuple(errors), missing_items)
+    return SourcingLookupResult(tuple(found), missing_items)

@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from app.core.bom_filtering import filter_documentation
@@ -37,28 +38,43 @@ class TestSourcingLookup(unittest.TestCase):
         result = lookup_sourcing(
             filtered, (record("7", "Noble parts"), record("ROOT"), record("0007", "Noble part"))
         )
-        self.assertEqual(tuple(entry.sourcing for entry in result), ("Buy America", "Noble part", "Noble parts"))
-        self.assertEqual(tuple(entry.row.item for entry in result), ("ROOT", "0007", "7"))
-        self.assertEqual(result[1].material_type, "Metal")
+        self.assertEqual(tuple(entry.sourcing for entry in result.found_rows), ("Buy America", "Noble part", "Noble parts"))
+        self.assertEqual(tuple(entry.row.item for entry in result.found_rows), ("ROOT", "0007", "7"))
+        self.assertEqual(result.found_rows[1].material_type, "Metal")
+        self.assertEqual(result.missing_items, ())
+        self.assertTrue(result.ready_for_split_export)
 
     def test_only_leading_whitespace_and_hyphens_are_removed(self) -> None:
         child = row(5, 2, " \t- -0007-A ")
         filtered = filtered_bom(child)
         result = lookup_sourcing(filtered, (record("ROOT"), record("-0007-A ")))
-        self.assertIs(result[1].row, child)
-        with self.assertRaises(SourcingValidationError) as caught:
-            lookup_sourcing(filtered, (record("ROOT"), record("0007-A")))
-        self.assertEqual(caught.exception.missing_items, (MissingSourcingItem(child.item, (5,)),))
+        self.assertIs(result.found_rows[1].row, child)
+        missing = lookup_sourcing(filtered, (record("ROOT"), record("0007-A")))
+        self.assertEqual(missing.missing_items, (MissingSourcingItem("0007-A ", (child,)),))
+        self.assertFalse(missing.ready_for_split_export)
 
     def test_reports_all_missing_items_with_original_occurrences(self) -> None:
-        filtered = filtered_bom(row(4, 2, "0001"), row(7, 2, "OTHER"), row(9, 3, "0001"))
-        with self.assertRaises(SourcingValidationError) as caught:
-            lookup_sourcing(filtered, (record("ROOT"),))
+        first = row(4, 2, " -0001")
+        other = row(7, 2, "OTHER")
+        later = row(9, 3, "0001")
+        later = replace(later, values=(*later.values[:2], "Other description", "", "Other type", *later.values[5:]))
+        filtered = filtered_bom(first, other, later)
+        result = lookup_sourcing(filtered, (record("ROOT"),))
+        self.assertEqual(tuple(entry.row.item for entry in result.found_rows), ("ROOT",))
         self.assertEqual(
-            caught.exception.missing_items,
-            (MissingSourcingItem("0001", (4, 9)), MissingSourcingItem("OTHER", (7,))),
+            result.missing_items,
+            (MissingSourcingItem("0001", (first, later)), MissingSourcingItem("OTHER", (other,))),
         )
-        self.assertIn("řádky TSV 4, 9", str(caught.exception))
+        item = result.missing_items[0]
+        self.assertEqual((item.item, item.description, item.type), (" -0001", "Original Description", "Original Type"))
+        self.assertEqual(item.line_numbers, (4, 9))
+        self.assertEqual(item.occurrence_count, 2)
+        self.assertIs(item.occurrences[1], later)
+        self.assertFalse(result.ready_for_split_export)
+        completed = lookup_sourcing(filtered, (record("ROOT"), record(item.normalized_item), record("OTHER")))
+        self.assertTrue(completed.ready_for_split_export)
+        self.assertEqual(completed.missing_items, ())
+        self.assertEqual(tuple(entry.row.line_number for entry in completed.found_rows), (2, 4, 7, 9))
 
     def test_rejects_exact_and_normalized_database_duplicates(self) -> None:
         for duplicate in ("ROOT", " -- ROOT"):
@@ -67,7 +83,8 @@ class TestSourcingLookup(unittest.TestCase):
                     lookup_sourcing(filtered_bom(), (record("ROOT"), record(duplicate)))
 
     def test_aggregates_validation_errors_without_returning_a_partial_result(self) -> None:
-        filtered = filtered_bom(row(5, 2, "MISSING"), row(6, 2, "BAD"))
+        missing = row(5, 2, "MISSING")
+        filtered = filtered_bom(missing, row(6, 2, "BAD"))
         records = (
             record("ROOT"),
             SourcingRecord("BAD"),
@@ -84,7 +101,18 @@ class TestSourcingLookup(unittest.TestCase):
         self.assertTrue(any("záznam 3" in error and "chybí Material type" in error for error in errors))
         self.assertTrue(any("záznam 4" in error and "chybí Sourcing" in error for error in errors))
         self.assertTrue(any("Duplicitní Item 'BAD'" in error for error in errors))
-        self.assertEqual(caught.exception.missing_items, (MissingSourcingItem("MISSING", (5,)),))
+        self.assertEqual(caught.exception.missing_items, (MissingSourcingItem("MISSING", (missing,)),))
+
+    def test_incomplete_matching_record_raises_validation_error(self) -> None:
+        filtered = filtered_bom(row(5, 2, " -0007"))
+        for bad_record, field in (
+            (SourcingRecord("0007", material_type="Metal"), "Sourcing"),
+            (SourcingRecord("0007", sourcing="Buy America"), "Material type"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(SourcingValidationError, rf"Item '0007': chybí {field}") as caught:
+                    lookup_sourcing(filtered, (record("ROOT"), bad_record))
+                self.assertEqual(caught.exception.missing_items, ())
 
     def test_requires_records_only_for_kept_rows(self) -> None:
         first = row(10, 2, "X")
@@ -98,7 +126,7 @@ class TestSourcingLookup(unittest.TestCase):
         )
         original_rows = filtered.filtered_group.bom.rows
         records = (record("ROOT"), record("X", "Assemble Secheron"))
-        result = lookup_sourcing(filtered, iter(records))
+        result = lookup_sourcing(filtered, iter(records)).found_rows
         self.assertEqual(tuple(entry.row.line_number for entry in result), (2, 10, 18))
         self.assertEqual(tuple(entry.row.item for entry in result), ("ROOT", "X", "X"))
         for entry, original in zip(result, original_rows, strict=True):
