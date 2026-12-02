@@ -1,13 +1,12 @@
 """Doplnění sourcingu a materiálového typu z předaných záznamů."""
 
-import re
 from dataclasses import dataclass
 from typing import Iterable
 
 from .bom_import import BomRow
 from .hsbt_filtering import HsbtFilteringResult
+from .item_normalization import normalize_item
 
-_ITEM_PREFIX = re.compile(r"^[\s-]+")
 _ALLOWED_SOURCING = frozenset(
     {
         "Buy America",
@@ -98,13 +97,13 @@ def lookup_sourcing(
 ) -> SourcingLookupResult:
     """Ověří sourcing pro očištěný BOM a vrátí řádky i položky k doplnění."""
     bom_rows = filtered.filtered_group.bom.rows
-    used_keys = {_ITEM_PREFIX.sub("", row.item) for row in bom_rows}
+    used_keys = {normalize_item(row.item) for row in bom_rows}
     record_positions: dict[str, list[int]] = {}
     valid_values: dict[str, tuple[str, str]] = {}
     errors: list[str] = []
     for position, record in enumerate(records, start=1):
         # Stejný klíč na obou stranách odhalí i duplicity vzniklé oříznutím.
-        key = _ITEM_PREFIX.sub("", record.item)
+        key = normalize_item(record.item)
         if key not in used_keys:
             continue
         record_positions.setdefault(key, []).append(position)
@@ -131,7 +130,7 @@ def lookup_sourcing(
     missing: dict[str, list[BomRow]] = {}
     found: list[SourcedRow] = []
     for row in bom_rows:
-        key = _ITEM_PREFIX.sub("", row.item)
+        key = normalize_item(row.item)
         values = valid_values.get(key)
         if values is not None:
             found.append(SourcedRow(row, *values))
