@@ -113,14 +113,36 @@ class TestBomExport(unittest.TestCase):
             self.assertEqual(headers, tuple(expected_headers))
             for actual, row in zip(sheet.iter_rows(min_row=2), expected, strict=True):
                 values = list(row.values)
-                values[1] = normalize_item(row.item) if normalized else row.item
-                values[14] = float(row.quantity)
-                values[17] = float(row.extended_quantity)
+                if normalized:
+                    values[1] = normalize_item(row.item)
+                    values[14] = float(row.quantity)
+                    values[17] = float(row.extended_quantity)
                 self.assertEqual([cell.value for cell in actual], values)
                 self.assertEqual(actual[1].data_type, "s")
                 self.assertEqual(actual[3].data_type, "s")
-                self.assertEqual(actual[14].data_type, "n")
-                self.assertEqual(actual[17].data_type, "n")
+                self.assertEqual(actual[14].data_type, "n" if normalized else "s")
+                self.assertEqual(actual[17].data_type, "n" if normalized else "s")
+
+    def test_original_bom_preserves_all_48_columns_as_text(self) -> None:
+        original = oracle_row(1, "0007", "0.000")
+        original[14] = "001.00"
+        original[18] = "0007.000 "
+        self.write_bom(original)
+        result, = export_bom_workbooks(self.tsv, "0007", records(**{"0007": "Buy America"}), self.output)
+        book = load_workbook(result.path)
+        self.addCleanup(book.close)
+
+        raw = book["BOMs"][2]
+        self.assertEqual(len(raw), 48)
+        self.assertEqual([cell.value for cell in raw], original)
+        self.assertTrue(all(cell.data_type == "s" for cell in raw))
+        split = book["BOMs_Split"][2]
+        self.assertEqual(len(split), 48)
+        expected = list(original)
+        expected[14], expected[17] = 1, 0
+        self.assertEqual([cell.value for cell in split], expected)
+        self.assertEqual((split[1].data_type, split[14].data_type, split[17].data_type, split[18].data_type),
+                         ("s", "n", "n", "s"))
 
     def test_one_file_per_group_with_safe_dynamic_names_and_collision_detection(self) -> None:
         self.write_bom(oracle_row(1, "R/01", "1"), oracle_row(1, "X:02", "2"), oracle_row(1, "R:01", "3"))
@@ -162,7 +184,7 @@ class TestBomExport(unittest.TestCase):
         result, = export_bom_workbooks(self.tsv, "R", records(R="Buy America"), self.output)
         self.assertEqual(
             {(warning.sheet, warning.cell) for warning in result.precision_warnings},
-            {("Buy America", "D2"), ("Sourcing", "D2"), ("BOMs", "R2"), ("BOMs_Split", "R2")},
+            {("Buy America", "D2"), ("Sourcing", "D2"), ("BOMs_Split", "R2")},
         )
         self.assertTrue(all(warning.value == Decimal(value) for warning in result.precision_warnings))
         book = load_workbook(result.path)

@@ -133,9 +133,9 @@ def _raw_sheet(
         values: list[str | Decimal] = list(row.values)
         if normalize:
             values[1] = normalize_item(row.item)
-        # Číselné hodnoty čteme z fyzických sloupců O a R přes výsledek importu.
-        values[14] = row.quantity
-        values[17] = row.extended_quantity
+            # Pouze BOMs_Split zapisuje fyzické sloupce O a R jako čísla.
+            values[14] = row.quantity
+            values[17] = row.extended_quantity
         _append_row(sheet, row_number, values, warnings)
     _finish_sheet(sheet)
 
