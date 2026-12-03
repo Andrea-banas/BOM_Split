@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -71,6 +71,16 @@ class StoredItem:
     data: ItemData
     created_at: str
     updated_at: str
+
+
+class ItemVersionConflict(ValueError):
+    """Položka byla změněna po načtení upravované verze."""
+
+    def __init__(self, expected_updated_at: str, current: StoredItem) -> None:
+        self.item_key = current.item_key
+        self.expected_updated_at = expected_updated_at
+        self.current = current
+        super().__init__(f"Item {self.item_key!r} má novější verzi. Načtěte jeho aktuální stav.")
 
 
 @dataclass(frozen=True)
@@ -253,6 +263,27 @@ class ItemDatabase:
             row = self._find(db, _item_key(item))
             return _as_stored(row) if row is not None else None
 
+    def search(self, query: str, *, limit: int = 50, offset: int = 0) -> tuple[StoredItem, ...]:
+        """Vyhledá doslovnou část Item nebo popisu bez rozlišení velikosti písmen."""
+        if not 1 <= limit <= 100 or offset < 0:
+            raise ValueError("Limit musí být od 1 do 100 a offset nesmí být záporný.")
+        text = query.strip()
+        if not text:
+            return ()
+        item = normalize_item(text).casefold()
+        with self._connection() as db:
+            db.create_function("fold_text", 1, str.casefold, deterministic=True)
+            rows = db.execute(
+                """
+                SELECT * FROM items
+                WHERE (? <> '' AND instr(fold_text(item_key), ?) > 0)
+                    OR instr(fold_text(COALESCE(description, '')), ?) > 0
+                ORDER BY item_key LIMIT ? OFFSET ?
+                """,
+                (item, item, text.casefold(), limit, offset),
+            )
+            return tuple(_as_stored(row) for row in rows)
+
     def read_sourcing_records(self) -> tuple[SourcingRecord, ...]:
         """Přečte sourcing v2 v jedné transakci bez inicializace nebo migrace."""
         with self._connection() as db:
@@ -286,6 +317,21 @@ class ItemDatabase:
             if row is None:
                 raise KeyError(key)
             return self._store_change(db, key, values, row, actor, source)
+
+    def update_sourcing(
+        self, item: str, *, sourcing: str, material_type: str, expected_updated_at: str, actor: str, source: str,
+    ) -> StoredItem:
+        """Zapíše sourcing pro očekávanou verzi v jedné transakci."""
+        key = _item_key(item)
+        with self._connection(write=True) as db:
+            row = self._find(db, key)
+            if row is None:
+                raise KeyError(key)
+            if row["updated_at"] != expected_updated_at:
+                raise ItemVersionConflict(expected_updated_at, _as_stored(row))
+            values = {field: row[field] for field in _DATA_FIELDS}
+            values.update(sourcing=sourcing, material_type=material_type)
+            return self._store_change(db, key, values, row, actor, source, sourcing_only=True)
 
     def import_batch(
         self, items: Iterable[ItemData], *, actor: str, source: str, update_existing: bool = False,
@@ -326,12 +372,17 @@ class ItemDatabase:
 
     def _store_change(
         self, db: sqlite3.Connection, key: str, values: dict[str, str | None], row: sqlite3.Row | None,
-        actor: str | None, source: str | None,
+        actor: str | None, source: str | None, *, sourcing_only: bool = False,
     ) -> StoredItem:
         before = {field: row[field] for field in _DATA_FIELDS} if row is not None else None
         if row is not None and before == values:
             return _as_stored(row)
         timestamp = _now()
+        if row is not None:
+            previous = datetime.fromisoformat(row["updated_at"])
+            if datetime.fromisoformat(timestamp) <= previous:
+                # Token verze se musí změnit i ve stejném taktu systémových hodin.
+                timestamp = (previous + timedelta(microseconds=1)).isoformat(timespec="microseconds")
         if row is None:
             db.execute(
                 """
@@ -340,6 +391,14 @@ class ItemDatabase:
                 ) VALUES (
                     :item_key, :item, :description, :type, :sourcing, :material_type, :special_alert, :timestamp, :timestamp
                 )
+                """,
+                dict(values, item_key=key, timestamp=timestamp),
+            )
+        elif sourcing_only:
+            db.execute(
+                """
+                UPDATE items SET sourcing = :sourcing, material_type = :material_type, updated_at = :timestamp
+                WHERE item_key = :item_key
                 """,
                 dict(values, item_key=key, timestamp=timestamp),
             )

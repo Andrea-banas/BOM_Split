@@ -82,3 +82,25 @@ V adresáři projektu spusťte v PowerShellu příkaz s explicitní cestou ke zd
 Volitelným `--sheet` vyberete list podle názvu. Import vyžaduje Item, platný Sourcing a Material type. Prázdné řádky přeskočí. Duplikáty normalizovaných Item, chybějící povinné hodnoty a diagnostiku buněk vypíše s čísly řádků.
 
 Shodné položky zůstanou beze změny a bez nové auditní události. Pokud se některá položka liší od databáze, výchozí režim vypíše konfliktní řádky a pole a celou dávku odmítne. Pro vědomé nahrazení údajů přidejte `--update-existing`. V tomto režimu se po validaci celé dávky změny uloží v jedné transakci a zapíšou do auditu s autorem, cestou k XLSX a názvem listu.
+
+### Ruční správa sourcingu z Pythonu
+
+`SourcingEditor` pracuje nad existující databází v2. Přesné vyhledávání používá normalizovaný Item včetně počátečních nul. `search()` hledá doslovnou část Item nebo popisu bez rozlišení velikosti písmen a podporuje stránkování pomocí `limit` a `offset`.
+
+```python
+from app.core.database import ItemDatabase
+from app.core.sourcing_editor import SourcingEditor
+
+editor = SourcingEditor(ItemDatabase(r"D:\BOM_Data\catalog.sqlite3"))
+item = editor.get("0007")
+if item is not None:
+    editor.update_sourcing(
+        item.item_key, sourcing="Noble part", material_type="Metal",
+        expected_updated_at=item.updated_at, actor="operator", source="manual",
+    )
+history = editor.history("0007")
+```
+
+Ruční uložení vyžaduje sourcing, materiálový typ, autora a zdroj. Úprava mění jen sourcing a materiálový typ. Verzi ověřuje uvnitř zapisovací transakce. Při souběžné změně výjimka `ItemVersionConflict` obsahuje očekávaný čas a aktuální záznam v `current`. Identické uložení nevytváří audit.
+
+`add()` zakládá novou položku. `add_from_diagnostic()` ji může založit přímo z chybějícího sourcingového záznamu v `BomExportSourcingError.diagnostics`. Původní Item, popis a typ převezme z prvního výskytu v Oracle BOM, sourcing a materiálový typ dodá volající.
