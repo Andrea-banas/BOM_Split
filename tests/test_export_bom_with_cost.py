@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -17,7 +19,10 @@ SHEETS = (
 )
 
 
-def write_inputs(directory: Path, second_cost: str = "", *, conflicting: bool = False) -> tuple[Path, Path, Path]:
+def write_inputs(
+    directory: Path, second_cost: str = "", *, conflicting: bool = False,
+    extra_prices: tuple[tuple[str, str], ...] = (),
+) -> tuple[Path, Path, Path]:
     tsv = directory / "synthetic input.tsv"
     xlsx = directory / "synthetic sourcing.xlsx"
     output = directory / "final workbooks"
@@ -26,20 +31,24 @@ def write_inputs(directory: Path, second_cost: str = "", *, conflicting: bool = 
     with tsv.open("w", encoding="utf-16", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t")
         writer.writerow(headers)
-        entries = [("1", " --0007", "2.5"), ("1", "0008", second_cost)]
+        entries = [
+            ("1", " --0007", "2.5", "3.25"),
+            *(("2", item, price, "76.84941") for item, price in extra_prices),
+            ("1", "0008", second_cost, "3.25"),
+        ]
         if conflicting:
-            entries.append(("2", "0008", "17"))
-        for level, item, price in entries:
+            entries.append(("2", "0008", "17", "3.25"))
+        for level, item, price, extended in entries:
             row = [""] * 48
             row[:5] = [level, item, "Oracle", "", "Part"]
-            row[14], row[17], row[29] = "1.00", "3.25", price
+            row[14], row[17], row[29] = "1.00", extended, price
             writer.writerow(row)
 
     book = Workbook()
     try:
         sheet = book.create_sheet("Sourcing data")
         sheet.append(("Item", "Description", "Type", "Sourcing", "Material type", "Special alert"))
-        for item in ("0007", "0008"):
+        for item in ("0007", "0008", *(item for item, _ in extra_prices)):
             sheet.append((item, "", "", "Buy America", "Metal"))
         book.save(xlsx)
     finally:
@@ -59,6 +68,58 @@ def run_export(tsv: Path, xlsx: Path, output: Path, *, groups: str = "0007\n0008
 
 def final_name(item: str) -> str:
     return f"BOM_Sourcing_Split_{item}_rev.A00.xlsx"
+
+
+def test_final_xlsx_serializes_decimal_constants_without_binary_artifacts(tmp_path: Path) -> None:
+    prices = (
+        ("76.84941", "76.84941"), ("0.55973", "0.55973"), ("83.45095", "83.45095"),
+        ("9.9333", "9.9333"), ("0", "0"), ("-0.125", "-0.125"),
+        ("0.000000123456", "1.23456E-7"), ("1234567890.12345", "1234567890.12345"),
+        ("123456789012345.6", "123456789012346"),
+    )
+    tsv, xlsx, output = write_inputs(
+        tmp_path, extra_prices=tuple((f"X{i}", value) for i, (value, _) in enumerate(prices))
+    )
+    result = run_export(tsv, xlsx, output, groups="0007")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count("ztrátu číselné přesnosti") == 1
+    assert "Sourcing!G11, původní hodnota 123456789012345.6" in result.stderr
+    target = output / final_name("0007")
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with ZipFile(target) as archive:
+        def sheet_cells(sheet_index: int) -> dict[str, ET.Element]:
+            document = ET.fromstring(archive.read(f"xl/worksheets/sheet{sheet_index}.xml"))
+            return {cell.attrib["r"]: cell for cell in document.iter(f"{ns}c")}
+
+        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        assert tuple(sheet.attrib["name"] for sheet in workbook.iter(f"{ns}sheet")) == SHEETS
+        calc = workbook.find(f"{ns}calcPr")
+        assert calc is not None and calc.get("fullCalcOnLoad") == "1"
+        sourcing = sheet_cells(6)
+        for row, (_, expected) in enumerate(prices, start=3):
+            unit = sourcing[f"G{row}"]
+            total = sourcing[f"H{row}"]
+            assert unit.get("t") == "n" and unit.findtext(f"{ns}v") == expected
+            assert unit.get("s") is not None and total.get("s") is not None
+            assert total.findtext(f"{ns}f") == f'IF(G{row}="","",G{row}*D{row})'
+            assert sourcing[f"D{row}"].findtext(f"{ns}v") == "76.84941"
+        # Druhé uložení openpyxl při COST nesmí znovu změnit R ani text z Oracle.
+        original = sheet_cells(7)
+        assert original["B2"].findtext(f"{ns}is/{ns}t") == " --0007"
+        assert original["O3"].findtext(f"{ns}is/{ns}t") == "1.00"
+        assert original["R3"].findtext(f"{ns}is/{ns}t") == "76.84941"
+        assert sheet_cells(8)["R3"].findtext(f"{ns}v") == "76.84941"
+
+    book = load_workbook(target)
+    try:
+        sheet = book["Sourcing"]
+        assert sheet["G3"].data_type == "n"
+        assert sheet["G3"].number_format == "0.#####"
+        assert sheet["H3"].data_type == "f"
+        assert sheet["G1"].fill.fgColor.rgb == "FF1F4E78"
+        assert sheet["G3"].border.left.color.rgb == "FFD9D9D9"
+    finally:
+        book.close()
 
 
 def test_publishes_only_one_priced_workbook_per_group_and_preserves_inputs(tmp_path: Path) -> None:

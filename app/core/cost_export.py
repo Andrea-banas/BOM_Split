@@ -1,7 +1,6 @@
 """Doplnění Oracle cen do nového sešitu BOM Split COST."""
 
 import csv
-import math
 import os
 from copy import copy
 from dataclasses import dataclass
@@ -20,8 +19,9 @@ from .bom_export import ExcelPrecisionWarning
 from .bom_import import _decode
 from .cost_lookup import lookup_unit_costs
 from .excel_formatting import (
-    DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, loses_excel_precision, number_format, style_header,
+    DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
 )
+from .excel_numeric_xml import ExcelNumericValues
 from .item_normalization import normalize_item
 from .sourcing_import import _item_text
 
@@ -157,6 +157,8 @@ def export_cost_workbook(
             lookup = lookup_unit_costs(paths, items.values())
             if any(price is not None for price in lookup.prices.values()):
                 _validate_price_metadata(paths, lookup.prices)
+            numeric = ExcelNumericValues()
+            numeric.preserve_from(source)
             _extend_cost_columns(sheet)
 
             for row, item in items.items():
@@ -164,29 +166,31 @@ def export_cost_workbook(
                 unit = sheet.cell(row, 7)
                 total = sheet.cell(row, 8)
                 unit.border = total.border = DATA_BORDER
+                numeric.forget(unit)
+                numeric.forget(total)
                 unit.value = total.value = None
                 if price is None:
                     continue
-                number = float(price)
-                if not math.isfinite(number):
-                    raise CostExportError(f"Sourcing!G{row}: cena je mimo číselný rozsah XLSX.")
-                display = excel_display_value(number)
-                if loses_excel_precision(price, number, display):
+                try:
+                    stored = excel_numeric_value(price)
+                except OverflowError as error:
+                    raise CostExportError(f"Sourcing!G{row}: cena je mimo číselný rozsah XLSX.") from error
+                if stored != price:
                     warnings.append(ExcelPrecisionWarning(sheet.title, unit.coordinate, price))
-                unit.value = number
+                numeric.write(unit, stored)
                 total.value = f'=IF(G{row}="","",G{row}*D{row})'
-                unit.number_format = number_format(display)
+                unit.number_format = number_format(stored)
                 quantity = sheet.cell(row, 4).value
                 # Odhad ovlivní jen formát H, vlastní hodnotu dál počítá Excel vzorcem.
                 total.number_format = (
-                    number_format(excel_display_value(number * quantity))
+                    number_format(excel_display_value(float(stored) * quantity))
                     if type(quantity) in (int, float) else GENERAL_NUMBER_FORMAT
                 )
 
             # Hotový soubor zveřejníme až po úspěšném zápisu bez přepsání cíle.
             with TemporaryDirectory(prefix=".bom-cost-", dir=target.parent) as staging:
                 pending = Path(staging) / target.name
-                book.save(pending)
+                numeric.save(book, pending)
                 if os.name == "nt":
                     os.rename(pending, target)
                 else:

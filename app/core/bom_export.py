@@ -1,6 +1,5 @@
 """Export jedné ověřené skupiny Oracle BOM do osmilistového XLSX."""
 
-import math
 import os
 import re
 from dataclasses import dataclass
@@ -18,7 +17,8 @@ from .bom_filtering import filter_documentation
 from .bom_import import BomRow, import_bom
 from .bom_selection import SelectedAssemblyGroup, parse_assembly_groups, select_assembly_groups
 from .bom_split import BomSplitResult, split_bom
-from .excel_formatting import DATA_BORDER, excel_display_value, loses_excel_precision, number_format, style_header
+from .excel_formatting import DATA_BORDER, excel_numeric_value, number_format, style_header
+from .excel_numeric_xml import ExcelNumericValues
 from .hsbt_filtering import filter_hsbt
 from .item_normalization import normalize_item
 from .sourcing_lookup import SourcingRecord, lookup_sourcing
@@ -73,19 +73,20 @@ def _split_headers(headers: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _append_row(
-    sheet: Worksheet, row_number: int, values: Iterable[str | Decimal], warnings: list[ExcelPrecisionWarning]
+    sheet: Worksheet, row_number: int, values: Iterable[str | Decimal], warnings: list[ExcelPrecisionWarning],
+    numeric: ExcelNumericValues,
 ) -> None:
     for column, value in enumerate(values, start=1):
         cell = sheet.cell(row_number, column)
         if isinstance(value, Decimal):
-            number = float(value)
-            if not math.isfinite(number):
-                raise BomExportError(f"{sheet.title}!{cell.coordinate}: hodnota je mimo číselný rozsah XLSX.")
-            display = excel_display_value(number)
-            if loses_excel_precision(value, number, display):
+            try:
+                stored = excel_numeric_value(value)
+            except OverflowError as error:
+                raise BomExportError(f"{sheet.title}!{cell.coordinate}: {error}") from error
+            if stored != value:
                 warnings.append(ExcelPrecisionWarning(sheet.title, cell.coordinate, value))
-            cell.value = number
-            cell.number_format = number_format(display)
+            numeric.write(cell, stored)
+            cell.number_format = number_format(stored)
         else:
             if len(value) > 32767:
                 raise BomExportError(f"{sheet.title}!{cell.coordinate}: text je delší než kapacita buňky XLSX.")
@@ -111,15 +112,16 @@ def _summary_sheet(
     sheet: Worksheet,
     items: tuple[AggregatedItem, ...],
     warnings: list[ExcelPrecisionWarning],
+    numeric: ExcelNumericValues,
     *,
     with_cost_headers: bool = False,
 ) -> None:
     headers = (*_SUMMARY_HEADERS, "Unit Cost", "Total Cost") if with_cost_headers else _SUMMARY_HEADERS
-    _append_row(sheet, 1, headers, warnings)
+    _append_row(sheet, 1, headers, warnings, numeric)
     for row_number, item in enumerate(items, start=2):
         _append_row(
             sheet, row_number, (item.item, item.description, item.type, item.total, item.material_type, item.sourcing),
-            warnings,
+            warnings, numeric,
         )
     _finish_sheet(sheet)
 
@@ -129,10 +131,11 @@ def _raw_sheet(
     headers: tuple[str, ...],
     rows: Iterable[BomRow],
     warnings: list[ExcelPrecisionWarning],
+    numeric: ExcelNumericValues,
     *,
     normalize: bool = False,
 ) -> None:
-    _append_row(sheet, 1, _split_headers(headers) if normalize else headers, warnings)
+    _append_row(sheet, 1, _split_headers(headers) if normalize else headers, warnings, numeric)
     for row_number, row in enumerate(rows, start=2):
         values: list[str | Decimal] = list(row.values)
         if normalize:
@@ -140,7 +143,7 @@ def _raw_sheet(
             # Pouze BOMs_Split zapisuje fyzické sloupce O a R jako čísla.
             values[14] = row.quantity
             values[17] = row.extended_quantity
-        _append_row(sheet, row_number, values, warnings)
+        _append_row(sheet, row_number, values, warnings, numeric)
     _finish_sheet(sheet)
 
 
@@ -148,18 +151,21 @@ def _save_workbook(
     path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult
 ) -> tuple[ExcelPrecisionWarning, ...]:
     warnings: list[ExcelPrecisionWarning] = []
+    numeric = ExcelNumericValues()
     workbook = Workbook()
     try:
         workbook.remove(workbook.active)
         for category in aggregation.categories:
-            _summary_sheet(workbook.create_sheet(category.name), category.items, warnings)
-        _summary_sheet(workbook.create_sheet("Sourcing"), aggregation.sourcing_items, warnings, with_cost_headers=True)
-        _raw_sheet(workbook.create_sheet("BOMs"), group.bom.headers, group.bom.rows, warnings)
+            _summary_sheet(workbook.create_sheet(category.name), category.items, warnings, numeric)
+        _summary_sheet(
+            workbook.create_sheet("Sourcing"), aggregation.sourcing_items, warnings, numeric, with_cost_headers=True
+        )
+        _raw_sheet(workbook.create_sheet("BOMs"), group.bom.headers, group.bom.rows, warnings, numeric)
         _raw_sheet(
             workbook.create_sheet("BOMs_Split"), group.bom.headers, (entry.row for entry in split.kept_rows),
-            warnings, normalize=True,
+            warnings, numeric, normalize=True,
         )
-        workbook.save(path)
+        numeric.save(workbook, path)
     finally:
         workbook.close()
     return tuple(warnings)
