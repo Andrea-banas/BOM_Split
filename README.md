@@ -24,6 +24,14 @@ V adresáři projektu spusťte v PowerShellu následující příkaz s vlastním
 
 Pro každou skupinu vznikne jeden finální osm-listový sešit s cenami a vzorci, například `output/BOM_Sourcing_Split_ROOT_A_ROOT_B_rev.A00.xlsx`. Výchozí složka `output` je relativní k aktuálnímu adresáři. Jinou složku lze zvolit pomocí `--output`. Export odmítne přepsat existující sešit.
 
+Jako alternativu k sourcingovému XLSX zadejte cestu k existující SQLite databázi v2:
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.export_bom_with_cost '.\oracle.tsv' --sqlite '.\sourcing-test.sqlite3' '--groups=ROOT_A,ROOT_B'
+```
+
+SQLite se otevře pouze pro čtení. Cena se stále načítá z aktuálního Oracle TSV. U obou zdrojů sourcingu export nejprve prověří všechny zadané skupiny. Pokud některá obsahuje chybějící nebo neplatný sourcing, příkaz vypíše souhrn podle skupin a žádný finální sešit z dávky nezveřejní.
+
 ## Použití importéru
 
 V adresáři projektu spusťte `python` a použijte importér přímo z Pythonu.

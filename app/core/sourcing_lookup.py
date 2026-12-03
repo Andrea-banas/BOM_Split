@@ -94,11 +94,15 @@ class SourcingValidationError(ValueError):
 
 def validate_sourcing_fields(sourcing: str | None, material_type: str | None) -> tuple[str, ...]:
     errors: list[str] = []
-    if sourcing is None or not sourcing.strip():
+    if sourcing is not None and not isinstance(sourcing, str):
+        errors.append("Sourcing musí být text.")
+    elif sourcing is None or not sourcing.strip():
         errors.append("chybí Sourcing.")
     elif sourcing not in _ALLOWED_SOURCING:
         errors.append(f"nepovolený Sourcing {sourcing!r}.")
-    if material_type is None or not material_type.strip():
+    if material_type is not None and not isinstance(material_type, str):
+        errors.append("Material type musí být text.")
+    elif material_type is None or not material_type.strip():
         errors.append("chybí Material type.")
     return tuple(errors)
 

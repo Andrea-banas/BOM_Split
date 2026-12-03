@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,7 @@ from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileExceptio
 
 from app.core.bom_export import BomExportResult, export_bom_workbooks
 from app.core.cost_export import export_cost_workbook
+from app.core.database import DatabaseSchemaError, ItemDatabase
 from app.core.sourcing_import import import_sourcing_xlsx
 
 
@@ -53,22 +55,34 @@ def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExpo
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tsv", type=Path, help="Oracle TSV s kusovníkem a sloupcem Unit Cost")
-    parser.add_argument("xlsx", type=Path, help="Sourcingová databáze XLSX")
+    parser.add_argument("xlsx", nargs="?", type=Path, help="Sourcingová databáze XLSX")
+    parser.add_argument("--sqlite", type=Path, help="Cesta k sourcingové databázi SQLite v2 pouze pro čtení")
     parser.add_argument("--groups", required=True, help="Item oddělené čárkami, jedna skupina na řádek")
     parser.add_argument("--output", default=Path("output"), type=Path, help="Složka pro finální sešity (výchozí: output)")
     parser.add_argument("--sheet", help="Název sourcingového listu, jinak se použije aktivní list")
     args = parser.parse_args(argv)
+    if (args.xlsx is None) == (args.sqlite is None):
+        parser.error("Zadejte právě jeden zdroj sourcingu: XLSX nebo --sqlite.")
+    if args.sqlite is not None and args.sheet is not None:
+        parser.error("--sheet lze použít pouze se sourcingovým XLSX.")
 
     try:
-        sourcing = import_sourcing_xlsx(args.xlsx, sheet_name=args.sheet)
-        for warning in sourcing.warnings:
-            print(f"Upozornění XLSX {sourcing.sheet_name!r}!{warning.cell}: {warning.message}", file=sys.stderr)
+        if args.sqlite is not None:
+            try:
+                records = ItemDatabase(args.sqlite).read_sourcing_records()
+            except (sqlite3.Error, DatabaseSchemaError) as error:
+                raise ValueError(f"Sourcingová SQLite {str(args.sqlite)!r}: {error}") from error
+        else:
+            sourcing = import_sourcing_xlsx(args.xlsx, sheet_name=args.sheet)
+            records = sourcing.records
+            for warning in sourcing.warnings:
+                print(f"Upozornění XLSX {sourcing.sheet_name!r}!{warning.cell}: {warning.message}", file=sys.stderr)
 
         output = args.output.resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         # Dočasná složka je vedle výstupu, aby finální přesun proběhl na stejném svazku.
         with TemporaryDirectory(prefix=".bom-split-cost-", dir=output.parent, ignore_cleanup_errors=True) as temp:
-            split_workbooks = export_bom_workbooks(args.tsv, args.groups, sourcing.records, temp)
+            split_workbooks = export_bom_workbooks(args.tsv, args.groups, records, temp, summarize_sourcing_errors=True)
             staged: list[BomExportResult] = []
             for split in split_workbooks:
                 cost = export_cost_workbook(split.path, args.tsv)

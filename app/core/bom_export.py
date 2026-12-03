@@ -21,7 +21,7 @@ from .excel_formatting import DATA_BORDER, excel_numeric_value, number_format, s
 from .excel_numeric_xml import ExcelNumericValues
 from .hsbt_filtering import filter_hsbt
 from .item_normalization import normalize_item
-from .sourcing_lookup import SourcingRecord, lookup_sourcing
+from .sourcing_lookup import SourcingLookupResult, SourcingRecord, SourcingValidationError, lookup_sourcing
 
 _SUMMARY_HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
 _UNSAFE_FILENAME = re.compile(r"[^\w.-]+")
@@ -30,6 +30,15 @@ _MIN_COLUMN_WIDTHS = {"Item": 18, "Description": 24, "Material type": 16, "Sourc
 
 class BomExportError(ValueError):
     """Výstupní sešit nelze bezpečně vytvořit."""
+
+
+class BomExportSourcingError(BomExportError):
+    """Souhrn problémů sourcingu všech zadaných skupin."""
+
+    def __init__(self, failures: tuple[tuple[int, SourcingValidationError], ...]) -> None:
+        self.failures = failures
+        details = "\n".join(f"Skupina {line}:\n{error}" for line, error in failures)
+        super().__init__(f"Sourcing není kompletní. Žádný sešit nebyl vytvořen.\n{details}")
 
 
 @dataclass(frozen=True)
@@ -178,6 +187,7 @@ def export_bom_workbooks(
     output_directory: str | Path,
     *,
     overwrite: bool = False,
+    summarize_sourcing_errors: bool = False,
 ) -> tuple[BomExportResult, ...]:
     """Ověří všechny skupiny a uloží jeden XLSX pro každý řádek zadání."""
     bom = import_bom(tsv_path)
@@ -185,7 +195,8 @@ def export_bom_workbooks(
     records = tuple(sourcing_records)
     directory = Path(output_directory)
     names: set[str] = set()
-    prepared: list[tuple[Path, SelectedAssemblyGroup, BomSplitResult, BomAggregationResult]] = []
+    checked: list[tuple[Path, SelectedAssemblyGroup, SourcingLookupResult]] = []
+    sourcing_failures: list[tuple[int, SourcingValidationError]] = []
     for group in groups:
         name = _output_name(group)
         target = directory / name
@@ -195,7 +206,23 @@ def export_bom_workbooks(
         if not overwrite and (target.exists() or target.is_symlink()):
             raise FileExistsError(f"Výstupní soubor již existuje: {target}")
         filtered = filter_hsbt(group, filter_documentation(group))
-        split = split_bom(group, lookup_sourcing(filtered, records))
+        try:
+            sourcing = lookup_sourcing(filtered, records)
+        except SourcingValidationError as error:
+            if not summarize_sourcing_errors:
+                raise
+            sourcing_failures.append((group.group.line_number, error))
+            continue
+        if summarize_sourcing_errors and sourcing.missing_items:
+            sourcing_failures.append((group.group.line_number, SourcingValidationError((), sourcing.missing_items)))
+        checked.append((target, group, sourcing))
+
+    if sourcing_failures:
+        raise BomExportSourcingError(tuple(sourcing_failures))
+
+    prepared: list[tuple[Path, SelectedAssemblyGroup, BomSplitResult, BomAggregationResult]] = []
+    for target, group, sourcing in checked:
+        split = split_bom(group, sourcing)
         prepared.append((target, group, split, aggregate_bom(split)))
 
     directory.mkdir(parents=True, exist_ok=True)
