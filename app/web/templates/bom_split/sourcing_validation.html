@@ -1,0 +1,120 @@
+{% extends parent_template %}
+{% block title %}New BOM Split · Sourcing validation{% endblock %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+  <script src="{{ url_for('.static', filename='sourcing_validation.js') }}" defer></script>
+{% endblock %}
+{% macro form_fields() %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="version" value="{{ version }}">
+{% endmacro %}
+{% block content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout">
+    <header class="bom-split__header">
+      <h1 id="bom-split-title">Sourcing validation</h1>
+      <ol class="bom-split__steps" aria-label="BOM Split progress">
+        <li>Upload</li><li>Groups</li><li aria-current="step">Validation</li><li>Export</li>
+      </ol>
+      <p>{{ receipt.filename }}</p>
+    </header>
+    {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
+    {% if report is not none %}
+    <dl class="bom-split__card bom-split__validation-counts">
+      <div><dt>Checked items</dt><dd>{{ report.checked }}</dd></div>
+      <div><dt>Valid</dt><dd>{{ report.valid }}</dd></div>
+      <div><dt>Missing</dt><dd>{{ report.missing }}</dd></div>
+      <div><dt>Invalid sourcing</dt><dd>{{ report.invalid }}</dd></div>
+    </dl>
+    {% if report.problems %}
+    {% set labels = {
+      "missing_record": "The sourcing record is missing.",
+      "missing_item": "Item is missing from the sourcing record.",
+      "missing_sourcing": "Sourcing is missing.",
+      "unsupported_sourcing": "The sourcing value is not allowed.",
+      "invalid_sourcing_type": "Sourcing must be text.",
+      "missing_material_type": "Material type is missing.",
+      "invalid_material_type": "Material type must be text.",
+      "duplicate_record": "The item has multiple sourcing records."
+    } %}
+    <section aria-labelledby="sourcing-issues" class="bom-split__validation-issues" data-sourcing-issues>
+      <h2 id="sourcing-issues">Sourcing issues</h2>
+      {% if not can_edit %}<p>Your account can view sourcing issues. Editing requires sourcing permission.</p>{% endif %}
+      <div class="bom-split__actions">
+        <label>Search <input type="search" data-sourcing-search placeholder="Item, Description or Type"></label>
+        <label>Status
+          <select data-sourcing-filter>
+            <option value="">All issues</option><option value="missing">Missing</option><option value="invalid">Invalid</option>
+          </select>
+        </label>
+      </div>
+      <p data-sourcing-empty role="status" hidden>No matching issues.</p>
+      {% for item, problem in report.problems.items() %}
+      {% set diagnostic = problem.first %}
+      <article class="bom-split__card" data-sourcing-issue="{{ 'missing' if problem.missing else 'invalid' }}">
+        <div class="bom-split__card-top">
+          <h3 data-sourcing-label>{{ item or "(Missing Item)" }}</h3>
+          <span class="bom-split__status">{{ 'Missing' if problem.missing else 'Invalid' }}</span>
+        </div>
+        <dl class="bom-split__receipt">
+          <dt>Description</dt><dd data-sourcing-label>{{ diagnostic.description }}</dd>
+          <dt>Type</dt><dd data-sourcing-label>{{ diagnostic.type }}</dd>
+          <dt>Reason</dt>
+          <dd><ul>{% for reason in diagnostic.reasons %}<li>{{ labels.get(reason.code, reason.message) }}</li>{% endfor %}</ul></dd>
+        </dl>
+        <details>
+          <summary>Affected groups and root assemblies</summary>
+          <ul>
+          {% for occurrence_group in problem.diagnostics %}
+            <li>Group {{ occurrence_group.group.line_number }}
+              <ul>
+              {% for occurrence in occurrence_group.occurrences %}
+                <li>{{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}</li>
+              {% endfor %}
+              </ul>
+            </li>
+          {% endfor %}
+          </ul>
+        </details>
+        {% if can_edit and item %}
+        <details>
+          <summary>{{ "Add sourcing" if problem.missing else "Edit sourcing" }}</summary>
+          {% if problem.stored and problem.stored.data.sourcing and problem.stored.data.sourcing not in choices %}
+          <p>Current sourcing: {{ problem.stored.data.sourcing }}</p>
+          {% endif %}
+          <form method="post" class="bom-split__actions">
+            {{ form_fields() }}
+            <input type="hidden" name="item" value="{{ item }}">
+            <input type="hidden" name="item_version" value="{{ problem.version }}">
+            <label>Sourcing
+              <select name="sourcing" required>
+                <option value="">Choose sourcing</option>
+                {% for choice in choices %}
+                <option value="{{ choice }}"{% if problem.stored and choice == problem.stored.data.sourcing %} selected{% endif %}>{{ choice }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>Material type <input name="material_type" required value="{{ problem.stored.data.material_type or '' if problem.stored else '' }}"></label>
+            <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="repair">Save sourcing</button>
+          </form>
+        </details>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% elif continued %}
+    <p class="bom-split__notice" role="status">Sourcing validated. Excel export is not available yet.</p>
+    {% else %}
+    <p class="bom-split__notice" role="status">All checked items have valid sourcing.</p>
+    {% endif %}
+    {% endif %}
+    <form method="post" class="bom-split__group-toolbar">
+      {{ form_fields() }}
+      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">Back to Groups</a>
+      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="continue"
+              {% if report is none or report.problems or continued %}disabled{% endif %}>Continue</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

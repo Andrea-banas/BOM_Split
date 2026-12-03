@@ -35,7 +35,7 @@
       <p>{{ receipt.filename }} · {{ roots | length }} root assemblies</p>
     </header>
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
-    {% if draft.confirmed %}<p class="bom-split__notice" role="status">Groups confirmed. Next step: sourcing validation (not available yet).</p>{% endif %}
+    {% if draft.confirmed %}<p class="bom-split__notice" role="status">Groups confirmed.</p>{% endif %}
     {% set ambiguous = receipt.ambiguous_roots %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id) %}
     <div class="bom-split__group-layout" data-assembly-board>
@@ -105,7 +105,11 @@
           {% if not memberships %}<li>No groups selected.</li>{% endif %}
         </ul>
       </details>
+      {% if draft.confirmed %}
+      <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.sourcing_validation', upload_id=upload_id) }}">Continue to validation</a>
+      {% else %}
       <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm">Confirm groups</button>
+      {% endif %}
     </form>
   </div>
 </section>

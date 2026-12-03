@@ -14,10 +14,11 @@ python -m venv .venv
 
 Otevřete `http://127.0.0.1:5000/bom-split/`. Lokální továrna poskytuje syntetickou vývojovou identitu pouze pro loopback. Tento režim je určený pro lokální práci a testování.
 
-Volitelně před spuštěním nastavte absolutní cestu k existující testovací databázi v2:
+Pro místní ověření kroku Validation nastavte před spuštěním absolutní cestu k existující testovací databázi v2. Volitelný druhý řádek povolí opravy v lokálním náhledu. Použijte ho pouze s testovací databází.
 
 ```powershell
 $env:BOM_SPLIT_DATABASE_PATH = 'D:\ExampleData\BOMSplit\sourcing-test.sqlite3'
+$env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 ```
 
 Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
@@ -42,6 +43,7 @@ portal_app.register_blueprint(create_blueprint(
     url_prefix="/tps/bom-split",
     resolve_identity=lambda: example_identity_service.current_user_id(),
     has_permission=lambda actor: example_policy.allows(actor, "bom_split.view"),
+    has_sourcing_edit_permission=lambda actor: example_policy.allows(actor, "bom_split.sourcing.edit"),
     issue_csrf_token=lambda: example_csrf.issue_token(),
     validate_csrf_token=lambda token: example_csrf.is_valid(token),
 ))
@@ -91,6 +93,13 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 `BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující SQLite databázi v2 na trvalém zapisovatelném úložišti. Uložte ji mimo adresář s aplikací a mimo kořen nasazení. `BOM_SPLIT_DEPLOYMENT_ROOT` může vymezit společný kořen všech verzí portálu. Výchozí hranicí je `portal_app.root_path`.
 
 Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migraci databáze provádí správce samostatně podle [README](README.md). Databázový soubor i rodičovská složka musí umožnit zápis budoucímu procesu portálu. Složka musí přežít výměnu nasazené verze a mít nastavené zálohování. Chybná konfigurace se zobrazí jako obecná diagnostika bez cesty, obsahu databáze nebo výpisu výjimky.
+
+## Validace sourcingu
+
+- **Continue to validation** vyžaduje neexpirovaný upload ověřeného vlastníka a potvrzené skupiny. Data se čtou z existující databáze SQLite v2. Názvy kategorií a materiálový typ ověřují stejná pravidla jako export. Počty zahrnují unikátní normalizované Item napříč skupinami. Podrobnosti zachovávají všechny dotčené skupiny, kořeny a původní řádky TSV.
+- Validace se řídí stejným pořadím jako export. Nejprve odfiltruje dokumentaci a HSBT, pak ověří sourcing položek potřebných pro hierarchický split včetně pravidel Assemble Secheron a Noble parts.
+- Pro editaci musí `has_sourcing_edit_permission(actor)` výslovně vrátit `True`. Bez adaptéru zůstává stránka pro čtení. Jména oprávnění v příkladu registrace jsou syntetická. Zápis i audit proběhnou v jedné transakci a používají ověřeného autora portálu, aktuální verzi skupin a verzi konkrétního sourcingového záznamu. Souběžná změna vrací HTTP 409.
+- Po opravě se znovu načte aktuální SQLite a zkontrolují se všechny potvrzené skupiny. Akce **Continue** znovu ověří data na serveru. Chybějící nebo neplatný sourcing ji zablokuje. Tento krok žádný XLSX nevytváří.
 
 ## Co musí potvrdit správce portálu
 

@@ -418,3 +418,39 @@
   border-radius: 0.5rem;
   background: var(--bom-split-surface, var(--_bom-panel));
 }
+
+.bom-split .bom-split__validation-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.6rem;
+  margin-block: 0.8rem;
+}
+
+.bom-split .bom-split__validation-counts dd {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 650;
+}
+
+.bom-split .bom-split__validation-issues > .bom-split__card {
+  margin-block: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.bom-split .bom-split__validation-issues :is(input, select) {
+  max-width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.4rem;
+  background: var(--bom-split-background, var(--_bom-bg));
+  color: inherit;
+  font: inherit;
+}
+
+.bom-split .bom-split__validation-issues details + details {
+  margin-block-start: 0.65rem;
+}
+
+.bom-split .bom-split__validation-issues [hidden] {
+  display: none;
+}

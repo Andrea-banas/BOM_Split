@@ -1,5 +1,6 @@
 """Krok Upload v portálu a správa životnosti uložených souborů."""
 
+import sqlite3
 from pathlib import Path
 from typing import Callable
 from uuid import UUID
@@ -9,15 +10,19 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.core.bom_import import import_bom
+from app.core.database import ItemDatabase, ItemVersionConflict
 from app.core.item_normalization import normalize_item
+from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
+from app.core.sourcing_lookup import ALLOWED_SOURCING
 
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
+from .sourcing_validation import SourcingStateConflict, build_sourcing_report, repair_sourcing
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_UPLOAD_ENDPOINTS = {"upload", "upload_receipt", "remove_upload", "assembly_groups"}
+_UPLOAD_ENDPOINTS = {"upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation"}
 
 
 def _positive_int(key: str, default: int) -> int:
@@ -52,6 +57,8 @@ def register_upload_routes(
     current_actor: Callable[[], str],
     issue_csrf_token: Callable[[], str] | None,
     validate_csrf_token: Callable[[str], bool] | None,
+    get_sourcing_database: Callable[[], ItemDatabase],
+    has_sourcing_edit_permission: Callable[[str], bool] | None,
 ) -> None:
     def page(
         *, error: str | None = None, status: int = 200, receipt: UploadReceipt | None = None,
@@ -85,6 +92,15 @@ def register_upload_routes(
                 current_app.logger.warning("BOM Split CSRF validation adapter failed.")
         abort(403)
 
+    def can_edit_sourcing(actor: str) -> bool:
+        if has_sourcing_edit_permission is None:
+            return False
+        try:
+            return has_sourcing_edit_permission(actor) is True
+        except Exception:
+            current_app.logger.warning("BOM Split sourcing permission adapter failed.")
+            return False
+
     @blueprint.url_value_preprocessor
     def limit_multipart(endpoint: str | None, values: dict | None) -> None:
         # Nastavíme limit před případnou kontrolou CSRF v portálu, která může načíst formulář.
@@ -92,7 +108,7 @@ def register_upload_routes(
             return
         configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
         limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
-        if (endpoint or "").rpartition(".")[2] == "assembly_groups":
+        if (endpoint or "").rpartition(".")[2] in {"assembly_groups", "sourcing_validation"}:
             limit = _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
@@ -108,8 +124,8 @@ def register_upload_routes(
 
     @blueprint.errorhandler(RequestEntityTooLarge)
     def request_too_large(error: RequestEntityTooLarge) -> tuple[str, int]:
-        if (request.endpoint or "").rpartition(".")[2] == "assembly_groups":
-            return page(error="The assembly group request is too large.", status=413)
+        if (request.endpoint or "").rpartition(".")[2] in {"assembly_groups", "sourcing_validation"}:
+            return page(error="The workflow request is too large.", status=413)
         return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
 
     @blueprint.route("/new/upload", methods=["GET", "POST"])
@@ -212,6 +228,74 @@ def register_upload_routes(
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
             draft=draft, previews=previews, memberships=memberships,
             output_count=sum(name is not None for name in previews), error=error,
+        ), status
+
+    @blueprint.route("/new/upload/<uuid:upload_id>/validation", methods=["GET", "POST"])
+    def sourcing_validation(upload_id: UUID) -> Response | tuple[str, int]:
+        post = request.method == "POST"
+        if post:
+            check_csrf()
+        token = get_csrf_token()
+        actor = current_actor()
+        can_edit = can_edit_sourcing(actor)
+        action = request.form.get("action") if post else None
+        if action == "repair" and not can_edit:
+            abort(403)
+        error, status, continued = None, 200, False
+        report = None
+        try:
+            with _store().open_upload(actor, upload_id) as opened:
+                if opened is None:
+                    abort(404)
+                directory, receipt = opened
+                draft = GroupDraft.read(directory)
+                if not draft.confirmed or not draft.groups or not all(draft.groups):
+                    if post:
+                        abort(409, description="Confirm the current assembly groups before validating sourcing.")
+                    return redirect(url_for(".assembly_groups", upload_id=upload_id), code=303)
+                source = directory / "oracle.tsv"
+                if source.is_symlink() or not source.is_file():
+                    abort(404)
+                try:
+                    database = get_sourcing_database()
+                except ValueError as failure:
+                    error, status = str(failure), 503
+                else:
+                    bom = import_bom(source)
+                    groups = draft.to_assembly_groups()
+                    report = build_sourcing_report(bom, groups, database)
+                    if post and request.form.get("version") != str(draft.version):
+                        error, status = "Assembly groups changed. Review the current validation result.", 409
+                    elif action == "repair":
+                        try:
+                            repair_sourcing(
+                                database, report, request.form.get("item", ""), request.form.get("item_version"),
+                                request.form.get("sourcing", ""), request.form.get("material_type", ""), actor,
+                            )
+                        except (SourcingStateConflict, DuplicateSourcingItemError, ItemVersionConflict, KeyError):
+                            error, status = "Sourcing changed. Review the current values before saving.", 409
+                            report = build_sourcing_report(bom, groups, database)
+                        except SourcingEditValidationError:
+                            error, status = "Choose an allowed sourcing value and enter a material type.", 400
+                        else:
+                            # Nové GET načte aktuální databázi a znovu ověří všechny potvrzené skupiny.
+                            return redirect(url_for(".sourcing_validation", upload_id=upload_id), code=303)
+                    elif action == "continue":
+                        if report.problems:
+                            error, status = "Resolve all sourcing issues before continuing.", 409
+                        else:
+                            continued = True
+                    elif post:
+                        error, status = "Choose a valid sourcing action.", 400
+        except UploadBusy as failure:
+            return page(error=str(failure), status=409)
+        except (OSError, sqlite3.Error, RuntimeError, ValueError, KeyError, TypeError):
+            return page(error="Sourcing validation is unavailable. Contact your administrator.", status=503)
+        return render_template(
+            "bom_split/sourcing_validation.html",
+            parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+            csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
+            can_edit=can_edit, choices=sorted(ALLOWED_SOURCING), error=error, continued=continued,
         ), status
 
     @blueprint.cli.command("cleanup-uploads")

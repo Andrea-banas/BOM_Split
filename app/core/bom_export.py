@@ -106,6 +106,21 @@ class BomExportSourcingError(BomExportError):
         super().__init__(f"Sourcing není kompletní. Žádný sešit nebyl vytvořen.\n{details}")
 
 
+def check_group_sourcing(
+    group: SelectedAssemblyGroup, records: Iterable[SourcingRecord],
+) -> tuple[frozenset[str], SourcingLookupResult | None, SourcingValidationError | None]:
+    """Ověří stejné položky pro webovou diagnostiku i export."""
+    filtered = filter_hsbt(group, filter_documentation(group))
+    keys = frozenset(normalize_item(row.item) for row in filtered.filtered_group.bom.rows)
+    try:
+        sourcing = lookup_sourcing(filtered, records)
+    except SourcingValidationError as error:
+        return keys, None, error
+    if sourcing.missing_items:
+        return keys, sourcing, SourcingValidationError((), sourcing.missing_items)
+    return keys, sourcing, None
+
+
 @dataclass(frozen=True)
 class ExcelPrecisionWarning:
     sheet: str
@@ -271,16 +286,13 @@ def export_bom_workbooks(
         names.add(name.casefold())
         if not overwrite and (target.exists() or target.is_symlink()):
             raise FileExistsError(f"Výstupní soubor již existuje: {target}")
-        filtered = filter_hsbt(group, filter_documentation(group))
-        try:
-            sourcing = lookup_sourcing(filtered, records)
-        except SourcingValidationError as error:
-            if not summarize_sourcing_errors:
-                raise
+        _, sourcing, error = check_group_sourcing(group, records)
+        if error is not None and summarize_sourcing_errors:
             sourcing_failures.append((group, error))
             continue
-        if summarize_sourcing_errors and sourcing.missing_items:
-            sourcing_failures.append((group, SourcingValidationError((), sourcing.missing_items)))
+        if sourcing is None:
+            assert error is not None
+            raise error
         checked.append((target, group, sourcing))
 
     if sourcing_failures:
