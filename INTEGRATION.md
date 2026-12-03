@@ -1,6 +1,6 @@
 # Integrace modulu BOM Split do Flask portálu
 
-BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Aktuální etapa zpřístupňuje úvodní stránku. Sekce exportu, sourcingu a auditu jsou označené jako dosud nedostupné.
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. **Audit history** je podsekcí **Sourcing Database**. Všechny webové funkce mají zatím stav **Not available yet**.
 
 ## Instalace a místní náhled
 
@@ -74,3 +74,11 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 - Kompatibilitu portálového prostředí s Pythonem a Flaskem, cestu mimo adresář nasazení, práva účtu služby a režim zálohování SQLite.
 
 Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní konfigurace portálu nebyla k dispozici.
+
+## Potvrzená pravidla budoucích revizí BOM
+
+- Vstupem je předchozí BOM Split XLSX a nový Oracle TSV. Výsledkem je aktualizovaný BOM Split včetně COST. Revize v názvu souboru se zvýší o jednu a původní soubor zůstane zachovaný.
+- Porovnávají se výhradně výsledné listy `Sourcing` předchozího a nového exportu. Změny odstraněných podstromů se nesledují.
+- Aktualizovaný sešit zachová všechny předchozí revizní listy. Nový list `Revision_Axx` obsahuje jedinou anglickou tabulku.
+- Tabulka uvádí `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství. Nezměněné položky se nezobrazují.
+- Ceny se aktualizují v rámci COST. Cenové změny nedostávají samostatný záznam v revizní tabulce.

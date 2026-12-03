@@ -9,41 +9,66 @@
   <div class="bom-split__layout">
     <header class="bom-split__header">
       <h1 id="bom-split-title">BOM Split</h1>
-      <p>Prepare Oracle bills of materials for sourcing and cost export.</p>
+      <p>Split, revise and inspect Oracle bills of materials, and manage sourcing data.</p>
     </header>
 
     {% if database_notice %}
     <p class="bom-split__notice" role="status"><strong>Sourcing database:</strong> {{ database_notice }}</p>
     {% endif %}
 
-    <section class="bom-split__card bom-split__export" aria-labelledby="bom-split-export-title">
-      <div class="bom-split__card-heading">
-        <h2 id="bom-split-export-title">New export</h2>
-        <span class="bom-split__status">Not available yet</span>
-      </div>
-      <ol class="bom-split__workflow">
-        <li>Upload Oracle TSV</li>
-        <li>Select assembly groups</li>
-        <li>Validate sourcing</li>
-        <li>Generate Excel files</li>
-        <li>Download results</li>
-      </ol>
-    </section>
-
-    <div class="bom-split__resources">
+    <div class="bom-split__cards">
+      <section class="bom-split__card bom-split__export" aria-labelledby="bom-split-export-title">
+        <div class="bom-split__card-heading">
+          <div class="bom-split__card-title">
+            <span class="bom-split__icon" aria-hidden="true">+</span>
+            <h2 id="bom-split-export-title">New BOM Split</h2>
+          </div>
+          <span class="bom-split__status">Not available yet</span>
+        </div>
+        <ol class="bom-split__workflow">
+          <li>Upload Oracle TSV</li>
+          <li>Select assembly groups</li>
+          <li>Validate sourcing</li>
+          <li>Generate Excel files</li>
+          <li>Download results</li>
+        </ol>
+      </section>
+      <section class="bom-split__card" aria-labelledby="bom-split-revision-title">
+        <div class="bom-split__card-heading">
+          <div class="bom-split__card-title">
+            <span class="bom-split__icon" aria-hidden="true">↻</span>
+            <h2 id="bom-split-revision-title">BOM Revision</h2>
+          </div>
+          <span class="bom-split__status">Not available yet</span>
+        </div>
+        <p>Update an existing BOM Split with a new Oracle TSV and record the changes.</p>
+      </section>
+      <section class="bom-split__card" aria-labelledby="bom-split-inspection-title">
+        <div class="bom-split__card-heading">
+          <div class="bom-split__card-title">
+            <span class="bom-split__icon" aria-hidden="true">✓</span>
+            <h2 id="bom-split-inspection-title">BOM Inspection</h2>
+          </div>
+          <span class="bom-split__status">Not available yet</span>
+        </div>
+        <p>Run an independent check of a generated BOM Split workbook.</p>
+      </section>
       <section class="bom-split__card" aria-labelledby="bom-split-sourcing-title">
         <div class="bom-split__card-heading">
-          <h2 id="bom-split-sourcing-title">Sourcing database</h2>
+          <div class="bom-split__card-title">
+            <span class="bom-split__icon" aria-hidden="true">▤</span>
+            <h2 id="bom-split-sourcing-title">Sourcing Database</h2>
+          </div>
           <span class="bom-split__status">Not available yet</span>
         </div>
         <p>Find items and manage their sourcing and material types.</p>
-      </section>
-      <section class="bom-split__card" aria-labelledby="bom-split-audit-title">
-        <div class="bom-split__card-heading">
-          <h2 id="bom-split-audit-title">Audit history</h2>
-          <span class="bom-split__status">Not available yet</span>
-        </div>
-        <p>Review sourcing changes and who recorded them.</p>
+        <section class="bom-split__audit" aria-labelledby="bom-split-audit-title">
+          <div class="bom-split__card-heading">
+            <h3 id="bom-split-audit-title">Audit history</h3>
+            <span class="bom-split__status">Not available yet</span>
+          </div>
+          <p>Review sourcing changes and who recorded them.</p>
+        </section>
       </section>
     </div>
   </div>
