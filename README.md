@@ -32,6 +32,8 @@ Jako alternativu k sourcingovému XLSX zadejte cestu k existující SQLite datab
 
 SQLite se otevře pouze pro čtení. Cena se stále načítá z aktuálního Oracle TSV. U obou zdrojů sourcingu export nejprve prověří všechny zadané skupiny. Pokud některá obsahuje chybějící nebo neplatný sourcing, příkaz vypíše souhrn podle skupin a žádný finální sešit z dávky nezveřejní.
 
+Při volání z Pythonu použijte `export_bom_workbooks(..., summarize_sourcing_errors=True)`. Výjimka `BomExportSourcingError` poskytuje `diagnostics` s jednou položkou pro každý normalizovaný Item v dané skupině. Každý výskyt obsahuje původní Item, Description a Type, fyzický řádek TSV a odpovídající kořen. Důvody jsou dostupné jako samostatné kódy a zprávy.
+
 ## Použití importéru
 
 V adresáři projektu spusťte `python` a použijte importér přímo z Pythonu.

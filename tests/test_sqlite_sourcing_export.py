@@ -3,14 +3,17 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from dataclasses import asdict
 from copy import copy
 from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
 
+from app.core.bom_export import BomExportSourcingError, export_bom_workbooks
 from app.core.database import ItemDatabase
 from app.core.sourcing_db_import import import_sourcing_to_database
+from app.core.sourcing_lookup import SourcingRecord
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHEETS = (
@@ -172,6 +175,61 @@ def test_conflicting_oracle_price_blocks_sqlite_export(
     assert result.returncode == 1
     assert "Item '0007' má konfliktní Unit Cost" in result.stderr
     assert not output.exists() and tsv.read_bytes() == before
+
+
+def test_structured_diagnostics_group_normalized_items_and_preserve_every_occurrence(
+    inputs: tuple[Path, Path, ItemDatabase], tmp_path: Path,
+) -> None:
+    tsv, _, database = inputs
+    with tsv.open("r", encoding="utf-16", newline="") as stream:
+        rows = list(csv.reader(stream, delimiter="\t"))
+    # Druhý kořen zmizí dokumentačním filtrem, ale jeho potomci k němu nadále patří.
+    rows[-1][4], rows[-1][17] = "S-Drawing-Doc", "0.000"
+    for level, item, description, item_type in (
+        ("2", " -NO-COST", "Druhý popis\nna dvou řádcích", "Oracle Subtype"),
+        ("3", " --ZERO", "Oracle popis ZERO", "Oracle Part"),
+    ):
+        row = rows[-1].copy()
+        row[:5] = [level, item, description, "", item_type]
+        rows.append(row)
+    with tsv.open("w", encoding="utf-16", newline="") as stream:
+        csv.writer(stream, delimiter="\t").writerows(rows)
+
+    with closing(sqlite3.connect(database.path)) as db, db:
+        db.execute("DELETE FROM items WHERE item_key = ?", ("NO-COST",))
+        db.execute("UPDATE items SET sourcing = ?, material_type = NULL WHERE item_key = ?", ("Invalid", "ZERO"))
+    records = (*database.read_sourcing_records(), SourcingRecord(" --ZERO", sourcing="Buy America", material_type="Metal"))
+    output = tmp_path / "output"
+    with pytest.raises(BomExportSourcingError) as caught:
+        export_bom_workbooks(tsv, "0007, 0008\n0008", records, output, summarize_sourcing_errors=True)
+
+    diagnostics = caught.value.diagnostics
+    assert [(issue.group.line_number, issue.normalized_item) for issue in diagnostics] == [
+        (1, "ZERO"), (1, "NO-COST"), (2, "NO-COST"), (2, "ZERO"),
+    ]
+    invalid, missing, second_missing, second_invalid = diagnostics
+    assert (invalid.item, invalid.description, invalid.type) == ("ZERO", "Oracle", "Part")
+    assert invalid.group.root_items == (" --0007", "0008")
+    assert invalid.tsv_line_numbers == (3, 15)
+    assert missing.tsv_line_numbers == (4, 13)
+    assert second_missing.tsv_line_numbers == (13,) and second_invalid.tsv_line_numbers == (15,)
+    assert [(entry.root_item, entry.root_line_number) for entry in missing.occurrences] == [
+        (" --0007", 2), ("0008", 12),
+    ]
+    assert [(entry.item, entry.description, entry.type) for entry in missing.occurrences] == [
+        ("NO-COST", "Oracle", "Part"), (" -NO-COST", "Druhý popis\nna dvou řádcích", "Oracle Subtype"),
+    ]
+    assert [issue.code for issue in missing.reasons] == ["missing_record"]
+    assert [issue.code for issue in invalid.reasons] == [
+        "unsupported_sourcing", "missing_material_type", "duplicate_record",
+    ]
+    assert invalid.reasons[-1].record_positions[0] == invalid.reasons[0].record_positions[0]
+    assert invalid.reasons[-1].record_positions[1] == len(records)
+    payload = asdict(second_invalid)
+    assert payload["occurrences"][0]["root_item"] == "0008"
+    assert payload["occurrences"][0]["description"] == "Oracle popis ZERO"
+    assert payload["reasons"][1]["code"] == "missing_material_type"
+    assert not output.exists()
 
 
 def test_existing_final_output_is_protected(inputs: tuple[Path, Path, ItemDatabase], tmp_path: Path) -> None:
