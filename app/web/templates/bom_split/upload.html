@@ -19,6 +19,7 @@
     </header>
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
     {% if receipt %}
+    {% set ambiguous_roots = receipt.ambiguous_roots %}
     <section class="bom-split__card" aria-labelledby="bom-upload-summary">
       <h2 id="bom-upload-summary">Upload summary</h2>
       <dl class="bom-split__receipt">
@@ -27,10 +28,11 @@
         <dt>Root assemblies</dt>
         <dd>
           <span>{{ receipt.roots | length }}</span>
-          <ol>{% for root in receipt.roots %}<li>{{ root }}</li>{% endfor %}</ol>
+          <ol>{% for root in receipt.roots %}<li>{{ root }}{% if root in ambiguous_roots %} · <strong>Ambiguous</strong>{% endif %}</li>{% endfor %}</ol>
         </dd>
-        <dt>Validation status</dt><dd><strong class="bom-split__status">Passed</strong></dd>
+        <dt>Validation status</dt><dd><strong class="bom-split__status">{{ "Passed with warnings" if ambiguous_roots else "Passed" }}</strong></dd>
       </dl>
+      {% if ambiguous_roots %}<p role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected in Groups.</p>{% endif %}
       <p>Groups · Not available yet</p>
       <form class="bom-split__actions" method="post" action="{{ url_for('.remove_upload', upload_id=upload_id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

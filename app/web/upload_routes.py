@@ -155,9 +155,9 @@ def register_upload_routes(
 
     @blueprint.cli.command("cleanup-uploads")
     def cleanup_uploads() -> None:
-        """Odstraní expirované Oracle TSV ze soukromého úložiště."""
+        """Odstraní expirované a osiřelé Oracle TSV ze soukromého úložiště."""
         try:
             removed = _store().cleanup()
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise click.ClickException("Upload cleanup failed. Check the private storage configuration.") from None
-        click.echo(f"Expired uploads removed: {removed}")
+        click.echo(f"Expired or orphaned uploads removed: {removed}")

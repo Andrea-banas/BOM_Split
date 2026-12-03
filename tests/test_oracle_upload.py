@@ -1,7 +1,10 @@
 import csv
 import io
 import re
+import subprocess
+import sys
 from pathlib import Path
+from time import monotonic, sleep
 from uuid import UUID
 
 import pytest
@@ -18,9 +21,13 @@ TOKEN = "synthetic-csrf-token"
 
 def oracle_tsv(
     encoding: str = "utf-8", *, header_edit=None, level: str = "1", quantity: str = "1.50",
+    items: tuple[str, ...] = (" - 0007", "COMPONENT", "0004"),
 ) -> bytes:
     headers = [f"Column {index}" for index in range(19)]
-    for index, name in ((0, "Level"), (1, "Item"), (14, "Quantity"), (17, "Extended Quantity"), (18, "Unit Cost")):
+    for index, name in (
+        (0, "Level"), (1, "Item"), (2, "Description"), (4, "Type"),
+        (14, "Quantity"), (17, "Extended Quantity"), (18, "Unit Cost"),
+    ):
         headers[index] = name
     if header_edit:
         index, name = header_edit
@@ -28,9 +35,9 @@ def oracle_tsv(
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, delimiter="\t")
     writer.writerow(headers)
-    for item, depth in ((" - 0007", level), ("COMPONENT", "2"), ("0004", level)):
+    for index, item in enumerate(items):
         row = [""] * len(headers)
-        row[0], row[1], row[14], row[17] = depth, item, quantity, "3.00"
+        row[0], row[1], row[14], row[17] = ("2" if index == 1 else level), item, quantity, "3.00"
         writer.writerow(row)
     return stream.getvalue().encode(encoding)
 
@@ -92,6 +99,8 @@ def test_upload_receipt_and_source_bytes(portal, tmp_path, encoding):
     (oracle_tsv(level="secret"), "Invalid Oracle TSV at line 2"),
     (oracle_tsv(quantity="secret"), "Invalid Oracle TSV at line 2"),
     (oracle_tsv(level="2"), "at least one Level 1 root assembly"),
+    (oracle_tsv(header_edit=(2, "")), "Description header in column C"),
+    (oracle_tsv(header_edit=(4, "Item Type")), "Type header in column E"),
     (oracle_tsv(header_edit=(14, "Other")), "Quantity header in column O"),
     (oracle_tsv(header_edit=(18, "Other")), "exactly one Unit Cost column"),
     (oracle_tsv(header_edit=(10, "Unit Cost ")), "exactly one Unit Cost column"),
@@ -102,6 +111,36 @@ def test_invalid_files_are_removed(portal, tmp_path, content, message):
     assert message in response.text
     assert str(tmp_path) not in response.text and "secret" not in response.text
     assert not list(tmp_path.glob("*/*"))
+
+
+def test_ambiguous_normalized_roots_are_marked_when_a_unique_root_exists(portal, tmp_path):
+    content = oracle_tsv(items=(" - 0007", "COMPONENT", "---0007", "0004"))
+    client = portal.test_client()
+    result = upload(client, content)
+    assert result.status_code == 303
+    receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"}).text
+    assert "Passed with warnings" in receipt
+    assert "<span>3</span>" in receipt
+    assert receipt.count("<li>0007 · <strong>Ambiguous</strong></li>") == 2
+    assert "<li>0004</li>" in receipt
+    stored, = tmp_path.glob("*/*/oracle.tsv")
+    assert stored.read_bytes() == content
+
+
+def test_all_ambiguous_roots_are_rejected(portal, tmp_path):
+    response = upload(portal.test_client(), oracle_tsv(items=(" - 0007", "COMPONENT", "---0007")))
+    assert response.status_code == 400
+    assert "All Level 1 root Items are ambiguous" in response.text
+    assert not list(tmp_path.glob("*/*/oracle.tsv"))
+
+
+def test_matching_non_root_does_not_make_root_ambiguous(portal):
+    client = portal.test_client()
+    result = upload(client, oracle_tsv(items=(" - 0007", " ---0007", "0004")))
+    assert result.status_code == 303
+    receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"})
+    assert "<li>0007</li><li>0004</li>" in receipt.text
+    assert "Passed with warnings" not in receipt.text
 
 
 # Dvojité lomítko v multipart hlavičce reprezentuje jedno zpětné lomítko v názvu.
@@ -189,9 +228,54 @@ def test_expiration_on_access_and_via_cleanup_cli(portal, tmp_path, monkeypatch)
     assert client.get(first, headers=owner).status_code == 404
     assert len(list(tmp_path.glob("*/*/oracle.tsv"))) == 2
     result = portal.test_cli_runner().invoke(args=["bom_split", "cleanup-uploads"])
-    assert result.exit_code == 0 and "Expired uploads removed: 1" in result.output
+    assert result.exit_code == 0 and "Expired or orphaned uploads removed: 1" in result.output
     assert client.get(valid, headers=owner).status_code == 200
     assert len(list(tmp_path.glob("*/*/oracle.tsv"))) == 1
+
+
+def test_cleanup_skips_active_upload_and_removes_it_after_worker_is_killed(portal, tmp_path):
+    worker_code = """
+import io
+import sys
+from pathlib import Path
+
+from app.web.upload_storage import UploadStore
+
+directory = Path(sys.argv[1])
+
+class InterruptedStream(io.BytesIO):
+    def read(self, size):
+        data = super().read(size)
+        if not data:
+            (directory / "worker-ready").touch()
+            sys.stdin.read()
+        return data
+
+UploadStore(directory, 1024, 3600).save("synthetic-worker", "working.tsv", InterruptedStream(b"partial"))
+"""
+    runner = portal.test_cli_runner()
+    worker = subprocess.Popen([sys.executable, "-c", worker_code, str(tmp_path)], stdin=subprocess.PIPE)
+    try:
+        deadline = monotonic() + 10
+        while not (tmp_path / "worker-ready").is_file() and worker.poll() is None and monotonic() < deadline:
+            sleep(0.02)
+        assert (tmp_path / "worker-ready").is_file()
+        staging, = tmp_path.glob("*/.pending-*")
+        # Vedle živého uploadu leží osiřelý adresář s jiným zámkem.
+        first_digit = "a" if staging.name[9] != "a" else "b"
+        orphan = staging.with_name(f".pending-{first_digit}{staging.name[10:]}")
+        orphan.mkdir()
+        (orphan / "oracle.tsv").write_bytes(b"synthetic remnant")
+        result = runner.invoke(args=["bom_split", "cleanup-uploads"])
+        assert result.exit_code == 0 and "Expired or orphaned uploads removed: 1" in result.output
+        assert (staging / "oracle.tsv").is_file() and not orphan.exists()
+    finally:
+        worker.kill()
+        worker.wait(timeout=10)
+        worker.stdin.close()
+    result = runner.invoke(args=["bom_split", "cleanup-uploads"])
+    assert result.exit_code == 0 and "Expired or orphaned uploads removed: 1" in result.output
+    assert not staging.exists()
 
 
 def test_upload_rejects_deployment_storage_and_missing_csrf_adapter(portal, tmp_path):

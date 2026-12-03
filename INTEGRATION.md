@@ -71,6 +71,8 @@ Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="lig
 - `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro úklid souborů, ke kterým se uživatel nevrátí, naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací.
 - `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
 - Potvrzení a odstranění uploadu vyžaduje ověřenou identitu vlastníka. URL obsahuje serverem vygenerované ID pro předání do budoucího kroku Groups. Původní jméno se zobrazuje v souhrnu. Uložený soubor má pevný interní název a původní bajty.
+- Upload ověřuje také hlavičky `Description` ve sloupci C a `Type` ve sloupci E. Pokud normalizovaný Item označuje více kořenů s `Level = 1`, souhrn označí všechny jeho výskyty jako **Ambiguous**. Upload pokračuje, pokud existuje alespoň jeden jednoznačný kořen. Budoucí krok Groups výběr nejednoznačného Item odmítne.
+- Příkaz úklidu odstraňuje i osiřelé adresáře `.pending-<UUID>`. Běžící upload drží zámek operačního systému od vytvoření do zveřejnění nebo odstranění adresáře. Ukončením procesu se zámek uvolní. Úložiště musí podporovat souborové zámky mezi procesy. Případné adresáře se starším formátem jména `.pending-*` bez UUID správce uklidí až po zastavení všech procesů starého sestavení, protože tato sestavení zámek nepoužívají.
 
 ```powershell
 python -m flask --app app.web.dev:create_app bom_split cleanup-uploads
@@ -102,3 +104,11 @@ Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní kon
 - Každý výstupní sešit zachová všechny revizní listy ze svého vstupu a přidá vlastní list `Revision_Axx` s jedinou anglickou tabulkou.
 - Tabulka porovnává výhradně výsledné listy `Sourcing` příslušného předchozího a nového exportu. Uvádí pouze `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství ve výsledném Splitu. Nezměněné položky ani změny odstraněných podstromů se v tabulce nezobrazují.
 - Ceny se aktualizují v rámci COST. Cenové změny nedostávají samostatný záznam v revizní tabulce.
+
+### Revision Report Generator
+
+- Report vychází ze skutečných změn výsledného Splitu. Uživatel nastaví **Destination** na **Prague**, **USA** nebo **Both**, vybere jednu, více nebo všechny skupiny sestav a může filtrovat akce **ADD**, **DISABLE** a **CHANGE**. Náhled se automaticky aktualizuje podle výběru. Přesné přiřazení sourcingových kategorií k lokalitám bude ještě potvrzeno.
+- Report začíná anglickým úvodem e-mailu. Každá skupina má vlastní nadpis s čísly kořenových sestav, čísla původní a nové revize a samostatnou tabulku se sloupci **Action**, **Item**, **Description** a **Qty**.
+- **ADD** je zeleně a uvádí nové množství. **DISABLE** je červeně a buňka **Qty** zůstává prázdná. **CHANGE** je žlutě a uvádí pouze nové množství ve formátu `→ 15`.
+- **Copy report** zkopíruje formátovaný HTML report s tabulkami pro vložení do Outlooku. K dispozici bude také záložní textová varianta.
+- Report neobsahuje ceny. Filtry ovlivňují pouze náhled a kopírovaný report. Obsah výsledných Excelů zůstává stejný.
