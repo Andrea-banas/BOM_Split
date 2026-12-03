@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from .item_normalization import normalize_item
 from .sourcing_lookup import _ALLOWED_SOURCING
@@ -47,6 +47,14 @@ class DatabaseSchemaError(ValueError):
     """Soubor nemá podporované schéma BOM Split."""
 
 
+class ItemBatchWriteError(ValueError):
+    """Zápis konkrétní položky selhal a dávka se vrací zpět."""
+
+    def __init__(self, item_key: str, message: str) -> None:
+        self.item_key = item_key
+        super().__init__(message)
+
+
 @dataclass(frozen=True)
 class ItemData:
     item: str
@@ -74,6 +82,21 @@ class ItemAuditEntry:
     source: str | None
     before: ItemData | None
     after: ItemData
+
+
+@dataclass(frozen=True)
+class ItemConflict:
+    item_key: str
+    existing: ItemData
+    incoming: ItemData
+
+
+@dataclass(frozen=True)
+class ItemBatchResult:
+    inserted: int
+    updated: int
+    unchanged: int
+    conflicts: tuple[ItemConflict, ...] = ()
 
 
 _DATA_FIELDS = tuple(field.name for field in fields(ItemData))
@@ -197,24 +220,29 @@ class ItemDatabase:
     def initialize(self) -> None:
         """Vytvoří schéma v2 nebo v jedné transakci migruje známé schéma v1."""
         with self._connection(write=True, initialize=True) as db:
-            identity = self._schema_identity(db)
-            if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
-                _validate_schema(db, _SCHEMA_VERSION)
-                return
-            if identity == (_APPLICATION_ID, 1):
-                _migrate_v1(db)
-                db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-                return
-            if identity != (0, 0) or db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1"
-            ).fetchone():
-                raise DatabaseSchemaError("Existující soubor nemá podporované schéma BOM Split.")
-            db.execute(_ITEM_SCHEMA)
-            db.execute(_AUDIT_SCHEMA)
-            db.execute("CREATE INDEX item_audit_item ON item_audit (item_key, id)")
-            # SQLite nepodporuje parametr u těchto PRAGMA. Obě hodnoty jsou pevné konstanty schématu.
-            db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            self._initialize_schema(db, migrate_v1=True)
+
+    def _initialize_schema(self, db: sqlite3.Connection, *, migrate_v1: bool) -> None:
+        identity = self._schema_identity(db)
+        if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
+            _validate_schema(db, _SCHEMA_VERSION)
+            return
+        if identity == (_APPLICATION_ID, 1):
+            if not migrate_v1:
+                raise DatabaseSchemaError("Import vyžaduje schéma v2. Nejprve proveďte samostatnou migraci databáze v1.")
+            _migrate_v1(db)
             db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            return
+        if identity != (0, 0) or db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1"
+        ).fetchone():
+            raise DatabaseSchemaError("Existující soubor nemá podporované schéma BOM Split.")
+        db.execute(_ITEM_SCHEMA)
+        db.execute(_AUDIT_SCHEMA)
+        db.execute("CREATE INDEX item_audit_item ON item_audit (item_key, id)")
+        # SQLite nepodporuje parametr u těchto PRAGMA. Obě hodnoty jsou pevné konstanty schématu.
+        db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+        db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     @staticmethod
     def _find(db: sqlite3.Connection, item_key: str) -> sqlite3.Row | None:
@@ -229,7 +257,63 @@ class ItemDatabase:
         """Vloží položku a auditní záznam v jedné transakci."""
         key, values = _item_key(data.item), _encode(data)
         with self._connection(write=True) as db:
-            timestamp = _now()
+            return self._store_change(db, key, values, None, actor, source)
+
+    def update(self, data: ItemData, *, actor: str | None = None, source: str | None = None) -> StoredItem:
+        """Nahradí údaje existující položky a zaznamená skutečnou změnu."""
+        key, values = _item_key(data.item), _encode(data)
+        with self._connection(write=True) as db:
+            row = self._find(db, key)
+            if row is None:
+                raise KeyError(key)
+            return self._store_change(db, key, values, row, actor, source)
+
+    def import_batch(
+        self, items: Iterable[ItemData], *, actor: str, source: str, update_existing: bool = False,
+    ) -> ItemBatchResult:
+        """Zpracuje celou dávku pod jedním zámkem a v jedné transakci."""
+        if _optional_text(actor) is None or _optional_text(source) is None:
+            raise ValueError("Dávkový import vyžaduje autora a zdroj.")
+        prepared: dict[str, dict[str, str | None]] = {}
+        for item in items:
+            key = _item_key(item.item)
+            if key in prepared:
+                raise ValueError(f"Duplicitní Item {key!r} v dávce.")
+            prepared[key] = _encode(item)
+
+        with self._connection(write=True, initialize=True) as db:
+            self._initialize_schema(db, migrate_v1=False)
+            changes: list[tuple[str, dict[str, str | None], sqlite3.Row | None]] = []
+            conflicts: list[ItemConflict] = []
+            unchanged = 0
+            for key, values in prepared.items():
+                row = self._find(db, key)
+                if row is not None and all(row[field] == values[field] for field in _DATA_FIELDS):
+                    unchanged += 1
+                elif row is not None and not update_existing:
+                    conflicts.append(ItemConflict(key, _as_stored(row).data, ItemData(**values)))
+                else:
+                    changes.append((key, values, row))
+
+            if conflicts:
+                return ItemBatchResult(0, 0, unchanged, tuple(conflicts))
+            for key, values, row in changes:
+                try:
+                    self._store_change(db, key, values, row, actor, source)
+                except sqlite3.Error as error:
+                    raise ItemBatchWriteError(key, str(error)) from error
+            inserted = sum(row is None for _, _, row in changes)
+            return ItemBatchResult(inserted, len(changes) - inserted, unchanged)
+
+    def _store_change(
+        self, db: sqlite3.Connection, key: str, values: dict[str, str | None], row: sqlite3.Row | None,
+        actor: str | None, source: str | None,
+    ) -> StoredItem:
+        before = {field: row[field] for field in _DATA_FIELDS} if row is not None else None
+        if row is not None and before == values:
+            return _as_stored(row)
+        timestamp = _now()
+        if row is None:
             db.execute(
                 """
                 INSERT INTO items (
@@ -240,20 +324,7 @@ class ItemDatabase:
                 """,
                 dict(values, item_key=key, timestamp=timestamp),
             )
-            self._audit(db, key, timestamp, actor, source, None, values)
-        return StoredItem(key, ItemData(**values), timestamp, timestamp)
-
-    def update(self, data: ItemData, *, actor: str | None = None, source: str | None = None) -> StoredItem:
-        """Nahradí údaje existující položky a zaznamená skutečnou změnu."""
-        key, values = _item_key(data.item), _encode(data)
-        with self._connection(write=True) as db:
-            row = self._find(db, key)
-            if row is None:
-                raise KeyError(key)
-            before = {field: row[field] for field in _DATA_FIELDS}
-            if before == values:
-                return _as_stored(row)
-            timestamp = _now()
+        else:
             db.execute(
                 """
                 UPDATE items SET item = :item, description = :description, type = :type,
@@ -263,8 +334,9 @@ class ItemDatabase:
                 """,
                 dict(values, item_key=key, timestamp=timestamp),
             )
-            self._audit(db, key, timestamp, actor, source, before, values)
-        return StoredItem(key, ItemData(**values), row["created_at"], timestamp)
+        self._audit(db, key, timestamp, actor, source, before, values)
+        created_at = timestamp if row is None else row["created_at"]
+        return StoredItem(key, ItemData(**values), created_at, timestamp)
 
     @staticmethod
     def _audit(

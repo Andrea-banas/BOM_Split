@@ -92,6 +92,17 @@ class SourcingValidationError(ValueError):
         super().__init__("\n".join((*record_errors, *missing_messages)))
 
 
+def validate_sourcing_fields(sourcing: str | None, material_type: str | None) -> tuple[str, ...]:
+    errors: list[str] = []
+    if sourcing is None or not sourcing.strip():
+        errors.append("chybí Sourcing.")
+    elif sourcing not in _ALLOWED_SOURCING:
+        errors.append(f"nepovolený Sourcing {sourcing!r}.")
+    if material_type is None or not material_type.strip():
+        errors.append("chybí Material type.")
+    return tuple(errors)
+
+
 def lookup_sourcing(
     filtered: HsbtFilteringResult, records: Iterable[SourcingRecord]
 ) -> SourcingLookupResult:
@@ -112,13 +123,9 @@ def lookup_sourcing(
         material_type = record.material_type
         if not key:
             errors.append(f"{label}: chybí Item.")
-        if sourcing is None or not sourcing.strip():
-            errors.append(f"{label}: chybí Sourcing.")
-        elif sourcing not in _ALLOWED_SOURCING:
-            errors.append(f"{label}: nepovolený Sourcing {sourcing!r}.")
-        if material_type is None or not material_type.strip():
-            errors.append(f"{label}: chybí Material type.")
-        elif sourcing is not None and sourcing in _ALLOWED_SOURCING:
+        field_errors = validate_sourcing_fields(sourcing, material_type)
+        errors.extend(f"{label}: {error}" for error in field_errors)
+        if not field_errors and sourcing is not None and material_type is not None:
             valid_values.setdefault(key, (sourcing, material_type))
 
     for key, positions in record_positions.items():

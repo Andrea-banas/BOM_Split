@@ -60,3 +60,15 @@ record = database.get("0007")
 - `PRAGMA user_version` uchovává verzi schématu. Nepodporovanou nebo cizí databázi inicializace odmítne.
 
 Přechod z v1 na v2 vyžaduje SQLite 3.35 nebo novější. První volání `initialize()` odstraní cenové sloupce i cenová pole ze starých auditních snímků v jedné transakci. Sourcingové údaje, identifikátory auditních záznamů, časy, autoři a zdroje zůstanou zachované. Při chybě zůstane databáze ve verzi 1. Migrace se vztahuje na aktivní databázi. Historické zálohy mohou dál obsahovat cenové údaje.
+
+### Import sourcingového XLSX
+
+V adresáři projektu spusťte v PowerShellu příkaz s explicitní cestou ke zdrojovému sešitu i cílové SQLite databázi. Při prvním importu se založí schéma v2. Databázi v1 je potřeba převést samostatně.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.import_sourcing_db '.\sourcing.xlsx' '.\sourcing-test.sqlite3' --author 'tester'
+```
+
+Volitelným `--sheet` vyberete list podle názvu. Import vyžaduje Item, platný Sourcing a Material type. Prázdné řádky přeskočí. Duplikáty normalizovaných Item, chybějící povinné hodnoty a diagnostiku buněk vypíše s čísly řádků.
+
+Shodné položky zůstanou beze změny a bez nové auditní události. Pokud se některá položka liší od databáze, výchozí režim vypíše konfliktní řádky a pole a celou dávku odmítne. Pro vědomé nahrazení údajů přidejte `--update-existing`. V tomto režimu se po validaci celé dávky změny uloží v jedné transakci a zapíšou do auditu s autorem, cestou k XLSX a názvem listu.

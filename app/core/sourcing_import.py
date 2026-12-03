@@ -31,6 +31,7 @@ class SourcingImportResult:
     sheet_name: str
     records: tuple[SourcingRecord, ...]
     warnings: tuple[SourcingImportWarning, ...]
+    row_numbers: tuple[int, ...] = ()
 
 
 def _item_text(cell: ReadOnlyCell | EmptyCell) -> str:
@@ -48,6 +49,7 @@ def import_sourcing_xlsx(
 ) -> SourcingImportResult:
     """Načte aktivní či zadaný list s hlavičkou v prvním řádku."""
     records: list[SourcingRecord] = []
+    row_numbers: list[int] = []
     warnings: list[SourcingImportWarning] = []
     with ExitStack() as stack:
         # Druhé čtení rozliší prázdnou buňku od vzorce bez uložené hodnoty.
@@ -92,5 +94,6 @@ def import_sourcing_xlsx(
                 continue
             _, description, item_type, sourcing, material_type, alert = values
             records.append(SourcingRecord(item, description or "", item_type or "", sourcing, material_type, alert or ""))
+            row_numbers.append(line)
 
-    return SourcingImportResult(values_sheet.title, tuple(records), tuple(warnings))
+    return SourcingImportResult(values_sheet.title, tuple(records), tuple(warnings), tuple(row_numbers))
