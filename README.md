@@ -44,19 +44,19 @@ for row in bom.rows:
 
 ## Místní SQLite úložiště
 
-`ItemDatabase` přijímá explicitní cestu k souboru. V nasazení zadejte trvalou složku mimo adresář aplikace, například `D:\BOM_Data\catalog.sqlite3`. Rodičovská složka musí existovat. `initialize()` založí schéma v1 v prázdné databázi a může se bezpečně volat opakovaně.
+`ItemDatabase` přijímá explicitní cestu k souboru. V nasazení zadejte trvalou složku mimo adresář aplikace, například `D:\BOM_Data\catalog.sqlite3`. Rodičovská složka musí existovat. `initialize()` založí schéma v2 v prázdné databázi nebo převede známé schéma v1. Nad databází v2 lze inicializaci opakovat.
 
 ```python
-from decimal import Decimal
-
 from app.core.database import ItemData, ItemDatabase
 
 database = ItemDatabase(r"D:\BOM_Data\catalog.sqlite3")
 database.initialize()
-database.insert(ItemData("0007", sourcing="Buy America", unit_cost=Decimal("1.2500")), actor="operator")
+database.insert(ItemData("0007", sourcing="Buy America"), actor="operator")
 record = database.get("0007")
 ```
 
-- `items` obsahuje původní Item, jedinečný normalizovaný klíč, sourcingové údaje a volitelnou cenu, měnu a cenovou jednotku. Ceny se ukládají jako desetinný text a načítají jako `Decimal`. Prázdné volitelné údaje se ukládají jako `NULL`.
+- `items` obsahuje původní Item, jedinečný normalizovaný klíč a sourcingové údaje. Prázdné volitelné údaje se ukládají jako `NULL`. Jednotkové ceny se při každém exportu čtou z aktuálního Oracle TSV.
 - `item_audit` eviduje vložení a změny prostřednictvím modulu. Ukládá stav před a po změně, čas UTC a volitelně autora a zdroj. Audit se zapíše ve stejné transakci jako položka.
 - `PRAGMA user_version` uchovává verzi schématu. Nepodporovanou nebo cizí databázi inicializace odmítne.
+
+Přechod z v1 na v2 vyžaduje SQLite 3.35 nebo novější. První volání `initialize()` odstraní cenové sloupce i cenová pole ze starých auditních snímků v jedné transakci. Sourcingové údaje, identifikátory auditních záznamů, časy, autoři a zdroje zůstanou zachované. Při chybě zůstane databáze ve verzi 1. Migrace se vztahuje na aktivní databázi. Historické zálohy mohou dál obsahovat cenové údaje.

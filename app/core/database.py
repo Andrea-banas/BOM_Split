@@ -1,19 +1,19 @@
-"""SQLite úložiště sourcingu, jednotkových cen a auditu změn."""
+"""SQLite úložiště sourcingu a auditu změn."""
 
 import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
-from decimal import Decimal
 from pathlib import Path
-from typing import Iterator, Mapping
+from typing import Iterator
 
 from .item_normalization import normalize_item
 from .sourcing_lookup import _ALLOWED_SOURCING
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _APPLICATION_ID = 0x424F4D53
+_V1_PRICE_FIELDS = ("unit_cost", "cost_currency", "cost_unit")
 _ITEM_SCHEMA = """
 CREATE TABLE items (
     item_key TEXT PRIMARY KEY NOT NULL CHECK (item_key <> ''),
@@ -23,9 +23,6 @@ CREATE TABLE items (
     sourcing TEXT,
     material_type TEXT,
     special_alert TEXT,
-    unit_cost TEXT CHECK (unit_cost IS NULL OR typeof(unit_cost) = 'text'),
-    cost_currency TEXT,
-    cost_unit TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 )
@@ -58,9 +55,6 @@ class ItemData:
     sourcing: str | None = None
     material_type: str | None = None
     special_alert: str | None = None
-    unit_cost: Decimal | None = None
-    cost_currency: str | None = None
-    cost_unit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,27 +95,76 @@ def _optional_text(value: str | None) -> str | None:
 def _encode(data: ItemData) -> dict[str, str | None]:
     values = asdict(data)
     for field in _DATA_FIELDS:
-        if field not in ("item", "unit_cost"):
+        if field != "item":
             values[field] = _optional_text(values[field])
     sourcing = values["sourcing"]
     if sourcing is not None and sourcing not in _ALLOWED_SOURCING:
         raise ValueError(f"Nepovolená hodnota Sourcing: {sourcing!r}.")
-    if data.unit_cost is not None:
-        if not isinstance(data.unit_cost, Decimal) or not data.unit_cost.is_finite():
-            raise ValueError("Unit Cost musí být konečný Decimal nebo None.")
-        values["unit_cost"] = str(data.unit_cost)
     return values
 
 
-def _decode(values: Mapping[str, str | None]) -> ItemData:
-    fields = dict(values)
-    value = fields.pop("unit_cost")
-    return ItemData(**fields, unit_cost=Decimal(value) if value is not None else None)
-
-
 def _as_stored(row: sqlite3.Row) -> StoredItem:
-    return StoredItem(row["item_key"], _decode({field: row[field] for field in _DATA_FIELDS}),
+    return StoredItem(row["item_key"], ItemData(**{field: row[field] for field in _DATA_FIELDS}),
                       row["created_at"], row["updated_at"])
+
+
+def _validate_schema(db: sqlite3.Connection, version: int) -> None:
+    price_fields = _V1_PRICE_FIELDS if version == 1 else ()
+    items = db.execute("PRAGMA table_xinfo(items)").fetchall()
+    audit = db.execute("PRAGMA table_xinfo(item_audit)").fetchall()
+    tables = db.execute(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'"
+    )
+    if (
+        {row["name"] for row in tables} != {"items", "item_audit"}
+        or tuple(row["name"] for row in items) != ("item_key", *_DATA_FIELDS, *price_fields, "created_at", "updated_at")
+        or tuple(row["name"] for row in audit) != (
+            "id", "item_key", "operation", "changed_at", "actor", "source", "before_json", "after_json"
+        )
+        or [row["name"] for row in items if row["pk"]] != ["item_key"]
+        or [row["name"] for row in audit if row["pk"]] != ["id"]
+        or [(row["table"], row["from"], row["to"]) for row in db.execute("PRAGMA foreign_key_list(item_audit)")]
+        != [("items", "item_key", "item_key")]
+    ):
+        raise DatabaseSchemaError(f"Tabulky neodpovídají schématu BOM Split v{version}.")
+
+
+def _scrub_v1_snapshot(snapshot: str, audit_id: int) -> str:
+    try:
+        values = json.loads(snapshot)
+    except (TypeError, ValueError):
+        raise DatabaseSchemaError(f"Auditní záznam {audit_id} neobsahuje platný snímek v1.") from None
+    if not isinstance(values, dict) or values.keys() != set((*_DATA_FIELDS, *_V1_PRICE_FIELDS)):
+        raise DatabaseSchemaError(f"Auditní záznam {audit_id} neodpovídá formátu v1.")
+    sourcing = {field: values[field] for field in _DATA_FIELDS}
+    if not isinstance(sourcing["item"], str) or any(
+        value is not None and not isinstance(value, str) for value in sourcing.values()
+    ):
+        raise DatabaseSchemaError(f"Auditní záznam {audit_id} obsahuje neplatné sourcingové údaje.")
+    return json.dumps(sourcing)
+
+
+def _migrate_v1(db: sqlite3.Connection) -> None:
+    if sqlite3.sqlite_version_info < (3, 35, 0):
+        raise DatabaseSchemaError("Migrace vyžaduje SQLite 3.35 nebo novější.")
+    _validate_schema(db, 1)
+    db.execute("PRAGMA secure_delete = ON")
+    # Snímky čistíme i u událostí, které v minulosti měnily pouze cenu.
+    snapshots = "SELECT id, before_json, after_json FROM item_audit"
+    batch = db.execute(f"{snapshots} ORDER BY id LIMIT 1000").fetchall()
+    while batch:
+        for row in batch:
+            audit_id = row["id"]
+            before = _scrub_v1_snapshot(row["before_json"], audit_id) if row["before_json"] is not None else None
+            after = _scrub_v1_snapshot(row["after_json"], audit_id)
+            db.execute("UPDATE item_audit SET before_json = ?, after_json = ? WHERE id = ?", (before, after, audit_id))
+        batch = db.execute(f"{snapshots} WHERE id > ? ORDER BY id LIMIT 1000", (batch[-1]["id"],)).fetchall()
+    for column in _V1_PRICE_FIELDS:
+        # Identifikátory jsou pevnou součástí migrace a SQLite je nepřijímá jako parametry.
+        db.execute(f"ALTER TABLE items DROP COLUMN {column}")
+    _validate_schema(db, _SCHEMA_VERSION)
+    if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise DatabaseSchemaError("Databáze obsahuje porušenou vazbu v auditní historii.")
 
 
 def _now() -> str:
@@ -152,10 +195,15 @@ class ItemDatabase:
         return db.execute("PRAGMA application_id").fetchone()[0], db.execute("PRAGMA user_version").fetchone()[0]
 
     def initialize(self) -> None:
-        """Vytvoří schéma v1 nebo ponechá existující databázi v1 beze změny."""
+        """Vytvoří schéma v2 nebo v jedné transakci migruje známé schéma v1."""
         with self._connection(write=True, initialize=True) as db:
             identity = self._schema_identity(db)
             if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
+                _validate_schema(db, _SCHEMA_VERSION)
+                return
+            if identity == (_APPLICATION_ID, 1):
+                _migrate_v1(db)
+                db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                 return
             if identity != (0, 0) or db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1"
@@ -185,17 +233,15 @@ class ItemDatabase:
             db.execute(
                 """
                 INSERT INTO items (
-                    item_key, item, description, type, sourcing, material_type, special_alert,
-                    unit_cost, cost_currency, cost_unit, created_at, updated_at
+                    item_key, item, description, type, sourcing, material_type, special_alert, created_at, updated_at
                 ) VALUES (
-                    :item_key, :item, :description, :type, :sourcing, :material_type, :special_alert,
-                    :unit_cost, :cost_currency, :cost_unit, :timestamp, :timestamp
+                    :item_key, :item, :description, :type, :sourcing, :material_type, :special_alert, :timestamp, :timestamp
                 )
                 """,
                 dict(values, item_key=key, timestamp=timestamp),
             )
             self._audit(db, key, timestamp, actor, source, None, values)
-        return StoredItem(key, _decode(values), timestamp, timestamp)
+        return StoredItem(key, ItemData(**values), timestamp, timestamp)
 
     def update(self, data: ItemData, *, actor: str | None = None, source: str | None = None) -> StoredItem:
         """Nahradí údaje existující položky a zaznamená skutečnou změnu."""
@@ -212,14 +258,13 @@ class ItemDatabase:
                 """
                 UPDATE items SET item = :item, description = :description, type = :type,
                     sourcing = :sourcing, material_type = :material_type, special_alert = :special_alert,
-                    unit_cost = :unit_cost, cost_currency = :cost_currency, cost_unit = :cost_unit,
                     updated_at = :timestamp
                 WHERE item_key = :item_key
                 """,
                 dict(values, item_key=key, timestamp=timestamp),
             )
             self._audit(db, key, timestamp, actor, source, before, values)
-        return StoredItem(key, _decode(values), row["created_at"], timestamp)
+        return StoredItem(key, ItemData(**values), row["created_at"], timestamp)
 
     @staticmethod
     def _audit(
@@ -243,8 +288,8 @@ class ItemDatabase:
             return tuple(
                 ItemAuditEntry(
                     row["item_key"], row["operation"], row["changed_at"], row["actor"], row["source"],
-                    _decode(json.loads(row["before_json"])) if row["before_json"] is not None else None,
-                    _decode(json.loads(row["after_json"])),
+                    ItemData(**json.loads(row["before_json"])) if row["before_json"] is not None else None,
+                    ItemData(**json.loads(row["after_json"])),
                 )
                 for row in rows
             )
