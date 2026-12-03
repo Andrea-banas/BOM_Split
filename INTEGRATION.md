@@ -100,6 +100,7 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 - Validace se řídí stejným pořadím jako export. Nejprve odfiltruje dokumentaci a HSBT, pak ověří sourcing položek potřebných pro hierarchický split včetně pravidel Assemble Secheron a Noble parts.
 - Pro editaci musí `has_sourcing_edit_permission(actor)` výslovně vrátit `True`. Bez adaptéru zůstává stránka pro čtení. Jména oprávnění v příkladu registrace jsou syntetická. Zápis i audit proběhnou v jedné transakci a používají ověřeného autora portálu, aktuální verzi skupin a verzi konkrétního sourcingového záznamu. Souběžná změna vrací HTTP 409.
 - Po opravě se znovu načte aktuální SQLite a zkontrolují se všechny potvrzené skupiny. Akce **Continue** znovu ověří data na serveru. Chybějící nebo neplatný sourcing ji zablokuje. Tento krok žádný XLSX nevytváří.
+- Při založení položky s více variantami Description a Type musí uživatel vybrat dvojici z konkrétního řádku Oracle TSV. Server ověří výběr proti aktuální diagnostice. Při opravě existující položky se Description a Type v databázi zachovají.
 
 ## Co musí potvrdit správce portálu
 

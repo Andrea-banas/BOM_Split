@@ -432,11 +432,6 @@
   font-weight: 650;
 }
 
-.bom-split .bom-split__validation-issues > .bom-split__card {
-  margin-block: 0.65rem;
-  overflow-wrap: anywhere;
-}
-
 .bom-split .bom-split__validation-issues :is(input, select) {
   max-width: 100%;
   padding: 0.3rem 0.5rem;
@@ -447,10 +442,59 @@
   font: inherit;
 }
 
-.bom-split .bom-split__validation-issues details + details {
+.bom-split .bom-split__sourcing-scroll {
+  max-height: 60vh;
+  overflow: auto;
   margin-block-start: 0.65rem;
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.5rem;
 }
 
-.bom-split .bom-split__validation-issues [hidden] {
+.bom-split .bom-split__sourcing-table {
+  width: 100%;
+  min-width: 62rem;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  background: var(--bom-split-surface, var(--_bom-panel));
+}
+
+.bom-split .bom-split__sourcing-table :is(th, td) {
+  padding: 0.35rem 0.55rem;
+  border-block-end: 1px solid var(--bom-split-border, var(--_bom-border));
+  vertical-align: middle;
+  text-align: start;
+}
+
+.bom-split .bom-split__sourcing-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--bom-split-surface, var(--_bom-panel));
+}
+
+.bom-split .bom-split__sourcing-table :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 8rem;
+}
+
+.bom-split .bom-split__sourcing-item {
+  white-space: nowrap;
+}
+
+.bom-split .bom-split__sourcing-warning {
+  margin-inline-start: 0.25rem;
+  color: #825308;
+  background: #ffe4a3;
+  border-radius: 0.25rem;
+  padding: 0.1rem 0.3rem;
+}
+
+.bom-split .bom-split__sourcing-detail td {
+  padding: 0.55rem 1rem;
+  background: var(--bom-split-background, var(--_bom-bg));
+}
+
+.bom-split [data-sourcing-validation] [hidden] {
   display: none;
 }

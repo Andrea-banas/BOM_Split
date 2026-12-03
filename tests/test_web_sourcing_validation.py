@@ -114,8 +114,9 @@ def test_missing_invalid_common_items_and_repair_audit(workflow):
     assert response.text.count('data-sourcing-issue="missing"') == 1
     assert response.text.count("0007 · TSV row 3") == 2
     assert "Group 1" in response.text and "Group 2" in response.text
-    assert "Search" in response.text and "All issues" in response.text and "Synthetic description 2" in response.text
-    assert "Add sourcing" in response.text and "Edit sourcing" in response.text
+    assert "Search" in response.text and "All statuses" in response.text and "Synthetic description 2" in response.text
+    assert 'aria-label="Save sourcing for COMPONENT"' in response.text
+    assert 'aria-label="Save sourcing for 0004"' in response.text
     assert client.get("/bom-split/bom-split-assets/sourcing_validation.js", headers=OWNER).status_code == 200
     assert submit(client, url, "continue").status_code == 409
 

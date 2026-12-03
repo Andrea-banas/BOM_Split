@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -85,12 +86,15 @@ def test_complex_web_diagnostics_match_export_and_cli(qa_workflow, tmp_path, cap
     assert set(report.problems) == {"00009", "00077", "BAD-SOURCE", "BAD-MATERIAL"}
     assert len(report.problems["00077"].diagnostics) == 3
 
-    for key, sourcing in (
-        ("00077", "Buy America"), ("BAD-SOURCE", "Buy Secheron"), ("BAD-MATERIAL", "Buy America"),
-    ):
+    for metadata_line in ("", "2"):
+        response = repair(client, url, "00077", group_version="4", metadata_line=metadata_line)
+        assert response.status_code == 400
+        assert "Choose a Description and Type pair" in response.text and db.get("00077") is None
+    assert repair(client, url, "00077", group_version="4", metadata_line="13").status_code == 303
+    for key, sourcing in (("BAD-SOURCE", "Buy Secheron"), ("BAD-MATERIAL", "Buy America")):
         assert repair(client, url, key, report.problems[key].version, sourcing, group_version="4").status_code == 303
-    assert db.get("00077").data.description == "Shared <QA & first> description"
-    assert db.get("00077").data.type == "Assembly variant"
+    assert db.get("00077").data.description == "Alternate description"
+    assert db.get("00077").data.type == "Part variant"
     assert submit(client, url, "continue", group_version="4").status_code == 409
     assert "00009" in client.get(url, headers=OWNER).text
     assert repair(client, url, "00009", sourcing="Noble parts", group_version="4").status_code == 303
@@ -212,3 +216,29 @@ def test_two_users_cannot_insert_same_missing_item_twice(qa_workflow, monkeypatc
     assert sorted(outcomes.values()) == [303, 409]
     audit, = database.history("00009")
     assert audit.actor in owners and outcomes[audit.actor] == 303
+
+
+def test_large_validation_table_and_inline_save(qa_workflow, tmp_path):
+    app, _, _ = qa_workflow
+    dataset = tmp_path / "large"
+    dataset.mkdir()
+    tsv, database = create_qa_data(dataset, extra_missing=80)
+    app.config["BOM_SPLIT_DATABASE_PATH"] = database.path
+    client = app.test_client()
+    url = prepare(client, tsv)
+    page = client.get(url, headers=OWNER).text
+    keys = re.findall(r'data-sourcing-key="([^"]*)" data-sourcing-issue="(?:missing|invalid)"', page)
+    assert len(keys) == len(set(keys)) == 84
+    assert re.search(r'data-sourcing-details aria-controls="sourcing-00077-detail" aria-expanded="false"', page)
+    assert '<tr id="sourcing-00077-detail" class="bom-split__sourcing-detail" hidden>' in page
+    assert 'role="img" aria-label="Oracle Description or Type differs"' in page
+    assert 'aria-label="Material type for 0000001"' in page
+    response = client.post(url, headers={**OWNER, "X-BOM-Row-Save": "1"}, data={
+        "action": "repair", "version": "4", "csrf_token": TOKEN, "item": "0000001",
+        "item_version": "", "sourcing": "Buy America", "material_type": " Synthetic material ",
+    })
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert counts(response.text) == {"Checked items": "93", "Valid": "10", "Missing": "81", "Invalid sourcing": "2"}
+    assert 'data-sourcing-key="0000001" data-sourcing-issue="resolved"' in response.text
+    assert 'data-sourcing-key="0000002" data-sourcing-issue="missing"' in response.text
+    assert database.get("0000001").data.material_type == " Synthetic material "

@@ -33,7 +33,7 @@ Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a 
 
 Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Confirm groups** uloží neprázdné skupiny a vyžaduje alespoň jednu.
 
-**Continue to validation** ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Nálezy můžete hledat podle Item, Description nebo Type a filtrovat podle stavu. Uživatel s oprávněním k editaci může záznam doplnit nebo opravit přímo v diagnostice. Po uložení se přepočte celý přehled. Excel se zatím vytváří přes CLI. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
+**Continue to validation** ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel ukládá změny po řádcích, takže ostatní rozepsané hodnoty zůstávají na obrazovce. Uložené řádky zůstávají v otevřené tabulce až do obnovení stránky. Volba **Hide resolved** je skryje. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Excel se zatím vytváří přes CLI. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
 
 ## Společný export BOM Split + COST
 

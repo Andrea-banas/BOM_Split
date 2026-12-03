@@ -1,10 +1,10 @@
 """Diagnostika potvrzených skupin a oprava příslušných záznamů sourcingu."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.core.bom_export import BomExportSourcingError, SourcingItemDiagnostic, check_group_sourcing
+from app.core.bom_export import BomExportSourcingError, SourcingItemDiagnostic, SourcingOccurrence, check_group_sourcing
 from app.core.bom_import import BomImport
 from app.core.bom_selection import AssemblyGroup, select_assembly_groups
 from app.core.database import ItemDatabase, StoredItem
@@ -13,6 +13,10 @@ from app.core.sourcing_editor import SourcingEditor
 
 class SourcingStateConflict(ValueError):
     """Výběr nebo záznam se od načtení formuláře změnil."""
+
+
+class MetadataSelectionError(ValueError):
+    """Vybraná dvojice hodnot nepochází z aktuální diagnostiky."""
 
 
 def sourcing_database_is_writable(path: Path) -> bool:
@@ -37,12 +41,16 @@ class ItemProblem:
         return self.stored.updated_at if self.stored is not None else ""
 
     @property
+    def metadata_choices(self) -> tuple[SourcingOccurrence, ...]:
+        pairs: dict[tuple[str, str], SourcingOccurrence] = {}
+        for diagnostic in self.diagnostics:
+            for occurrence in diagnostic.occurrences:
+                pairs.setdefault((occurrence.description, occurrence.type), occurrence)
+        return tuple(pairs.values())
+
+    @property
     def metadata_differs(self) -> bool:
-        return any(
-            (occurrence.description, occurrence.type) != (self.first.description, self.first.type)
-            for diagnostic in self.diagnostics
-            for occurrence in diagnostic.occurrences
-        )
+        return len(self.metadata_choices) > 1
 
 
 @dataclass(frozen=True)
@@ -88,19 +96,25 @@ def build_sourcing_report(
 
 def repair_sourcing(
     database: ItemDatabase, report: SourcingReport, item: str, expected_version: str | None,
-    sourcing: str, material_type: str, actor: str,
-) -> None:
+    sourcing: str, material_type: str, actor: str, metadata_line: str | None = None,
+) -> StoredItem:
     problem = report.problems.get(item)
     if problem is None or problem.version != expected_version:
         raise SourcingStateConflict("Sourcing changed. Review the current values before saving.")
     editor = SourcingEditor(database)
     source = "BOM Split sourcing validation"
     if problem.missing:
-        editor.add_from_diagnostic(
-            problem.first, sourcing=sourcing, material_type=material_type, actor=actor, source=source,
+        choices = problem.metadata_choices
+        occurrence = choices[0] if len(choices) == 1 and not metadata_line else next(
+            (entry for entry in choices if str(entry.tsv_line_number) == metadata_line), None,
         )
-    else:
-        editor.update_sourcing(
-            item, sourcing=sourcing, material_type=material_type, expected_updated_at=problem.version,
-            actor=actor, source=source,
+        if occurrence is None:
+            raise MetadataSelectionError("Choose a Description and Type pair from the Oracle rows in Details.")
+        diagnostic = replace(problem.first, occurrences=(occurrence,))
+        return editor.add_from_diagnostic(
+            diagnostic, sourcing=sourcing, material_type=material_type, actor=actor, source=source,
         )
+    return editor.update_sourcing(
+        item, sourcing=sourcing, material_type=material_type, expected_updated_at=problem.version,
+        actor=actor, source=source,
+    )

@@ -33,7 +33,7 @@ ROWS = (
 )
 
 
-def create_qa_data(directory: Path) -> tuple[Path, ItemDatabase]:
+def create_qa_data(directory: Path, *, extra_missing: int = 0) -> tuple[Path, ItemDatabase]:
     path = directory / "synthetic-qa.tsv"
     headers = [f"Column {index}" for index in range(19)]
     for index, name in (
@@ -44,7 +44,9 @@ def create_qa_data(directory: Path) -> tuple[Path, ItemDatabase]:
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t")
         writer.writerow(headers)
-        for level, item, description, item_type, extended in ROWS:
+        extra_rows = tuple((2, f"00{index:05d}", f"Synthetic QA row {index}", "Part", 1)
+                           for index in range(1, extra_missing + 1))
+        for level, item, description, item_type, extended in (*ROWS[:-2], *extra_rows, *ROWS[-2:]):
             row = [""] * len(headers)
             row[0], row[1], row[2], row[4] = str(level), item, description, item_type
             row[14], row[17], row[18] = "1", str(extended), "1.25"
