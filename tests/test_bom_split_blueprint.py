@@ -52,20 +52,21 @@ def test_blueprint_renders_using_the_portal_layout_and_generates_prefixed_asset_
         assert re.findall(r'<h2 id="[^"]+">([^<]+)</h2>', page) == [
             "New BOM Split", "BOM Revision", "BOM Inspection", "Sourcing Database",
         ]
-        assert page.count('class="bom-split__icon" aria-hidden="true"') == 4
+        assert page.count('<svg class="bom-split__icon" aria-hidden="true"') == 4
+        assert page.count('fill="none" stroke="currentColor"') == 4
         assert page.count("Not available yet") == 5
         sourcing_content = page.split('id="bom-split-sourcing-title"', 1)[1].split("</section>", 1)[0]
         assert '<h3 id="bom-split-audit-title">Audit history</h3>' in sourcing_content
-        assert all(text in page for text in (
-            "Upload Oracle TSV", "Select assembly groups", "Validate sourcing", "Generate Excel files",
-            "Download results",
-        ))
+        assert "Generate a BOM Split workbook with cost from an Oracle TSV." in page
+        assert "bom-split__workflow" not in page and "Select assembly groups" not in page
         asset_url = "/tools/bom/bom-split-assets/bom_split.css"
         assert f'href="{asset_url}"' in page
         asset = client.get(asset_url)
         assert asset.status_code == 200 and asset.mimetype == "text/css"
         assert ".bom-split" in asset.text and "prefers-color-scheme: dark" in asset.text
-        assert ".bom-split__cards" in asset.text and "repeat(auto-fit" in asset.text
+        assert ".bom-split__cards" in asset.text and "repeat(2, minmax(0, 1fr))" in asset.text
+        assert "grid-auto-rows: 1fr" in asset.text
+        assert "@container bom-split-layout" in asset.text
         assert '[data-theme="light"] .bom-split' in asset.text
         assert '[data-theme="dark"] .bom-split' in asset.text
         assert client.get("/portal/").text == "Portal"

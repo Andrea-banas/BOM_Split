@@ -55,13 +55,14 @@
 
 .bom-split .bom-split__layout {
   box-sizing: border-box;
-  max-width: 72rem;
+  container: bom-split-layout / inline-size;
+  max-width: 62rem;
   margin-inline: auto;
-  padding: clamp(1.25rem, 3.5vw, 3.25rem);
+  padding: clamp(1rem, 3vw, 2rem);
 }
 
 .bom-split .bom-split__header {
-  margin-block-end: 1.5rem;
+  margin-block-end: 1rem;
 }
 
 .bom-split h1,
@@ -73,21 +74,21 @@
 }
 
 .bom-split h1 {
-  font-size: clamp(2rem, 4vw, 3.25rem);
-  letter-spacing: -0.035em;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  letter-spacing: -0.025em;
 }
 
 .bom-split h2 {
-  font-size: 1.2rem;
+  font-size: 1.05rem;
 }
 
 .bom-split h3 {
-  font-size: 1rem;
+  font-size: 0.875rem;
 }
 
 .bom-split p {
   color: var(--bom-split-muted, var(--_bom-muted));
-  margin: 0.6rem 0 0;
+  margin: 0.35rem 0 0;
 }
 
 .bom-split .bom-split__card,
@@ -97,7 +98,7 @@
   border: 1px solid var(--bom-split-border, var(--_bom-border));
   border-radius: var(--bom-split-radius, 0.75rem);
   background: var(--bom-split-surface, var(--_bom-panel));
-  padding: clamp(1rem, 2.5vw, 1.5rem);
+  padding: clamp(0.75rem, 2vw, 1.15rem);
 }
 
 .bom-split .bom-split__notice {
@@ -105,34 +106,27 @@
   padding-block: 0.75rem;
 }
 
-.bom-split .bom-split__export {
-  border-block-start: 3px solid var(--bom-split-accent, var(--_bom-accent));
-}
-
-.bom-split .bom-split__card-heading {
+.bom-split .bom-split__card-top,
+.bom-split .bom-split__audit {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
+  gap: 0.35rem 0.65rem;
 }
 
-.bom-split .bom-split__card-title {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
+.bom-split .bom-split__card-top {
+  margin-block-end: 0.55rem;
 }
 
 .bom-split .bom-split__icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.45rem;
+  display: block;
+  width: 1.45rem;
+  height: 1.45rem;
   color: var(--bom-split-accent, var(--_bom-accent));
-  background: var(--bom-split-accent-background, var(--_bom-accent-bg));
-  font-size: 1.2rem;
-  font-weight: 700;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .bom-split .bom-split__status {
@@ -140,36 +134,25 @@
   background: var(--bom-split-accent-background, var(--_bom-accent-bg));
   border-radius: 0.35rem;
   padding: 0.15rem 0.5rem;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   font-weight: 650;
-}
-
-.bom-split .bom-split__workflow {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: 0.4rem 1rem;
-  margin: 1.25rem 0 0;
-  padding: 0;
-  list-style-position: inside;
-}
-
-.bom-split .bom-split__workflow li {
-  padding-block: 0.15rem;
-}
-
-.bom-split .bom-split__workflow li::marker {
-  color: var(--bom-split-accent, var(--_bom-accent));
-  font-weight: 700;
 }
 
 .bom-split .bom-split__cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 0.75rem;
+}
+
+@container bom-split-layout (min-width: 24rem) {
+  .bom-split .bom-split__cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .bom-split .bom-split__audit {
   border-block-start: 1px solid var(--bom-split-border, var(--_bom-border));
-  margin-block-start: 1.1rem;
-  padding-block-start: 0.85rem;
+  margin-block-start: 0.65rem;
+  padding-block-start: 0.5rem;
 }
