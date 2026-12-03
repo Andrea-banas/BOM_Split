@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 from .item_normalization import normalize_item
-from .sourcing_lookup import _ALLOWED_SOURCING
+from .sourcing_lookup import SourcingRecord, _ALLOWED_SOURCING
 
 _SCHEMA_VERSION = 2
 _APPLICATION_ID = 0x424F4D53
@@ -252,6 +252,25 @@ class ItemDatabase:
         with self._connection() as db:
             row = self._find(db, _item_key(item))
             return _as_stored(row) if row is not None else None
+
+    def read_sourcing_records(self) -> tuple[SourcingRecord, ...]:
+        """Přečte sourcing v2 v jedné transakci bez inicializace nebo migrace."""
+        with self._connection() as db:
+            db.execute("BEGIN")
+            _validate_schema(db, _SCHEMA_VERSION)
+            rows = db.execute(
+                "SELECT item_key, item, description, type, sourcing, material_type, special_alert "
+                "FROM items ORDER BY item_key"
+            )
+            records: list[SourcingRecord] = []
+            for row in rows:
+                if not isinstance(row["item"], str) or normalize_item(row["item"]) != row["item_key"]:
+                    raise DatabaseSchemaError(f"Položka {row['item_key']!r} má neplatný normalizovaný klíč.")
+                records.append(SourcingRecord(
+                    row["item"], row["description"] or "", row["type"] or "", row["sourcing"],
+                    row["material_type"], row["special_alert"] or "",
+                ))
+            return tuple(records)
 
     def insert(self, data: ItemData, *, actor: str | None = None, source: str | None = None) -> StoredItem:
         """Vloží položku a auditní záznam v jedné transakci."""
