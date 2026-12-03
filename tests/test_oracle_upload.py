@@ -310,7 +310,7 @@ def edit(client, url, action, version, *, actor="user-a", token=TOKEN, **fields)
     )
 
 
-def test_assembly_groups_add_assign_confirm_and_return(portal, tmp_path):
+def test_assembly_groups_start_with_three_and_confirm_only_nonempty_groups(portal, tmp_path):
     client = portal.test_client()
     receipt, groups = new_group_page(client)
     owner = {"Synthetic-Actor": "user-a"}
@@ -320,12 +320,15 @@ def test_assembly_groups_add_assign_confirm_and_return(portal, tmp_path):
     assert "Search Item or Description" in page.text and "Synthetic description 1" in page.text
     assert client.get("/bom-split/bom-split-assets/groups.js", headers=owner).status_code == 200
     assert "COMPONENT" not in page.text
+    assert re.findall(r"Group (\d) · 0 assemblies", page.text) == ["1", "2", "3"]
+    assert page.text.count('draggable="true"') == 3
+    assert 'aria-label="Place in Group 3" disabled' in page.text and "Return here" in page.text
+    assert "<select" not in page.text
+    assert '<details class="bom-split__output-preview">' in page.text
 
-    assert edit(client, groups, "new", 0).status_code == 303
-    assert edit(client, groups, "new", 1).status_code == 303
-    assert edit(client, groups, "assign", 2, target="1", item=["0004", " --0007"]).status_code == 303
-    assert edit(client, groups, "assign", 3, target="2", item="0007").status_code == 303
-    assert edit(client, groups, "confirm", 4).status_code == 303
+    assert edit(client, groups, "assign", 0, target="1", item=["0004", " --0007"]).status_code == 303
+    assert edit(client, groups, "assign", 1, target="3", item="0007").status_code == 303
+    assert edit(client, groups, "confirm", 2).status_code == 303
 
     assert client.get(receipt, headers=owner).status_code == 200
     page = client.get(groups, headers=owner).text
@@ -350,6 +353,7 @@ def test_group_move_remove_delete_and_stale_request(portal, tmp_path):
     client = portal.test_client()
     _, groups = new_group_page(client)
     assert edit(client, groups, "new", 0).status_code == 303
+    assert "Group 4 · 0 assemblies" in client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
     assert edit(client, groups, "new", 0).status_code == 409
     assert edit(client, groups, "new", 1).status_code == 303
     assert edit(client, groups, "assign", 2, target="1", item=["0004", "0007"]).status_code == 303
@@ -365,21 +369,32 @@ def test_server_rejects_invalid_ambiguous_duplicate_and_empty_groups(portal, tmp
     client = portal.test_client()
     _, groups = new_group_page(client, items=(" --0007", "COMPONENT", "0007", "0004", "0009"))
     assert edit(client, groups, "confirm", 0).status_code == 400
-    assert edit(client, groups, "new", 0).status_code == 303
     page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
-    assert page.count('aria-label="Select 0007" disabled') == 2
-    assert 'aria-label="Select 0004" disabled' not in page
+    assert page.count('<span class="bom-split__status">Ambiguous</span>') == 2
+    assert 'data-assembly-item="0007"' not in page
+    assert 'data-assembly-item="0004"' in page
     for items in (["0009", "absent"], ["0007"], ["0004", "--0004"], []):
-        assert edit(client, groups, "assign", 1, target="1", item=items).status_code == 400
-    assert edit(client, groups, "confirm", 1).status_code == 400
-    assert edit(client, groups, "assign", 1, target="1", item="0004").status_code == 303
-    assert edit(client, groups, "assign", 2, target="1", item="0004").status_code == 400
-    assert edit(client, groups, "new", 2).status_code == 303
-    assert edit(client, groups, "confirm", 3).status_code == 400
-    assert edit(client, groups, "assign", 3, target="2", item="0004").status_code == 303
-    assert "same XLSX file name" in edit(client, groups, "confirm", 4).text
+        assert edit(client, groups, "assign", 0, target="1", item=items).status_code == 400
+    assert edit(client, groups, "assign", 0, target="1", item="0004").status_code == 303
+    assert edit(client, groups, "assign", 1, target="1", item="0004").status_code == 400
+    assert edit(client, groups, "assign", 1, target="2", item="0004").status_code == 303
+    assert "same XLSX file name" in edit(client, groups, "confirm", 2).text
     path, = tmp_path.glob("*/*/groups.json")
-    assert GroupDraft.read(path.parent) == GroupDraft(4, (("0004",), ("0004",)), False)
+    assert GroupDraft.read(path.parent) == GroupDraft(2, (("0004",), ("0004",), ()), False)
+
+
+def test_deleting_all_initial_groups_does_not_restore_them(portal):
+    client = portal.test_client()
+    _, groups = new_group_page(client)
+    for version in range(3):
+        assert edit(client, groups, "delete", version, source="1").status_code == 303
+    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    assert "Drop assemblies here" not in page
+    assert "New group" in page
+    assert edit(client, groups, "confirm", 3).status_code == 400
+    assert edit(client, groups, "new", 3).status_code == 303
+    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    assert re.findall(r"Group (\d) · 0 assemblies", page) == ["1"]
 
 
 def test_groups_require_owner_csrf_and_live_upload(portal, tmp_path, monkeypatch):

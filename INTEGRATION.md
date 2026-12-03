@@ -83,7 +83,7 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 ## Seskupování sestav
 
 - **Continue** v souhrnu uploadu otevře **Groups**. Krok vyžaduje stejného vlastníka a platný upload. Všechny změny používají stávající ochranu CSRF. **Back** vrátí uživatele do souhrnu se zachovaným výběrem.
-- Server ověřuje výběr stávajícím jádrem BOM. Kořen může být ve více skupinách, v každé nejvýše jednou. Potvrzení vyžaduje alespoň jednu skupinu, žádnou prázdnou skupinu a vzájemně odlišné platné názvy výstupů podle pravidel Excel exportu.
+- Nový výběr začíná se třemi prázdnými skupinami. Přetažení i klávesnicové ovládání používají stejné POST operace serveru. Server ověřuje výběr stávajícím jádrem BOM. Kořen může být ve více skupinách, v každé nejvýše jednou. Potvrzení prázdné skupiny vynechá a vyžaduje alespoň jednu neprázdnou skupinu s platným názvem výstupu. Názvy se nesmí vzájemně překrývat podle pravidel Excel exportu.
 - Rozpracované i potvrzené skupiny se ukládají atomicky do `groups.json` vedle příslušného souboru TSV. Změny i úklid používají stejný souborový zámek. Formulář se starší verzí stavu dostane odpověď HTTP 409. Odstranění nebo expirace uploadu odstraní také skupiny a návrat mezi kroky životnost uploadu neprodlužuje.
 
 ## Databáze

@@ -18,7 +18,7 @@ class GroupEditError(ValueError):
 @dataclass(frozen=True)
 class GroupDraft:
     version: int = 0
-    groups: tuple[tuple[str, ...], ...] = ()
+    groups: tuple[tuple[str, ...], ...] = ((), (), ())
     confirmed: bool = False
 
     @classmethod
@@ -96,9 +96,10 @@ def edit_groups(
             _validate_selection(bom, (target_group,))
             groups[target_index] = combined
     elif action == "confirm":
-        if not groups or not all(groups):
-            raise GroupEditError("Create at least one group and fill or remove every empty group.")
-        _validate_selection(bom, draft.to_assembly_groups())
+        groups = [items for items in groups if items]
+        if not groups:
+            raise GroupEditError("Add at least one assembly to a group before confirming.")
+        _validate_selection(bom, GroupDraft(groups=tuple(groups)).to_assembly_groups())
         names = [expected_name(group, number) for number, group in enumerate(groups, start=1)]
         if None in names:
             raise GroupEditError("A group cannot be used to form a safe XLSX file name.")

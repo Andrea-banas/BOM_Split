@@ -29,7 +29,9 @@ $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
 New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 ```
 
-Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření souboru zvolte **Continue**. V kroku **Groups** vytvořte skupiny, vyhledejte sestavy podle **Item** nebo **Description** a přiřaďte je ke skupinám. Skupina určuje jeden očekávaný výstupní XLSX. Sestavy lze přesouvat, odebrat nebo ponechat bez přiřazení. **Confirm groups** ověří a uloží výběr. Další zpracování je zatím dostupné přes CLI. Integraci s portálem, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
+Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření souboru zvolte **Continue**. Krok **Groups** začíná se třemi skupinami. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
+
+Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Confirm groups** uloží neprázdné skupiny a vyžaduje alespoň jednu. Další zpracování je zatím dostupné přes CLI. Integraci s portálem, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
 
 ## Společný export BOM Split + COST
 

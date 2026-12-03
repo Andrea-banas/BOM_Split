@@ -205,7 +205,7 @@ def register_upload_routes(
         return render_template(
             "bom_split/groups.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
-            csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots,
+            csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
             draft=draft, previews=previews, output_count=sum(name is not None for name in previews), error=error,
         ), status
 
