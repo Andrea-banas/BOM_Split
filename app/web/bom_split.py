@@ -1,0 +1,95 @@
+"""Blueprint pro připojení BOM Splitu do existujícího Flask portálu."""
+
+import os
+import sqlite3
+from pathlib import Path
+from typing import Callable
+
+from flask import Blueprint, abort, current_app, g, render_template
+
+from app.core.database import DatabaseSchemaError, ItemDatabase
+from app.core.sourcing_editor import SourcingEditor
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class SourcingConfigurationError(ValueError):
+    """Diagnostika nastavení úložiště, kterou lze zobrazit uživateli."""
+
+
+def current_actor() -> str:
+    """Serverem potvrzená identita v aktuálním požadavku Blueprintu."""
+    actor = getattr(g, "bom_split_actor", None)
+    if actor is None:
+        abort(403)
+    return actor
+
+
+def get_sourcing_editor() -> SourcingEditor:
+    """Otevře existující sourcingovou databázi, bez inicializace nebo migrace."""
+    current_actor()
+    value = current_app.config.get("BOM_SPLIT_DATABASE_PATH")
+    if not isinstance(value, (str, Path)) or not Path(value).is_absolute():
+        raise SourcingConfigurationError("Configure an absolute path for the sourcing database.")
+    deployment = current_app.config.get("BOM_SPLIT_DEPLOYMENT_ROOT", current_app.root_path)
+    if not isinstance(deployment, (str, Path)) or not Path(deployment).is_absolute():
+        raise SourcingConfigurationError("Configure an absolute path for the portal deployment directory.")
+
+    try:
+        path = Path(value).resolve(strict=True)
+        if path.is_relative_to(_PROJECT_ROOT) or path.is_relative_to(Path(deployment).resolve()):
+            raise SourcingConfigurationError("Store the sourcing database outside the deployment directory.")
+        if not path.is_file() or not os.access(path, os.W_OK) or not os.access(path.parent, os.W_OK):
+            raise SourcingConfigurationError("The sourcing database must be on writable storage.")
+        database = ItemDatabase(path)
+        database.check_schema()
+    except DatabaseSchemaError:
+        raise SourcingConfigurationError("Use an existing BOM Split database with schema version 2.") from None
+    except SourcingConfigurationError:
+        raise
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        raise SourcingConfigurationError("The sourcing database is unavailable. Contact your administrator.") from None
+    return SourcingEditor(database)
+
+
+def create_blueprint(
+    *,
+    url_prefix: str = "/bom-split",
+    resolve_identity: Callable[[], str | None] | None = None,
+    has_permission: Callable[[str], bool] | None = None,
+) -> Blueprint:
+    """Vytvoří samostatný Blueprint s volitelnými bezpečnostními adaptéry portálu."""
+    blueprint = Blueprint(
+        "bom_split", __name__, url_prefix=url_prefix, template_folder="templates",
+        static_folder="static", static_url_path="/bom-split-assets",
+    )
+
+    @blueprint.before_request
+    def authorize() -> None:
+        # Adaptéry běží pouze na serveru. Bez obou adaptérů zůstane modul nepřístupný.
+        if resolve_identity is None or has_permission is None:
+            abort(403)
+        try:
+            actor = resolve_identity()
+            allowed = isinstance(actor, str) and bool(actor.strip()) and has_permission(actor) is True
+        except Exception:
+            current_app.logger.warning("BOM Split authorization adapter failed.")
+            abort(403)
+        if not allowed:
+            abort(403)
+        g.bom_split_actor = actor
+
+    @blueprint.get("/")
+    def index() -> str:
+        database_notice = None
+        try:
+            get_sourcing_editor()
+        except SourcingConfigurationError as error:
+            database_notice = str(error)
+        return render_template(
+            "bom_split/index.html",
+            parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+            database_notice=database_notice,
+        )
+
+    return blueprint

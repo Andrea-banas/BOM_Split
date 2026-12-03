@@ -1,0 +1,85 @@
+# Integrace modulu BOM Split do Flask portálu
+
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. **Audit history** je podsekcí **Sourcing Database**. Všechny webové funkce mají zatím stav **Not available yet**.
+
+## Instalace a místní náhled
+
+Projekt vyžaduje Python 3.11 nebo novější. Podporovaná větev je Flask 3.1.x. Jinja2 dodává Flask jako svou závislost. Z adresáře projektu spusťte:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
+```
+
+Otevřete `http://127.0.0.1:5000/bom-split/`. Lokální továrna poskytuje syntetickou vývojovou identitu pouze pro loopback. Tento režim je určený pro lokální práci a testování.
+
+Volitelně před spuštěním nastavte absolutní cestu k existující testovací databázi v2:
+
+```powershell
+$env:BOM_SPLIT_DATABASE_PATH = 'D:\ExampleData\BOMSplit\sourcing-test.sqlite3'
+```
+
+Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
+
+## Registrace v portálu
+
+V místě, kde portál registruje své Blueprinty, přidejte následující volání. Názvy služeb identity a oprávnění v příkladu jsou syntetické. Nahraďte je skutečnými adaptéry portálu.
+
+```python
+from app.web.bom_split import create_blueprint
+
+portal_app.config.update(
+    BOM_SPLIT_DATABASE_PATH=r"D:\ExampleData\BOMSplit\sourcing.sqlite3",
+    BOM_SPLIT_DEPLOYMENT_ROOT=r"D:\ExamplePortal\releases",
+    BOM_SPLIT_BASE_TEMPLATE="portal/example_shell.html",
+)
+
+portal_app.register_blueprint(create_blueprint(
+    url_prefix="/tps/bom-split",
+    resolve_identity=lambda: example_identity_service.current_user_id(),
+    has_permission=lambda actor: example_policy.allows(actor, "bom_split.view"),
+))
+```
+
+- `resolve_identity()` vrací stabilní neprázdný identifikátor uživatele z ověřeného serverového kontextu nebo `None`.
+- `has_permission(actor)` vrací `True`, pokud má identita přístup k modulu. Chybějící adaptér, neověřená identita, zamítnutí nebo selhání adaptéru vrátí HTTP 403. Kontrola se vztahuje i na statické soubory modulu.
+- V autorizovaném požadavku Blueprintu získá budoucí audit autora funkcí `current_actor()` z `app.web.bom_split`. Adaptér identity musí používat ověřenou relaci portálu. Formulářová pole, parametry URL a klientské hlavičky nejsou zdrojem auditní identity.
+- Prefix nastavuje `url_prefix`, výchozí hodnota je `/bom-split`. Při standardní registraci přidejte položku **TPS → BOM Split** do navigace portálu s odkazem `url_for("bom_split.index")`.
+
+## Šablona a styl
+
+`BOM_SPLIT_BASE_TEMPLATE` označuje šablonu dostupnou v Jinja prostředí portálu. Musí poskytnout tři bloky:
+
+- `title` pro titulek dokumentu.
+- `head` pro metadatovou a stylovou část. Modul zachovává obsah tohoto bloku a připojuje svůj lokální CSS soubor.
+- `content` pro hlavní obsah uvnitř stávajícího rozložení portálu.
+
+Pokud portál používá jiné názvy bloků, připojte tenkou nadřazenou šablonu, která je namapuje. Samostatná šablona `bom_split/local_base.html` slouží jako výchozí jednoduchý obal. Navigaci, sidebar, přihlášení a přepínání motivu zajišťuje portál.
+
+Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="light"` a `data-theme="dark"` na nadřazeném prvku. Bez této volby se řídí systémovým motivem. Portál může na svém obalu nastavit vlastní hodnoty proměnných `--bom-split-background`, `--bom-split-surface`, `--bom-split-text`, `--bom-split-muted`, `--bom-split-border`, `--bom-split-accent`, `--bom-split-accent-background`, `--bom-split-font` a `--bom-split-radius`.
+
+## Databáze
+
+`BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující SQLite databázi v2 na trvalém zapisovatelném úložišti. Uložte ji mimo adresář s aplikací a mimo kořen nasazení. `BOM_SPLIT_DEPLOYMENT_ROOT` může vymezit společný kořen všech verzí portálu. Výchozí hranicí je `portal_app.root_path`.
+
+Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migraci databáze provádí správce samostatně podle [README](README.md). Databázový soubor i rodičovská složka musí umožnit zápis budoucímu procesu portálu. Složka musí přežít výměnu nasazené verze a mít nastavené zálohování. Chybná konfigurace se zobrazí jako obecná diagnostika bez cesty, obsahu databáze nebo výpisu výjimky.
+
+## Co musí potvrdit správce portálu
+
+- Místo registrace Blueprintu, finální URL prefix a zařazení do navigace TPS.
+- Zdroj ověřené identity a stabilní auditní identifikátor uživatele.
+- Skutečný název oprávnění pro přístup k modulu a způsob vyhodnocování politiky.
+- Skutečnou šablonu portálu, názvy jejích bloků, způsob předání motivu a případná omezení načítání lokálního CSS.
+- Kompatibilitu portálového prostředí s Pythonem a Flaskem, cestu mimo adresář nasazení, práva účtu služby a režim zálohování SQLite.
+
+Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní konfigurace portálu nebyla k dispozici.
+
+## Potvrzená pravidla budoucích revizí BOM
+
+- Vstupem je právě jeden nový Oracle TSV a jeden nebo více předchozích sešitů BOM Split XLSX. Počet sešitů v dávce není pevně stanoven.
+- Každý vstupní XLSX se zpracuje samostatně proti stejnému TSV. Kořenové sestavy se automaticky převezmou z příslušného vstupního sešitu.
+- Pro každý vstupní XLSX vznikne nový BOM Split včetně COST. Revize v názvu každého výstupu se zvýší o jednu oproti jeho vlastnímu vstupu. Původní soubory se nepřepisují.
+- Každý výstupní sešit zachová všechny revizní listy ze svého vstupu a přidá vlastní list `Revision_Axx` s jedinou anglickou tabulkou.
+- Tabulka porovnává výhradně výsledné listy `Sourcing` příslušného předchozího a nového exportu. Uvádí pouze `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství ve výsledném Splitu. Nezměněné položky ani změny odstraněných podstromů se v tabulce nezobrazují.
+- Ceny se aktualizují v rámci COST. Cenové změny nedostávají samostatný záznam v revizní tabulce.

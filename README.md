@@ -14,6 +14,16 @@ python -m venv .venv
 
 Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 
+## Flask náhled
+
+Úvodní stránku modulu lze ověřit lokálně ve Flasku 3.1.x. Z adresáře projektu spusťte:
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
+```
+
+Otevřete `http://127.0.0.1:5000/bom-split/`. Webové sekce mají zatím stav **Not available yet**. Export nadále spustíte přes CLI níže. Registraci do portálu, adaptéry identity, oprávnění, konfiguraci SQLite a napojení nadřazené šablony popisuje [INTEGRATION.md](INTEGRATION.md).
+
 ## Společný export BOM Split + COST
 
 V adresáři projektu spusťte v PowerShellu následující příkaz s vlastními vstupy a kořeny. Kořeny jedné skupiny oddělte čárkou. Pro více skupin oddělte skupiny novým řádkem v hodnotě `--groups`.

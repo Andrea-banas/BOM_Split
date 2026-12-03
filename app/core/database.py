@@ -263,6 +263,11 @@ class ItemDatabase:
             row = self._find(db, _item_key(item))
             return _as_stored(row) if row is not None else None
 
+    def check_schema(self) -> None:
+        """Ověří existující schéma v2 bez zápisu."""
+        with self._connection() as db:
+            _validate_schema(db, _SCHEMA_VERSION)
+
     def search(self, query: str, *, limit: int = 50, offset: int = 0) -> tuple[StoredItem, ...]:
         """Vyhledá doslovnou část Item nebo popisu bez rozlišení velikosti písmen."""
         if not 1 <= limit <= 100 or offset < 0:
