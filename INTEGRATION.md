@@ -70,8 +70,8 @@ Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="lig
 - `BOM_SPLIT_UPLOAD_MAX_BYTES` omezuje samotný TSV, výchozí hodnota je 25 MiB. Modul omezuje také velikost požadavku před načtením multipart formuláře. Pokud je limit portálu nebo proxy přísnější, uplatní se i ten.
 - `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro úklid souborů, ke kterým se uživatel nevrátí, naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací.
 - `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
-- Potvrzení a odstranění uploadu vyžaduje ověřenou identitu vlastníka. URL obsahuje serverem vygenerované ID pro předání do budoucího kroku Groups. Původní jméno se zobrazuje v souhrnu. Uložený soubor má pevný interní název a původní bajty.
-- Upload ověřuje také hlavičky `Description` ve sloupci C a `Type` ve sloupci E. Pokud normalizovaný Item označuje více kořenů s `Level = 1`, souhrn označí všechny jeho výskyty jako **Ambiguous**. Upload pokračuje, pokud existuje alespoň jeden jednoznačný kořen. Budoucí krok Groups výběr nejednoznačného Item odmítne.
+- Potvrzení a odstranění uploadu vyžaduje ověřenou identitu vlastníka. URL předává kroku Groups serverem vygenerované ID. Původní jméno se zobrazuje v souhrnu. Uložený soubor má pevný interní název a původní bajty.
+- Upload ověřuje také hlavičky `Description` ve sloupci C a `Type` ve sloupci E. Pokud normalizovaný Item označuje více kořenů s `Level = 1`, souhrn označí všechny jeho výskyty jako **Ambiguous**. Upload pokračuje, pokud existuje alespoň jeden jednoznačný kořen. Krok Groups výběr nejednoznačného Item odmítne.
 - Příkaz úklidu odstraňuje i osiřelé adresáře `.pending-<UUID>`. Běžící upload drží zámek operačního systému od vytvoření do zveřejnění nebo odstranění adresáře. Ukončením procesu se zámek uvolní. Úložiště musí podporovat souborové zámky mezi procesy. Případné adresáře se starším formátem jména `.pending-*` bez UUID správce uklidí až po zastavení všech procesů starého sestavení, protože tato sestavení zámek nepoužívají.
 
 ```powershell
@@ -79,6 +79,12 @@ python -m flask --app app.web.dev:create_app bom_split cleanup-uploads
 ```
 
 V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stačí nastavit `BOM_SPLIT_UPLOAD_DIR` podle [README](README.md).
+
+## Seskupování sestav
+
+- **Continue** v souhrnu uploadu otevře **Groups**. Krok vyžaduje stejného vlastníka a platný upload. Všechny změny používají stávající ochranu CSRF. **Back** vrátí uživatele do souhrnu se zachovaným výběrem.
+- Nový výběr začíná se třemi prázdnými skupinami. Přetažení i klávesnicové ovládání používají stejné POST operace serveru. Server ověřuje výběr stávajícím jádrem BOM. Kořen může být ve více skupinách, v každé nejvýše jednou. Potvrzení prázdné skupiny vynechá a vyžaduje alespoň jednu neprázdnou skupinu s platným názvem výstupu. Názvy se nesmí vzájemně překrývat podle pravidel Excel exportu.
+- Rozpracované i potvrzené skupiny se ukládají atomicky do `groups.json` vedle příslušného souboru TSV. Změny i úklid používají stejný souborový zámek. Formulář se starší verzí stavu dostane odpověď HTTP 409. Odstranění nebo expirace uploadu odstraní také skupiny a návrat mezi kroky životnost uploadu neprodlužuje.
 
 ## Databáze
 

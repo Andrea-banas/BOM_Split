@@ -33,11 +33,11 @@
         <dt>Validation status</dt><dd><strong class="bom-split__status">{{ "Passed with warnings" if ambiguous_roots else "Passed" }}</strong></dd>
       </dl>
       {% if ambiguous_roots %}<p role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected in Groups.</p>{% endif %}
-      <p>Groups · Not available yet</p>
       <form class="bom-split__actions" method="post" action="{{ url_for('.remove_upload', upload_id=upload_id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
         <button class="bom-split__action" type="submit">Remove file</button>
+        <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">Continue</a>
       </form>
     </section>
     {% elif csrf_token %}

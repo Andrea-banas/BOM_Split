@@ -119,14 +119,15 @@ class BomExportResult:
     precision_warnings: tuple[ExcelPrecisionWarning, ...]
 
 
-def _output_name(group: SelectedAssemblyGroup) -> str:
+def assembly_group_output_name(group: AssemblyGroup) -> str:
+    """Vrátí název výstupního sešitu pro skupinu bez vytváření souboru."""
     parts = tuple(
         _UNSAFE_FILENAME.sub("_", normalize_item(item)).strip("._")
-        for item in group.group.root_items
+        for item in group.root_items
     )
     name = f"BOM_Sourcing_Split_{'_'.join(parts)}_rev.A00.xlsx"
     if not all(parts) or len(name.encode("utf-8")) > 240:
-        raise BomExportError(f"Skupina {group.group.line_number}: kořeny netvoří bezpečný název souboru.")
+        raise BomExportError(f"Skupina {group.line_number}: kořeny netvoří bezpečný název souboru.")
     return name
 
 
@@ -263,7 +264,7 @@ def export_bom_workbooks(
     checked: list[tuple[Path, SelectedAssemblyGroup, SourcingLookupResult]] = []
     sourcing_failures: list[tuple[SelectedAssemblyGroup, SourcingValidationError]] = []
     for group in groups:
-        name = _output_name(group)
+        name = assembly_group_output_name(group.group)
         target = directory / name
         if name.casefold() in names:
             raise BomExportError(f"Kolize názvu výstupního souboru: {name}")
