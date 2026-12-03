@@ -11,7 +11,10 @@ import pytest
 from flask import Flask, request
 from werkzeug.datastructures import MultiDict
 
+from app.core.bom_import import import_bom
+from app.core.bom_selection import select_assembly_groups
 from app.web import upload_storage
+from app.web.assembly_groups import GroupDraft
 from app.web.bom_split import create_blueprint
 from app.web.dev import create_app
 
@@ -38,6 +41,7 @@ def oracle_tsv(
     for index, item in enumerate(items):
         row = [""] * len(headers)
         row[0], row[1], row[14], row[17] = ("2" if index == 1 else level), item, quantity, "3.00"
+        row[2] = f"Synthetic description {index + 1}"
         writer.writerow(row)
     return stream.getvalue().encode(encoding)
 
@@ -289,3 +293,115 @@ def test_upload_rejects_deployment_storage_and_missing_csrf_adapter(portal, tmp_
     ))
     assert upload(app.test_client(), oracle_tsv()).status_code == 403
     assert not list(tmp_path.iterdir())
+
+
+def new_group_page(client, *, items=(" - 0007", "COMPONENT", "0004", "0009")):
+    receipt = upload(client, oracle_tsv(items=items)).location
+    page = client.get(receipt, headers={"Synthetic-Actor": "user-a"}).text
+    groups_url = receipt + "/groups"
+    assert f'href="{groups_url}">Continue</a>' in page
+    return receipt, groups_url
+
+
+def edit(client, url, action, version, *, actor="user-a", token=TOKEN, **fields):
+    return client.post(
+        url, data=dict(action=action, version=str(version), csrf_token=token, **fields),
+        headers={"Synthetic-Actor": actor},
+    )
+
+
+def test_assembly_groups_add_assign_confirm_and_return(portal, tmp_path):
+    client = portal.test_client()
+    receipt, groups = new_group_page(client)
+    owner = {"Synthetic-Actor": "user-a"}
+    page = client.get(groups, headers=owner)
+    assert page.status_code == 200 and page.cache_control.no_store
+    assert 'aria-current="step">Groups' in page.text
+    assert "Search Item or Description" in page.text and "Synthetic description 1" in page.text
+    assert client.get("/bom-split/bom-split-assets/groups.js", headers=owner).status_code == 200
+    assert "COMPONENT" not in page.text
+
+    assert edit(client, groups, "new", 0).status_code == 303
+    assert edit(client, groups, "new", 1).status_code == 303
+    assert edit(client, groups, "assign", 2, target="1", item=["0004", " --0007"]).status_code == 303
+    assert edit(client, groups, "assign", 3, target="2", item="0007").status_code == 303
+    assert edit(client, groups, "confirm", 4).status_code == 303
+
+    assert client.get(receipt, headers=owner).status_code == 200
+    page = client.get(groups, headers=owner).text
+    assert "Groups confirmed" in page
+    assert "Group 1 · 2 assemblies" in page and "Group 2 · 1 assembly" in page
+    assert "Expected output:</strong> 2 XLSX files" in page
+    assert "BOM_Sourcing_Split_0004_0007_rev.A00.xlsx" in page
+    assert "BOM_Sourcing_Split_0007_rev.A00.xlsx" in page
+    assert "BOM_Sourcing_Split_0009_rev.A00.xlsx" not in page
+
+    source, = tmp_path.glob("*/*/oracle.tsv")
+    draft = GroupDraft.read(source.parent)
+    assert draft.confirmed and draft.groups == (("0004", "0007"), ("0007",))
+    selected = select_assembly_groups(import_bom(source), draft.to_assembly_groups())
+    assert [row.item for row in selected[0].bom.rows] == [" - 0007", "COMPONENT", "0004"]
+    assert [row.item for row in selected[1].bom.rows] == [" - 0007", "COMPONENT"]
+    assert source.read_bytes() == oracle_tsv(items=(" - 0007", "COMPONENT", "0004", "0009"))
+    assert not list(tmp_path.rglob("*.xlsx"))
+
+
+def test_group_move_remove_delete_and_stale_request(portal, tmp_path):
+    client = portal.test_client()
+    _, groups = new_group_page(client)
+    assert edit(client, groups, "new", 0).status_code == 303
+    assert edit(client, groups, "new", 0).status_code == 409
+    assert edit(client, groups, "new", 1).status_code == 303
+    assert edit(client, groups, "assign", 2, target="1", item=["0004", "0007"]).status_code == 303
+    assert edit(client, groups, "move", 3, source="1", target="2", item="0007").status_code == 303
+    assert edit(client, groups, "confirm", 4).status_code == 303
+    assert edit(client, groups, "remove", 5, source="1", item="0004").status_code == 303
+    assert edit(client, groups, "delete", 6, source="1").status_code == 303
+    path, = tmp_path.glob("*/*/groups.json")
+    assert GroupDraft.read(path.parent) == GroupDraft(7, (("0007",),), False)
+
+
+def test_server_rejects_invalid_ambiguous_duplicate_and_empty_groups(portal, tmp_path):
+    client = portal.test_client()
+    _, groups = new_group_page(client, items=(" --0007", "COMPONENT", "0007", "0004", "0009"))
+    assert edit(client, groups, "confirm", 0).status_code == 400
+    assert edit(client, groups, "new", 0).status_code == 303
+    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    assert page.count('aria-label="Select 0007" disabled') == 2
+    assert 'aria-label="Select 0004" disabled' not in page
+    for items in (["0009", "absent"], ["0007"], ["0004", "--0004"], []):
+        assert edit(client, groups, "assign", 1, target="1", item=items).status_code == 400
+    assert edit(client, groups, "confirm", 1).status_code == 400
+    assert edit(client, groups, "assign", 1, target="1", item="0004").status_code == 303
+    assert edit(client, groups, "assign", 2, target="1", item="0004").status_code == 400
+    assert edit(client, groups, "new", 2).status_code == 303
+    assert edit(client, groups, "confirm", 3).status_code == 400
+    assert edit(client, groups, "assign", 3, target="2", item="0004").status_code == 303
+    assert "same XLSX file name" in edit(client, groups, "confirm", 4).text
+    path, = tmp_path.glob("*/*/groups.json")
+    assert GroupDraft.read(path.parent) == GroupDraft(4, (("0004",), ("0004",)), False)
+
+
+def test_groups_require_owner_csrf_and_live_upload(portal, tmp_path, monkeypatch):
+    portal.config["BOM_SPLIT_UPLOAD_TTL_SECONDS"] = 10
+    now = 100
+    monkeypatch.setattr(upload_storage, "time", lambda: now)
+    client = portal.test_client()
+    receipt, groups = new_group_page(client)
+    upload_id = UUID(receipt.rsplit("/", 1)[1])
+    owner = {"Synthetic-Actor": "user-a"}
+    assert client.get(groups).status_code == 403
+    assert client.get(groups, headers={"Synthetic-Actor": "user-b"}).status_code == 404
+    assert edit(client, groups, "new", 0, actor="user-b").status_code == 404
+    assert edit(client, groups, "new", 0, token="invalid").status_code == 403
+    assert edit(client, groups, "new", 0).status_code == 303
+    store = upload_storage.UploadStore(tmp_path, 1024, 10)
+    with store.open_upload("user-a", upload_id):
+        assert edit(client, groups, "new", 1).status_code == 409
+        assert client.post(receipt + "/remove", data={"csrf_token": TOKEN}, headers=owner).status_code == 409
+        now = 110
+        assert store.cleanup() == 0
+        assert list(tmp_path.glob("*/*/groups.json"))
+    assert client.get(groups, headers=owner).status_code == 404
+    assert edit(client, groups, "new", 1).status_code == 404
+    assert not list(tmp_path.glob("*/*/groups.json"))

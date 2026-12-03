@@ -29,7 +29,7 @@ $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
 New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 ```
 
-Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu sestavu s `Level = 1`. Zpracování dalších kroků je zatím dostupné přes CLI. Integraci s portálem, povolení přístupu, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
+Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření souboru zvolte **Continue**. V kroku **Groups** vytvořte skupiny, vyhledejte sestavy podle **Item** nebo **Description** a přiřaďte je ke skupinám. Skupina určuje jeden očekávaný výstupní XLSX. Sestavy lze přesouvat, odebrat nebo ponechat bez přiřazení. **Confirm groups** ověří a uloží výběr. Další zpracování je zatím dostupné přes CLI. Integraci s portálem, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
 
 ## Společný export BOM Split + COST
 

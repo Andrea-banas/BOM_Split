@@ -32,6 +32,10 @@ class UploadTooLarge(UploadError):
     pass
 
 
+class UploadBusy(UploadError):
+    pass
+
+
 @dataclass(frozen=True)
 class UploadReceipt:
     filename: str
@@ -56,7 +60,7 @@ class UploadStore:
         return self.directory / sha256(actor.encode("utf-8")).hexdigest()
 
     @contextmanager
-    def _pending_lock(self, upload_id: UUID) -> Iterator[bool]:
+    def _upload_lock(self, upload_id: UUID) -> Iterator[bool]:
         # Pevné soubory zámků se nemažou. Stejný oddíl vždy používá tentýž OS zámek.
         path = self.directory / f".upload-lock-{upload_id.hex[:2]}"
         with path.open("a+b") as handle:
@@ -86,7 +90,7 @@ class UploadStore:
             raise OSError("Invalid upload owner directory")
         for _ in range(16):
             upload_id = uuid4()
-            with self._pending_lock(upload_id) as acquired:
+            with self._upload_lock(upload_id) as acquired:
                 if acquired:
                     self._save_locked(owner, upload_id, filename, stream)
                     return upload_id
@@ -156,21 +160,29 @@ class UploadStore:
             data["filename"], data["size"], data["total_rows"], tuple(data["roots"]), data["expires_at"],
         )
 
-    def get(self, actor: str, upload_id: UUID) -> UploadReceipt | None:
+    @contextmanager
+    def open_upload(self, actor: str, upload_id: UUID) -> Iterator[tuple[Path, UploadReceipt] | None]:
         owner = self._owner_directory(actor)
-        if owner.is_symlink():
-            return None
         directory = owner / str(upload_id)
-        receipt = self._read_receipt(directory)
-        if receipt is not None and receipt.expires_at <= time():
-            self._delete(directory)
-            return None
-        return receipt
+        if owner.is_symlink() or directory.is_symlink() or not directory.is_dir():
+            yield None
+            return
+        with self._upload_lock(upload_id) as acquired:
+            if not acquired:
+                raise UploadBusy("This upload is busy. Please try again.")
+            receipt = self._read_receipt(directory)
+            if receipt is not None and receipt.expires_at <= time():
+                self._delete(directory)
+                receipt = None
+            yield (directory, receipt) if receipt is not None else None
+
+    def get(self, actor: str, upload_id: UUID) -> UploadReceipt | None:
+        with self.open_upload(actor, upload_id) as opened:
+            return opened[1] if opened is not None else None
 
     def remove(self, actor: str, upload_id: UUID) -> bool:
-        if self.get(actor, upload_id) is None:
-            return False
-        return self._delete(self._owner_directory(actor) / str(upload_id))
+        with self.open_upload(actor, upload_id) as opened:
+            return opened is not None and self._delete(opened[0])
 
     @staticmethod
     def _delete(directory: Path) -> bool:
@@ -190,12 +202,13 @@ class UploadStore:
                 upload_name = directory.name.removeprefix(".pending-")
                 if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", upload_name):
                     continue
-                if directory.name != upload_name:
-                    with self._pending_lock(UUID(upload_name)) as acquired:
-                        if acquired and directory.is_dir() and not directory.is_symlink() and self._delete(directory):
-                            removed += 1
-                    continue
-                receipt = self._read_receipt(directory)
-                if receipt is not None and receipt.expires_at <= now and self._delete(directory):
-                    removed += 1
+                with self._upload_lock(UUID(upload_name)) as acquired:
+                    if not acquired or not directory.is_dir() or directory.is_symlink():
+                        continue
+                    if directory.name != upload_name:
+                        removed += self._delete(directory)
+                    else:
+                        receipt = self._read_receipt(directory)
+                        if receipt is not None and receipt.expires_at <= now:
+                            removed += self._delete(directory)
         return removed

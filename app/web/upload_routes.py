@@ -8,12 +8,16 @@ import click
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from .upload_storage import UploadError, UploadReceipt, UploadStore, UploadTooLarge
+from app.core.bom_import import import_bom
+from app.core.item_normalization import normalize_item
+
+from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
+from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_UPLOAD_ENDPOINTS = {"upload", "upload_receipt", "remove_upload"}
+_UPLOAD_ENDPOINTS = {"upload", "upload_receipt", "remove_upload", "assembly_groups"}
 
 
 def _positive_int(key: str, default: int) -> int:
@@ -88,6 +92,8 @@ def register_upload_routes(
             return
         configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
         limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
+        if (endpoint or "").rpartition(".")[2] == "assembly_groups":
+            limit = _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
@@ -102,6 +108,8 @@ def register_upload_routes(
 
     @blueprint.errorhandler(RequestEntityTooLarge)
     def request_too_large(error: RequestEntityTooLarge) -> tuple[str, int]:
+        if (request.endpoint or "").rpartition(".")[2] == "assembly_groups":
+            return page(error="The assembly group request is too large.", status=413)
         return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
 
     @blueprint.route("/new/upload", methods=["GET", "POST"])
@@ -136,6 +144,8 @@ def register_upload_routes(
         token = get_csrf_token()
         try:
             receipt = _store().get(current_actor(), upload_id)
+        except UploadBusy as error:
+            return page(error=str(error), status=409)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             return page(error="The upload could not be opened. Contact your administrator.", status=503)
         if receipt is None:
@@ -147,11 +157,57 @@ def register_upload_routes(
         check_csrf()
         try:
             removed = _store().remove(current_actor(), upload_id)
+        except UploadBusy as error:
+            return page(error=str(error), status=409)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             return page(error="The upload could not be removed. Contact your administrator.", status=503)
         if not removed:
             abort(404)
         return redirect(url_for(".upload"), code=303)
+
+    @blueprint.route("/new/upload/<uuid:upload_id>/groups", methods=["GET", "POST"])
+    def assembly_groups(upload_id: UUID) -> Response | tuple[str, int]:
+        if request.method == "POST":
+            check_csrf()
+        token = get_csrf_token()
+        error = None
+        status = 200
+        try:
+            with _store().open_upload(current_actor(), upload_id) as opened:
+                if opened is None:
+                    abort(404)
+                directory, receipt = opened
+                source = directory / "oracle.tsv"
+                if source.is_symlink() or not source.is_file():
+                    abort(404)
+                bom = import_bom(source)
+                draft = GroupDraft.read(directory)
+                if request.method == "POST":
+                    if request.form.get("version") != str(draft.version):
+                        error, status = "The groups changed in another request. Review the current selection.", 409
+                    else:
+                        try:
+                            updated = edit_groups(
+                                draft, bom, request.form.get("action", ""), request.form.get("target", ""),
+                                request.form.get("source", ""), request.form.getlist("item"),
+                            )
+                        except GroupEditError as failure:
+                            error, status = str(failure), 400
+                        else:
+                            updated.write(directory)
+                            return redirect(url_for(".assembly_groups", upload_id=upload_id), code=303)
+        except UploadBusy as failure:
+            return page(error=str(failure), status=409)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            return page(error="The assembly groups are unavailable. Contact your administrator.", status=503)
+        roots = [(normalize_item(row.item), row.values[2]) for row in bom.rows if row.level == 1]
+        previews = [expected_name(items, number) for number, items in enumerate(draft.groups, start=1)]
+        return render_template(
+            "bom_split/groups.html",
+            parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+            csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots,
+            draft=draft, previews=previews, output_count=sum(name is not None for name in previews), error=error,
+        ), status
 
     @blueprint.cli.command("cleanup-uploads")
     def cleanup_uploads() -> None:

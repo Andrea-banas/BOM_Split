@@ -1,0 +1,114 @@
+{% extends parent_template %}
+{% block title %}New BOM Split · Groups{% endblock %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+  <script src="{{ url_for('.static', filename='groups.js') }}" defer></script>
+{% endblock %}
+{% macro form_fields() %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="version" value="{{ draft.version }}">
+{% endmacro %}
+{% block content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout">
+    <header class="bom-split__header">
+      <h1 id="bom-split-title">New BOM Split</h1>
+      <ol class="bom-split__steps" aria-label="BOM Split progress">
+        <li>Upload</li><li aria-current="step">Groups</li><li>Validation</li><li>Export</li>
+      </ol>
+      <p>{{ receipt.filename }} · {{ roots | length }} root assemblies</p>
+    </header>
+    {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
+    {% if draft.confirmed %}<p class="bom-split__notice" role="status">Groups confirmed. Next step: sourcing validation (not available yet).</p>{% endif %}
+    {% set ambiguous = receipt.ambiguous_roots %}
+    {% set action_url = url_for('.assembly_groups', upload_id=upload_id) %}
+    <div class="bom-split__group-layout">
+      <section class="bom-split__card" aria-labelledby="available-assemblies">
+        <h2 id="available-assemblies">Available assemblies</h2>
+        <p>Choose the assemblies to include. An item can be used in more than one group.</p>
+        <div class="bom-split__actions">
+          <label for="assembly-search">Search Item or Description</label>
+          <input type="search" id="assembly-search" data-assembly-search>
+        </div>
+        <form method="post" action="{{ action_url }}">
+          {{ form_fields() }}
+          <div class="bom-split__assembly-list">
+            <table>
+              <thead><tr><th scope="col">Select</th><th scope="col">Item</th><th scope="col">Description</th></tr></thead>
+              <tbody>
+              {% for item, description in roots %}
+                <tr data-assembly-row>
+                  <td><input type="checkbox" name="item" value="{{ item }}" aria-label="Select {{ item }}"{% if item in ambiguous or not draft.groups %} disabled{% endif %}></td>
+                  <td>{{ item }}{% if item in ambiguous %} <strong>Ambiguous</strong>{% endif %}</td>
+                  <td>{{ description }}</td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p data-assembly-empty role="status" hidden>No matching assemblies.</p>
+          {% if draft.groups %}
+          <div class="bom-split__actions">
+            <label for="assign-target">Assign to</label>
+            <select id="assign-target" name="target">
+              {% for group in draft.groups %}<option value="{{ loop.index }}">Group {{ loop.index }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="assign">Assign</button>
+          </div>
+          {% else %}<p>Create a group to assign assemblies.</p>{% endif %}
+        </form>
+      </section>
+      <section class="bom-split__card" aria-labelledby="assembly-groups">
+        <div class="bom-split__card-top">
+          <h2 id="assembly-groups">Assembly groups</h2>
+          <form method="post" action="{{ action_url }}">
+            {{ form_fields() }}
+            <button type="submit" class="bom-split__action" name="action" value="new">New group</button>
+          </form>
+        </div>
+        {% for items in draft.groups %}
+        {% set number = loop.index %}
+        <section class="bom-split__group" aria-labelledby="group-{{ number }}">
+          <div class="bom-split__card-top">
+            <h3 id="group-{{ number }}">Group {{ number }} · {{ items | length }} {{ "assembly" if items | length == 1 else "assemblies" }}</h3>
+            <form method="post" action="{{ action_url }}">
+              {{ form_fields() }}
+              <input type="hidden" name="source" value="{{ number }}">
+              <button type="submit" class="bom-split__action" name="action" value="delete" aria-label="Delete group {{ number }}">Delete group</button>
+            </form>
+          </div>
+          {% if items %}<p class="bom-split__filename">{{ previews[loop.index0] or "These items do not form a safe XLSX file name." }}</p>
+          {% else %}<p>Assign assemblies to this group.</p>{% endif %}
+          <ul class="bom-split__group-items">
+          {% for item in items %}
+            <li>
+              <form method="post" action="{{ action_url }}" class="bom-split__actions">
+                {{ form_fields() }}
+                <input type="hidden" name="source" value="{{ number }}">
+                <input type="hidden" name="item" value="{{ item }}">
+                <strong>{{ item }}</strong>
+                {% if draft.groups | length > 1 %}
+                <select name="target" aria-label="Destination group for {{ item }}">
+                  {% for group in draft.groups %}{% if loop.index != number %}<option value="{{ loop.index }}">Group {{ loop.index }}</option>{% endif %}{% endfor %}
+                </select>
+                <button type="submit" class="bom-split__action" name="action" value="move" aria-label="Move {{ item }}">Move</button>
+                {% endif %}
+                <button type="submit" class="bom-split__action" name="action" value="remove" aria-label="Remove {{ item }}">Remove</button>
+              </form>
+            </li>
+          {% endfor %}
+          </ul>
+        </section>
+        {% endfor %}
+        <p><strong>Expected output:</strong> {{ output_count }} {{ "XLSX file" if output_count == 1 else "XLSX files" }}</p>
+      </section>
+    </div>
+    <form method="post" action="{{ action_url }}" class="bom-split__actions">
+      {{ form_fields() }}
+      <a class="bom-split__action" href="{{ url_for('.upload_receipt', upload_id=upload_id) }}">Back</a>
+      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm">Confirm groups</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

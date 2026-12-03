@@ -257,3 +257,66 @@
   overflow: auto;
   padding-inline-start: 1.75rem;
 }
+
+.bom-split .bom-split__group-layout {
+  display: grid;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+@container bom-split-layout (min-width: 46rem) {
+  .bom-split .bom-split__group-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bom-split .bom-split__assembly-list {
+  max-height: 23rem;
+  overflow: auto;
+  margin-block-start: 0.65rem;
+}
+
+.bom-split .bom-split__assembly-list table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bom-split .bom-split__assembly-list :is(th, td) {
+  padding: 0.35rem;
+  border-block-end: 1px solid var(--bom-split-border, var(--_bom-border));
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.bom-split .bom-split__assembly-list th {
+  position: sticky;
+  top: 0;
+  background: var(--bom-split-surface, var(--_bom-panel));
+}
+
+.bom-split .bom-split__group {
+  border-block-start: 1px solid var(--bom-split-border, var(--_bom-border));
+  padding-block: 0.65rem;
+}
+
+.bom-split .bom-split__group-items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.bom-split .bom-split__group-items strong,
+.bom-split .bom-split__filename {
+  overflow-wrap: anywhere;
+}
+
+.bom-split .bom-split__group-layout :is(select, input[type="search"]) {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.3rem;
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.4rem;
+  background: var(--bom-split-background, var(--_bom-bg));
+}
