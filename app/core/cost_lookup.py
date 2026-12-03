@@ -74,19 +74,23 @@ class UnitCostLookupResult:
         return tuple(item for item, price in self.prices.items() if price is None)
 
 
+def find_unit_cost_column(headers: tuple[str, ...]) -> int:
+    """Vrátí index jediného sloupce Unit Cost odděleného od Item."""
+    columns = [index for index, name in enumerate(headers) if name.strip() == "Unit Cost"]
+    if len(headers) < 2 or columns == [1]:
+        raise UnitCostLookupError("chybí samostatný fyzický sloupec B pro Item.")
+    if len(columns) != 1:
+        raise UnitCostLookupError("hlavička musí obsahovat právě jeden sloupec Unit Cost.")
+    return columns[0]
+
+
 def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[str, int, str]]:
     try:
         with StringIO(_decode(path.read_bytes()), newline="") as stream:
             reader = csv.reader(stream, delimiter="\t", strict=True)
             header_record = _read_record(reader)
             headers = header_record[1] if header_record is not None else ()
-            columns = [index for index, name in enumerate(headers) if name.strip() == "Unit Cost"]
-            if len(headers) < 2 or columns == [1]:
-                raise UnitCostLookupError(f"{path.name}: chybí samostatný fyzický sloupec B pro Item.")
-            if len(columns) != 1:
-                raise UnitCostLookupError(f"{path.name}: hlavička musí obsahovat právě jeden sloupec Unit Cost.")
-
-            column = columns[0]
+            column = find_unit_cost_column(headers)
             while (record := _read_record(reader)) is not None:
                 line_number, cells = record
                 if len(cells) < 2:
@@ -94,7 +98,7 @@ def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[st
                 item = normalize_item(cells[1])
                 if item in requested and column < len(cells):
                     yield item, line_number, cells[column]
-    except BomImportError as error:
+    except (BomImportError, UnitCostLookupError) as error:
         raise UnitCostLookupError(f"{path.name}: {error}") from error
 
 

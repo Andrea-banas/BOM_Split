@@ -1,6 +1,6 @@
 # Integrace modulu BOM Split do Flask portálu
 
-BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. **Audit history** je podsekcí **Sourcing Database**. Všechny webové funkce mají zatím stav **Not available yet**.
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. Karta **New BOM Split** otevírá nahrávání Oracle TSV. Ostatní části mají stav **Not available yet**. **Audit history** je podsekcí **Sourcing Database**.
 
 ## Instalace a místní náhled
 
@@ -31,6 +31,9 @@ from app.web.bom_split import create_blueprint
 
 portal_app.config.update(
     BOM_SPLIT_DATABASE_PATH=r"D:\ExampleData\BOMSplit\sourcing.sqlite3",
+    BOM_SPLIT_UPLOAD_DIR=r"D:\ExampleData\BOMSplit\uploads",
+    BOM_SPLIT_UPLOAD_MAX_BYTES=25 * 1024 * 1024,
+    BOM_SPLIT_UPLOAD_TTL_SECONDS=3600,
     BOM_SPLIT_DEPLOYMENT_ROOT=r"D:\ExamplePortal\releases",
     BOM_SPLIT_BASE_TEMPLATE="portal/example_shell.html",
 )
@@ -39,6 +42,8 @@ portal_app.register_blueprint(create_blueprint(
     url_prefix="/tps/bom-split",
     resolve_identity=lambda: example_identity_service.current_user_id(),
     has_permission=lambda actor: example_policy.allows(actor, "bom_split.view"),
+    issue_csrf_token=lambda: example_csrf.issue_token(),
+    validate_csrf_token=lambda token: example_csrf.is_valid(token),
 ))
 ```
 
@@ -58,6 +63,20 @@ portal_app.register_blueprint(create_blueprint(
 Pokud portál používá jiné názvy bloků, připojte tenkou nadřazenou šablonu, která je namapuje. Samostatná šablona `bom_split/local_base.html` slouží jako výchozí jednoduchý obal. Navigaci, sidebar, přihlášení a přepínání motivu zajišťuje portál.
 
 Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="light"` a `data-theme="dark"` na nadřazeném prvku. Bez této volby se řídí systémovým motivem. Portál může na svém obalu nastavit vlastní hodnoty proměnných `--bom-split-background`, `--bom-split-surface`, `--bom-split-text`, `--bom-split-muted`, `--bom-split-border`, `--bom-split-accent`, `--bom-split-accent-background`, `--bom-split-font` a `--bom-split-radius`.
+
+## Nahrávání Oracle TSV
+
+- `BOM_SPLIT_UPLOAD_DIR` nastavte na existující absolutní cestu k soukromé zapisovatelné složce mimo kořen nasazení a veřejné složky. Přístup k ní má mít pouze účet služby a správce. Při použití více procesů stejné instance musí mít přístup ke stejnému adresáři.
+- `BOM_SPLIT_UPLOAD_MAX_BYTES` omezuje samotný TSV, výchozí hodnota je 25 MiB. Modul omezuje také velikost požadavku před načtením multipart formuláře. Pokud je limit portálu nebo proxy přísnější, uplatní se i ten.
+- `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro úklid souborů, ke kterým se uživatel nevrátí, naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací.
+- `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
+- Potvrzení a odstranění uploadu vyžaduje ověřenou identitu vlastníka. URL obsahuje serverem vygenerované ID pro předání do budoucího kroku Groups. Původní jméno se zobrazuje v souhrnu. Uložený soubor má pevný interní název a původní bajty.
+
+```powershell
+python -m flask --app app.web.dev:create_app bom_split cleanup-uploads
+```
+
+V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stačí nastavit `BOM_SPLIT_UPLOAD_DIR` podle [README](README.md).
 
 ## Databáze
 

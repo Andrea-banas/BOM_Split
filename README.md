@@ -22,7 +22,14 @@ Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 .\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
 ```
 
-Otevřete `http://127.0.0.1:5000/bom-split/`. Webové sekce mají zatím stav **Not available yet**. Export nadále spustíte přes CLI níže. Registraci do portálu, adaptéry identity, oprávnění, konfiguraci SQLite a napojení nadřazené šablony popisuje [INTEGRATION.md](INTEGRATION.md).
+Otevřete `http://127.0.0.1:5000/bom-split/`. V kartě **New BOM Split** lze nahrát jeden Oracle TSV a ověřit počet řádků a kořenové sestavy. Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
+
+```powershell
+$env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
+New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
+```
+
+Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu sestavu s `Level = 1`. Zpracování dalších kroků je zatím dostupné přes CLI. Integraci s portálem, povolení přístupu, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
 
 ## Společný export BOM Split + COST
 

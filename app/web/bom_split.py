@@ -9,6 +9,7 @@ from flask import Blueprint, abort, current_app, g, render_template
 
 from app.core.database import DatabaseSchemaError, ItemDatabase
 from app.core.sourcing_editor import SourcingEditor
+from .upload_routes import register_upload_routes
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,6 +58,8 @@ def create_blueprint(
     url_prefix: str = "/bom-split",
     resolve_identity: Callable[[], str | None] | None = None,
     has_permission: Callable[[str], bool] | None = None,
+    issue_csrf_token: Callable[[], str] | None = None,
+    validate_csrf_token: Callable[[str], bool] | None = None,
 ) -> Blueprint:
     """Vytvoří samostatný Blueprint s volitelnými bezpečnostními adaptéry portálu."""
     blueprint = Blueprint(
@@ -92,4 +95,5 @@ def create_blueprint(
             database_notice=database_notice,
         )
 
+    register_upload_routes(blueprint, current_actor, issue_csrf_token, validate_csrf_token)
     return blueprint
