@@ -41,3 +41,22 @@ for row in bom.rows:
 - Import čte Level z A, Item z B, Quantity z O a Extended Quantity z R. Další stejnojmenné sloupce zůstanou v `row.values`.
 - Level musí být nezáporné celé číslo. Množství musí být konečná desetinná čísla s desetinnou tečkou, případně v exponentovém zápisu. Chyby obsahu hlásí `BomImportError` s číslem řádku.
 - Importér soubor pouze čte. Podporuje UTF-8 s BOM i bez něj a UTF-16 v obou pořadích bajtů.
+
+## Místní SQLite úložiště
+
+`ItemDatabase` přijímá explicitní cestu k souboru. V nasazení zadejte trvalou složku mimo adresář aplikace, například `D:\BOM_Data\catalog.sqlite3`. Rodičovská složka musí existovat. `initialize()` založí schéma v1 v prázdné databázi a může se bezpečně volat opakovaně.
+
+```python
+from decimal import Decimal
+
+from app.core.database import ItemData, ItemDatabase
+
+database = ItemDatabase(r"D:\BOM_Data\catalog.sqlite3")
+database.initialize()
+database.insert(ItemData("0007", sourcing="Buy America", unit_cost=Decimal("1.2500")), actor="operator")
+record = database.get("0007")
+```
+
+- `items` obsahuje původní Item, jedinečný normalizovaný klíč, sourcingové údaje a volitelnou cenu, měnu a cenovou jednotku. Ceny se ukládají jako desetinný text a načítají jako `Decimal`. Prázdné volitelné údaje se ukládají jako `NULL`.
+- `item_audit` eviduje vložení a změny prostřednictvím modulu. Ukládá stav před a po změně, čas UTC a volitelně autora a zdroj. Audit se zapíše ve stejné transakci jako položka.
+- `PRAGMA user_version` uchovává verzi schématu. Nepodporovanou nebo cizí databázi inicializace odmítne.
