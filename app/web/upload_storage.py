@@ -1,0 +1,201 @@
+"""Soukromé souborové úložiště dočasných Oracle TSV uploadů."""
+
+import json
+import re
+import sys
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from errno import EACCES, EAGAIN
+from hashlib import sha256
+from pathlib import Path
+from shutil import rmtree
+from time import time
+from typing import BinaryIO, Iterator
+from uuid import UUID, uuid4
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
+from app.core.bom_import import BomImportError, import_bom
+from app.core.cost_lookup import UnitCostLookupError, find_unit_cost_column
+from app.core.item_normalization import normalize_item
+
+
+class UploadError(ValueError):
+    """Zpráva o uploadu bezpečná pro uživatelské rozhraní."""
+
+
+class UploadTooLarge(UploadError):
+    pass
+
+
+@dataclass(frozen=True)
+class UploadReceipt:
+    filename: str
+    size: int
+    total_rows: int
+    roots: tuple[str, ...]
+    expires_at: float
+
+    @property
+    def ambiguous_roots(self) -> frozenset[str]:
+        return frozenset(item for item, count in Counter(self.roots).items() if count > 1)
+
+
+class UploadStore:
+    def __init__(self, directory: Path, max_bytes: int, ttl_seconds: int) -> None:
+        self.directory = directory
+        self.max_bytes = max_bytes
+        self.ttl_seconds = ttl_seconds
+
+    def _owner_directory(self, actor: str) -> Path:
+        # Identita z portálu určuje oddíl úložiště, nikdy se nepoužije přímo jako cesta.
+        return self.directory / sha256(actor.encode("utf-8")).hexdigest()
+
+    @contextmanager
+    def _pending_lock(self, upload_id: UUID) -> Iterator[bool]:
+        # Pevné soubory zámků se nemažou. Stejný oddíl vždy používá tentýž OS zámek.
+        path = self.directory / f".upload-lock-{upload_id.hex[:2]}"
+        with path.open("a+b") as handle:
+            handle.seek(0)
+            try:
+                if sys.platform == "win32":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                if error.errno not in (EACCES, EAGAIN):
+                    raise
+                yield False
+            else:
+                # Zavření deskriptoru nebo ukončení procesu zámek uvolní.
+                yield True
+
+    def save(self, actor: str, filename: str, stream: BinaryIO) -> UUID:
+        if not filename or len(filename) > 255 or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', filename):
+            raise UploadError("Choose a TSV with a valid file name.")
+        if Path(filename).suffix.lower() != ".tsv":
+            raise UploadError("Choose an Oracle file with the .tsv extension.")
+
+        owner = self._owner_directory(actor)
+        owner.mkdir(mode=0o700, exist_ok=True)
+        if owner.is_symlink():
+            raise OSError("Invalid upload owner directory")
+        for _ in range(16):
+            upload_id = uuid4()
+            with self._pending_lock(upload_id) as acquired:
+                if acquired:
+                    self._save_locked(owner, upload_id, filename, stream)
+                    return upload_id
+        raise OSError("No upload lock available")
+
+    def _save_locked(self, owner: Path, upload_id: UUID, filename: str, stream: BinaryIO) -> None:
+        staging = owner / f".pending-{upload_id}"
+        staging.mkdir(mode=0o700)
+        try:
+            source = staging / "oracle.tsv"
+            size = 0
+            with source.open("xb") as target:
+                while chunk := stream.read(64 * 1024):
+                    size += len(chunk)
+                    if size > self.max_bytes:
+                        raise UploadTooLarge("The file exceeds the upload size limit.")
+                    target.write(chunk)
+            if not size:
+                raise UploadError("The TSV is empty.")
+            receipt = self._validate(source, filename, size)
+            (staging / "receipt.json").write_text(json.dumps(asdict(receipt)), encoding="utf-8")
+            # Potvrzení lze otevřít až po uložení a kontrole celého souboru.
+            staging.rename(owner / str(upload_id))
+        finally:
+            self._delete(staging)
+
+    def _validate(self, source: Path, filename: str, size: int) -> UploadReceipt:
+        try:
+            bom = import_bom(source)
+        except BomImportError as error:
+            raise UploadError(
+                f"Invalid Oracle TSV at line {error.line_number}. "
+                "Check the UTF-8/UTF-16 encoding, required columns, Level and quantities."
+            ) from None
+        required_headers = (
+            (0, "Level"), (1, "Item"), (2, "Description"), (4, "Type"),
+            (14, "Quantity"), (17, "Extended Quantity"),
+        )
+        for column, name in required_headers:
+            if bom.headers[column].strip() != name:
+                letter = chr(ord("A") + column)
+                raise UploadError(f"The TSV must have the {name} header in column {letter}.")
+        try:
+            find_unit_cost_column(bom.headers)
+        except UnitCostLookupError:
+            raise UploadError("The TSV must have exactly one Unit Cost column, separate from Item.") from None
+        roots = tuple(normalize_item(row.item) for row in bom.rows if row.level == 1)
+        if not roots:
+            raise UploadError("The TSV must contain at least one Level 1 root assembly.")
+        if "" in roots:
+            raise UploadError("Each Level 1 root assembly must have an Item.")
+        receipt = UploadReceipt(filename, size, len(bom.rows), roots, time() + self.ttl_seconds)
+        if receipt.ambiguous_roots == set(roots):
+            raise UploadError("All Level 1 root Items are ambiguous after normalization. Provide a TSV with a unique root.")
+        return receipt
+
+    @staticmethod
+    def _read_receipt(directory: Path) -> UploadReceipt | None:
+        metadata = directory / "receipt.json"
+        if directory.is_symlink() or metadata.is_symlink():
+            return None
+        try:
+            data = json.loads(metadata.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        return UploadReceipt(
+            data["filename"], data["size"], data["total_rows"], tuple(data["roots"]), data["expires_at"],
+        )
+
+    def get(self, actor: str, upload_id: UUID) -> UploadReceipt | None:
+        owner = self._owner_directory(actor)
+        if owner.is_symlink():
+            return None
+        directory = owner / str(upload_id)
+        receipt = self._read_receipt(directory)
+        if receipt is not None and receipt.expires_at <= time():
+            self._delete(directory)
+            return None
+        return receipt
+
+    def remove(self, actor: str, upload_id: UUID) -> bool:
+        if self.get(actor, upload_id) is None:
+            return False
+        return self._delete(self._owner_directory(actor) / str(upload_id))
+
+    @staticmethod
+    def _delete(directory: Path) -> bool:
+        try:
+            rmtree(directory)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def cleanup(self) -> int:
+        now = time()
+        removed = 0
+        for owner in self.directory.iterdir():
+            if owner.is_symlink() or not owner.is_dir() or not re.fullmatch(r"[a-f0-9]{64}", owner.name):
+                continue
+            for directory in list(owner.iterdir()):
+                upload_name = directory.name.removeprefix(".pending-")
+                if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", upload_name):
+                    continue
+                if directory.name != upload_name:
+                    with self._pending_lock(UUID(upload_name)) as acquired:
+                        if acquired and directory.is_dir() and not directory.is_symlink() and self._delete(directory):
+                            removed += 1
+                    continue
+                receipt = self._read_receipt(directory)
+                if receipt is not None and receipt.expires_at <= now and self._delete(directory):
+                    removed += 1
+        return removed

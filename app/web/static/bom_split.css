@@ -156,3 +156,104 @@
   margin-block-start: 0.65rem;
   padding-block-start: 0.5rem;
 }
+
+.bom-split .bom-split__upload-layout {
+  max-width: 42rem;
+}
+
+.bom-split .bom-split__card--link {
+  position: relative;
+}
+
+.bom-split .bom-split__card--link .bom-split__action::after {
+  content: "";
+  inset: 0;
+  position: absolute;
+}
+
+.bom-split .bom-split__steps,
+.bom-split .bom-split__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.9rem 0 0;
+  padding: 0;
+}
+
+.bom-split .bom-split__steps {
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.bom-split .bom-split__steps li {
+  color: var(--bom-split-muted, var(--_bom-muted));
+}
+
+.bom-split .bom-split__steps [aria-current="step"] {
+  color: var(--bom-split-accent, var(--_bom-accent));
+  font-weight: 700;
+}
+
+.bom-split .bom-split__steps li + li::before {
+  content: "→";
+  margin-inline-end: 0.5rem;
+}
+
+.bom-split .bom-split__drop {
+  border: 1px dashed var(--bom-split-accent, var(--_bom-accent));
+  border-radius: var(--bom-split-radius, 0.75rem);
+  overflow-wrap: anywhere;
+  padding: 1rem;
+}
+
+.bom-split .bom-split__drop--active,
+.bom-split .bom-split__action--primary {
+  background: var(--bom-split-accent-background, var(--_bom-accent-bg));
+}
+
+.bom-split .bom-split__drop input {
+  color: inherit;
+  display: block;
+  font: inherit;
+  margin-block-start: 0.65rem;
+  max-width: 100%;
+}
+
+.bom-split .bom-split__action {
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.4rem;
+  color: var(--bom-split-accent, var(--_bom-accent));
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 650;
+  padding: 0.35rem 0.75rem;
+  text-decoration: none;
+}
+
+.bom-split button.bom-split__action:not(.bom-split__action--primary) {
+  background: transparent;
+}
+
+.bom-split .bom-split__receipt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+}
+
+.bom-split .bom-split__receipt dt {
+  font-weight: 650;
+}
+
+.bom-split .bom-split__receipt dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bom-split .bom-split__receipt ol {
+  margin: 0.25rem 0 0;
+  max-height: 12rem;
+  overflow: auto;
+  padding-inline-start: 1.75rem;
+}

@@ -1,0 +1,62 @@
+{% extends parent_template %}
+{% block title %}New BOM Split · Upload{% endblock %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+  <script src="{{ url_for('.static', filename='upload.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout bom-split__upload-layout">
+    <header class="bom-split__header">
+      <h1 id="bom-split-title">New BOM Split</h1>
+      <ol class="bom-split__steps" aria-label="BOM Split progress">
+        <li aria-current="step">Upload</li>
+        <li>Groups</li>
+        <li>Validation</li>
+        <li>Export</li>
+      </ol>
+    </header>
+    {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
+    {% if receipt %}
+    {% set ambiguous_roots = receipt.ambiguous_roots %}
+    <section class="bom-split__card" aria-labelledby="bom-upload-summary">
+      <h2 id="bom-upload-summary">Upload summary</h2>
+      <dl class="bom-split__receipt">
+        <dt>File name</dt><dd>{{ receipt.filename }} ({{ receipt.size }} bytes)</dd>
+        <dt>Total BOM rows</dt><dd>{{ receipt.total_rows }}</dd>
+        <dt>Root assemblies</dt>
+        <dd>
+          <span>{{ receipt.roots | length }}</span>
+          <ol>{% for root in receipt.roots %}<li>{{ root }}{% if root in ambiguous_roots %} · <strong>Ambiguous</strong>{% endif %}</li>{% endfor %}</ol>
+        </dd>
+        <dt>Validation status</dt><dd><strong class="bom-split__status">{{ "Passed with warnings" if ambiguous_roots else "Passed" }}</strong></dd>
+      </dl>
+      {% if ambiguous_roots %}<p role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected in Groups.</p>{% endif %}
+      <p>Groups · Not available yet</p>
+      <form class="bom-split__actions" method="post" action="{{ url_for('.remove_upload', upload_id=upload_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+        <button class="bom-split__action" type="submit">Remove file</button>
+      </form>
+    </section>
+    {% elif csrf_token %}
+    <form class="bom-split__card" data-bom-upload method="post" action="{{ url_for('.upload') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="bom-split__drop" data-drop-zone>
+        <label for="oracle-tsv"><strong>Drag and drop an Oracle TSV</strong> or choose a file</label>
+        <input id="oracle-tsv" type="file" name="oracle_tsv" accept=".tsv" required>
+        <p data-file-summary role="status" hidden></p>
+      </div>
+      <div class="bom-split__actions">
+        <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+        <button class="bom-split__action" data-remove-file type="button" hidden>Remove file</button>
+        <button class="bom-split__action bom-split__action--primary" type="submit">Continue</button>
+      </div>
+    </form>
+    {% else %}
+    <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

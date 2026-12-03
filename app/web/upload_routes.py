@@ -1,0 +1,163 @@
+"""Krok Upload v portálu a správa životnosti uložených souborů."""
+
+from pathlib import Path
+from typing import Callable
+from uuid import UUID
+
+import click
+from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
+from werkzeug.exceptions import RequestEntityTooLarge
+
+from .upload_storage import UploadError, UploadReceipt, UploadStore, UploadTooLarge
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_MAX_BYTES = 25 * 1024 * 1024
+_MULTIPART_OVERHEAD = 64 * 1024
+_UPLOAD_ENDPOINTS = {"upload", "upload_receipt", "remove_upload"}
+
+
+def _positive_int(key: str, default: int) -> int:
+    value = current_app.config.get(key, default)
+    if type(value) is not int or value <= 0:
+        raise UploadError("The upload limits are not configured correctly.")
+    return value
+
+
+def _store() -> UploadStore:
+    value = current_app.config.get("BOM_SPLIT_UPLOAD_DIR")
+    deployment = current_app.config.get("BOM_SPLIT_DEPLOYMENT_ROOT", current_app.root_path)
+    if any(not isinstance(path, (str, Path)) or not Path(path).is_absolute() for path in (value, deployment)):
+        raise UploadError("Configure an absolute path for private upload storage.")
+    directory = Path(value).resolve()
+    protected = [_PROJECT_ROOT, Path(deployment).resolve()]
+    if current_app.static_folder:
+        protected.append(Path(current_app.static_folder).resolve())
+    if any(directory.is_relative_to(path) for path in protected):
+        raise UploadError("Upload storage must be outside the deployment and static directories.")
+    if not directory.is_dir():
+        raise UploadError("Private upload storage is unavailable. Contact your administrator.")
+    return UploadStore(
+        directory,
+        _positive_int("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES),
+        _positive_int("BOM_SPLIT_UPLOAD_TTL_SECONDS", 3600),
+    )
+
+
+def register_upload_routes(
+    blueprint: Blueprint,
+    current_actor: Callable[[], str],
+    issue_csrf_token: Callable[[], str] | None,
+    validate_csrf_token: Callable[[str], bool] | None,
+) -> None:
+    def page(
+        *, error: str | None = None, status: int = 200, receipt: UploadReceipt | None = None,
+        upload_id: UUID | None = None, token: str | None = None,
+    ) -> tuple[str, int]:
+        return render_template(
+            "bom_split/upload.html",
+            parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+            error=error, receipt=receipt, upload_id=upload_id, csrf_token=token,
+        ), status
+
+    def get_csrf_token() -> str:
+        if issue_csrf_token is not None and validate_csrf_token is not None:
+            try:
+                token = issue_csrf_token()
+                if isinstance(token, str) and token:
+                    return token
+            except Exception:
+                current_app.logger.warning("BOM Split CSRF token adapter failed.")
+        abort(403)
+
+    def check_csrf() -> None:
+        if issue_csrf_token is None or validate_csrf_token is None:
+            abort(403)
+        tokens = request.form.getlist("csrf_token")
+        if len(tokens) == 1 and tokens[0]:
+            try:
+                if validate_csrf_token(tokens[0]) is True:
+                    return
+            except Exception:
+                current_app.logger.warning("BOM Split CSRF validation adapter failed.")
+        abort(403)
+
+    @blueprint.url_value_preprocessor
+    def limit_multipart(endpoint: str | None, values: dict | None) -> None:
+        # Nastavíme limit před případnou kontrolou CSRF v portálu, která může načíst formulář.
+        if request.method != "POST" or (endpoint or "").rpartition(".")[2] not in _UPLOAD_ENDPOINTS:
+            return
+        configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
+        limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
+        existing_limit = request.max_content_length
+        request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
+        parts_limit = request.max_form_parts
+        request.max_form_parts = 8 if parts_limit is None else min(parts_limit, 8)
+
+    @blueprint.after_request
+    def private_upload_response(response: Response) -> Response:
+        if (request.endpoint or "").rpartition(".")[2] in _UPLOAD_ENDPOINTS:
+            response.cache_control.no_store = True
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @blueprint.errorhandler(RequestEntityTooLarge)
+    def request_too_large(error: RequestEntityTooLarge) -> tuple[str, int]:
+        return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
+
+    @blueprint.route("/new/upload", methods=["GET", "POST"])
+    def upload() -> Response | tuple[str, int]:
+        if request.method == "POST":
+            check_csrf()
+        token = get_csrf_token()
+        try:
+            store = _store()
+        except UploadError as error:
+            return page(error=str(error), status=503)
+        except (OSError, RuntimeError, ValueError):
+            return page(error="Private upload storage is unavailable. Contact your administrator.", status=503)
+        if request.method == "GET":
+            return page(token=token)
+        files = list(request.files.items(multi=True))
+        if len(files) != 1 or files[0][0] != "oracle_tsv":
+            return page(error="Choose exactly one Oracle TSV.", status=400, token=token)
+        file = files[0][1]
+        try:
+            upload_id = store.save(current_actor(), file.filename or "", file.stream)
+        except UploadTooLarge as error:
+            return page(error=str(error), status=413, token=token)
+        except UploadError as error:
+            return page(error=str(error), status=400, token=token)
+        except OSError:
+            return page(error="Private upload storage is unavailable. Contact your administrator.", status=503)
+        return redirect(url_for(".upload_receipt", upload_id=upload_id), code=303)
+
+    @blueprint.get("/new/upload/<uuid:upload_id>")
+    def upload_receipt(upload_id: UUID) -> tuple[str, int]:
+        token = get_csrf_token()
+        try:
+            receipt = _store().get(current_actor(), upload_id)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            return page(error="The upload could not be opened. Contact your administrator.", status=503)
+        if receipt is None:
+            abort(404)
+        return page(receipt=receipt, upload_id=upload_id, token=token)
+
+    @blueprint.post("/new/upload/<uuid:upload_id>/remove")
+    def remove_upload(upload_id: UUID) -> Response | tuple[str, int]:
+        check_csrf()
+        try:
+            removed = _store().remove(current_actor(), upload_id)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            return page(error="The upload could not be removed. Contact your administrator.", status=503)
+        if not removed:
+            abort(404)
+        return redirect(url_for(".upload"), code=303)
+
+    @blueprint.cli.command("cleanup-uploads")
+    def cleanup_uploads() -> None:
+        """Odstraní expirované a osiřelé Oracle TSV ze soukromého úložiště."""
+        try:
+            removed = _store().cleanup()
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            raise click.ClickException("Upload cleanup failed. Check the private storage configuration.") from None
+        click.echo(f"Expired or orphaned uploads removed: {removed}")
