@@ -77,8 +77,9 @@ Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní kon
 
 ## Potvrzená pravidla budoucích revizí BOM
 
-- Vstupem je předchozí BOM Split XLSX a nový Oracle TSV. Výsledkem je aktualizovaný BOM Split včetně COST. Revize v názvu souboru se zvýší o jednu a původní soubor zůstane zachovaný.
-- Porovnávají se výhradně výsledné listy `Sourcing` předchozího a nového exportu. Změny odstraněných podstromů se nesledují.
-- Aktualizovaný sešit zachová všechny předchozí revizní listy. Nový list `Revision_Axx` obsahuje jedinou anglickou tabulku.
-- Tabulka uvádí `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství. Nezměněné položky se nezobrazují.
+- Vstupem je právě jeden nový Oracle TSV a jeden nebo více předchozích sešitů BOM Split XLSX. Počet sešitů v dávce není pevně stanoven.
+- Každý vstupní XLSX se zpracuje samostatně proti stejnému TSV. Kořenové sestavy se automaticky převezmou z příslušného vstupního sešitu.
+- Pro každý vstupní XLSX vznikne nový BOM Split včetně COST. Revize v názvu každého výstupu se zvýší o jednu oproti jeho vlastnímu vstupu. Původní soubory se nepřepisují.
+- Každý výstupní sešit zachová všechny revizní listy ze svého vstupu a přidá vlastní list `Revision_Axx` s jedinou anglickou tabulkou.
+- Tabulka porovnává výhradně výsledné listy `Sourcing` příslušného předchozího a nového exportu. Uvádí pouze `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství ve výsledném Splitu. Nezměněné položky ani změny odstraněných podstromů se v tabulce nezobrazují.
 - Ceny se aktualizují v rámci COST. Cenové změny nedostávají samostatný záznam v revizní tabulce.
