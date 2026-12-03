@@ -202,11 +202,16 @@ def register_upload_routes(
             return page(error="The assembly groups are unavailable. Contact your administrator.", status=503)
         roots = [(normalize_item(row.item), row.values[2]) for row in bom.rows if row.level == 1]
         previews = [expected_name(items, number) for number, items in enumerate(draft.groups, start=1)]
+        memberships: dict[str, list[int]] = {}
+        for number, items in enumerate(draft.groups, start=1):
+            for item in items:
+                memberships.setdefault(item, []).append(number)
         return render_template(
             "bom_split/groups.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
-            draft=draft, previews=previews, output_count=sum(name is not None for name in previews), error=error,
+            draft=draft, previews=previews, memberships=memberships,
+            output_count=sum(name is not None for name in previews), error=error,
         ), status
 
     @blueprint.cli.command("cleanup-uploads")

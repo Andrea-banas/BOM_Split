@@ -365,6 +365,23 @@ def test_group_move_remove_delete_and_stale_request(portal, tmp_path):
     assert GroupDraft.read(path.parent) == GroupDraft(7, (("0007",),), False)
 
 
+def test_group_catalog_labels_memberships_and_keeps_actions_in_toolbar(portal):
+    client = portal.test_client()
+    long_item = "0007" + "SYNTHETIC" * 10
+    _, groups = new_group_page(client, items=(long_item, "COMPONENT", "0004", "0009"))
+    assert edit(client, groups, "assign", 0, target="1", item=long_item).status_code == 303
+    assert edit(client, groups, "assign", 1, target="3", item=[long_item, "0004"]).status_code == 303
+    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    rows = re.findall(r"<li data-assembly-row>(.*?)</li>", page, re.S)
+    assert f'title="{long_item}">{long_item}</strong>' in rows[0]
+    assert 'title="Synthetic description 1"' in rows[0]
+    assert ">Group 1</span>" in rows[0] and ">Group 3</span>" in rows[0]
+    assert ">Group 3</span>" in rows[1] and ">Group 1</span>" not in rows[1]
+    assert "bom-split__assembly-memberships" not in rows[2]
+    toolbar = page.split('class="bom-split__group-toolbar"', 1)[1].split("</form>", 1)[0]
+    assert all(text in toolbar for text in (">Back</a>", "Expected output:", ">Confirm groups</button>"))
+
+
 def test_server_rejects_invalid_ambiguous_duplicate_and_empty_groups(portal, tmp_path):
     client = portal.test_client()
     _, groups = new_group_page(client, items=(" --0007", "COMPONENT", "0007", "0004", "0009"))

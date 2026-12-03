@@ -3,7 +3,8 @@ if (board) {
   const assemblySearch = board.querySelector("[data-assembly-search]");
   const rows = [...board.querySelectorAll("[data-assembly-row]")];
   const empty = board.querySelector("[data-assembly-empty]");
-  const labels = rows.map((row) => row.textContent.toLowerCase());
+  const labels = rows.map((row) => [...row.querySelectorAll(".bom-split__item, .bom-split__assembly-description")]
+    .map((label) => label.textContent).join(" ").toLowerCase());
   const filter = () => {
     const query = assemblySearch.value.trim().toLowerCase();
     rows.forEach((row, index) => {
