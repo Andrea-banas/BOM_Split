@@ -1,0 +1,149 @@
+.bom-split-preview {
+  margin: 0;
+  min-width: 0;
+}
+
+.bom-split {
+  --_bom-bg: #f3f6f4;
+  --_bom-panel: #ffffff;
+  --_bom-text: #14251e;
+  --_bom-muted: #52635a;
+  --_bom-border: #d7e1da;
+  --_bom-accent: #186348;
+  --_bom-accent-bg: #e8f4ec;
+  background: var(--bom-split-background, var(--_bom-bg));
+  color: var(--bom-split-text, var(--_bom-text));
+  font-family: var(--bom-split-font, system-ui, sans-serif);
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  .bom-split {
+    --_bom-bg: #111a16;
+    --_bom-panel: #1b2721;
+    --_bom-text: #f0f7f2;
+    --_bom-muted: #b7c8be;
+    --_bom-border: #374b3f;
+    --_bom-accent: #89d8ae;
+    --_bom-accent-bg: #243d30;
+  }
+}
+
+[data-theme="dark"] .bom-split {
+  --_bom-bg: #111a16;
+  --_bom-panel: #1b2721;
+  --_bom-text: #f0f7f2;
+  --_bom-muted: #b7c8be;
+  --_bom-border: #374b3f;
+  --_bom-accent: #89d8ae;
+  --_bom-accent-bg: #243d30;
+}
+
+[data-theme="light"] .bom-split {
+  --_bom-bg: #f3f6f4;
+  --_bom-panel: #ffffff;
+  --_bom-text: #14251e;
+  --_bom-muted: #52635a;
+  --_bom-border: #d7e1da;
+  --_bom-accent: #186348;
+  --_bom-accent-bg: #e8f4ec;
+}
+
+.bom-split-preview > .bom-split {
+  min-height: 100vh;
+}
+
+.bom-split .bom-split__layout {
+  box-sizing: border-box;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 3.5vw, 3.25rem);
+}
+
+.bom-split .bom-split__header {
+  margin-block-end: 1.5rem;
+}
+
+.bom-split h1,
+.bom-split h2 {
+  color: inherit;
+  margin: 0;
+  line-height: 1.2;
+}
+
+.bom-split h1 {
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  letter-spacing: -0.035em;
+}
+
+.bom-split h2 {
+  font-size: 1.2rem;
+}
+
+.bom-split p {
+  color: var(--bom-split-muted, var(--_bom-muted));
+  margin: 0.6rem 0 0;
+}
+
+.bom-split .bom-split__card,
+.bom-split .bom-split__notice {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: var(--bom-split-radius, 0.75rem);
+  background: var(--bom-split-surface, var(--_bom-panel));
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+.bom-split .bom-split__notice {
+  margin: 0 0 1rem;
+  padding-block: 0.75rem;
+}
+
+.bom-split .bom-split__export {
+  border-block-start: 3px solid var(--bom-split-accent, var(--_bom-accent));
+}
+
+.bom-split .bom-split__card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.bom-split .bom-split__status {
+  color: var(--bom-split-accent, var(--_bom-accent));
+  background: var(--bom-split-accent-background, var(--_bom-accent-bg));
+  border-radius: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.bom-split .bom-split__workflow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style-position: inside;
+}
+
+.bom-split .bom-split__workflow li {
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.4rem;
+  padding: 0.75rem;
+}
+
+.bom-split .bom-split__workflow li::marker {
+  color: var(--bom-split-accent, var(--_bom-accent));
+  font-weight: 700;
+}
+
+.bom-split .bom-split__resources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin-block-start: 1rem;
+}
