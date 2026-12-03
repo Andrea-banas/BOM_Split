@@ -357,7 +357,7 @@
   min-height: 8rem;
 }
 
-.bom-split .bom-split__group-layout button:disabled {
+.bom-split :is(.bom-split__group-layout, .bom-split__group-toolbar) button:disabled {
   opacity: 0.65;
   cursor: default;
 }

@@ -16,7 +16,9 @@ from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditVal
 from app.core.sourcing_lookup import ALLOWED_SOURCING
 
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
-from .sourcing_validation import SourcingStateConflict, build_sourcing_report, repair_sourcing
+from .sourcing_validation import (
+    SourcingStateConflict, build_sourcing_report, repair_sourcing, sourcing_database_is_writable,
+)
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -242,6 +244,7 @@ def register_upload_routes(
         if action == "repair" and not can_edit:
             abort(403)
         error, status, continued = None, 200, False
+        read_only = False
         report = None
         try:
             with _store().open_upload(actor, upload_id) as opened:
@@ -261,11 +264,14 @@ def register_upload_routes(
                 except ValueError as failure:
                     error, status = str(failure), 503
                 else:
+                    read_only = not sourcing_database_is_writable(database.path)
                     bom = import_bom(source)
                     groups = draft.to_assembly_groups()
                     report = build_sourcing_report(bom, groups, database)
                     if post and request.form.get("version") != str(draft.version):
                         error, status = "Assembly groups changed. Review the current validation result.", 409
+                    elif action == "repair" and read_only:
+                        error, status = "The sourcing database is read-only. No changes were saved.", 503
                     elif action == "repair":
                         try:
                             repair_sourcing(
@@ -277,6 +283,11 @@ def register_upload_routes(
                             report = build_sourcing_report(bom, groups, database)
                         except SourcingEditValidationError:
                             error, status = "Choose an allowed sourcing value and enter a material type.", 400
+                        except sqlite3.Error as failure:
+                            if getattr(failure, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_READONLY:
+                                raise
+                            read_only = True
+                            error, status = "The sourcing database is read-only. No changes were saved.", 503
                         else:
                             # Nové GET načte aktuální databázi a znovu ověří všechny potvrzené skupiny.
                             return redirect(url_for(".sourcing_validation", upload_id=upload_id), code=303)
@@ -295,7 +306,8 @@ def register_upload_routes(
             "bom_split/sourcing_validation.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
-            can_edit=can_edit, choices=sorted(ALLOWED_SOURCING), error=error, continued=continued,
+            can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING),
+            error=error, continued=continued,
         ), status
 
     @blueprint.cli.command("cleanup-uploads")

@@ -40,7 +40,8 @@
     } %}
     <section aria-labelledby="sourcing-issues" class="bom-split__validation-issues" data-sourcing-issues>
       <h2 id="sourcing-issues">Sourcing issues</h2>
-      {% if not can_edit %}<p>Your account can view sourcing issues. Editing requires sourcing permission.</p>{% endif %}
+      {% if read_only %}<p>The sourcing database is read-only.</p>
+      {% elif not can_edit %}<p>Your account can view sourcing issues. Editing requires sourcing permission.</p>{% endif %}
       <div class="bom-split__actions">
         <label>Search <input type="search" data-sourcing-search placeholder="Item, Description or Type"></label>
         <label>Status
@@ -63,23 +64,32 @@
           <dt>Reason</dt>
           <dd><ul>{% for reason in diagnostic.reasons %}<li>{{ labels.get(reason.code, reason.message) }}</li>{% endfor %}</ul></dd>
         </dl>
-        <details>
+        {% if problem.metadata_differs %}<p>Description or Type differs between Oracle occurrences. See the affected rows below.</p>{% endif %}
+        <details{% if problem.metadata_differs %} open{% endif %}>
           <summary>Affected groups and root assemblies</summary>
           <ul>
           {% for occurrence_group in problem.diagnostics %}
             <li>Group {{ occurrence_group.group.line_number }}
               <ul>
               {% for occurrence in occurrence_group.occurrences %}
-                <li>{{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}</li>
+                <li>{{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}
+                  {% if problem.metadata_differs %}<div>
+                    Description: <span data-sourcing-label>{{ occurrence.description }}</span> ·
+                    Type: <span data-sourcing-label>{{ occurrence.type }}</span>
+                  </div>{% endif %}
+                </li>
               {% endfor %}
               </ul>
             </li>
           {% endfor %}
           </ul>
         </details>
-        {% if can_edit and item %}
+        {% if can_edit and not read_only and item %}
         <details>
           <summary>{{ "Add sourcing" if problem.missing else "Edit sourcing" }}</summary>
+          {% if problem.missing and problem.metadata_differs %}
+          <p>The new record uses the Description and Type from the first occurrence shown above.</p>
+          {% endif %}
           {% if problem.stored and problem.stored.data.sourcing and problem.stored.data.sourcing not in choices %}
           <p>Current sourcing: {{ problem.stored.data.sourcing }}</p>
           {% endif %}

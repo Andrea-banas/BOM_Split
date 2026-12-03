@@ -1,6 +1,5 @@
 """Blueprint pro připojení BOM Splitu do existujícího Flask portálu."""
 
-import os
 import sqlite3
 from pathlib import Path
 from typing import Callable
@@ -9,6 +8,7 @@ from flask import Blueprint, abort, current_app, g, render_template
 
 from app.core.database import DatabaseSchemaError, ItemDatabase
 from app.core.sourcing_editor import SourcingEditor
+from .sourcing_validation import sourcing_database_is_writable
 from .upload_routes import register_upload_routes
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ def get_sourcing_database(*, writable: bool = False) -> ItemDatabase:
             raise SourcingConfigurationError("Store the sourcing database outside the deployment directory.")
         if not path.is_file():
             raise SourcingConfigurationError("The sourcing database is unavailable. Contact your administrator.")
-        if writable and (not os.access(path, os.W_OK) or not os.access(path.parent, os.W_OK)):
+        if writable and not sourcing_database_is_writable(path):
             raise SourcingConfigurationError("The sourcing database must be on writable storage.")
         database = ItemDatabase(path)
         database.check_schema()

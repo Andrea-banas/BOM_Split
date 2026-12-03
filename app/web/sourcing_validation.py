@@ -1,6 +1,8 @@
 """Diagnostika potvrzených skupin a oprava příslušných záznamů sourcingu."""
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from app.core.bom_export import BomExportSourcingError, SourcingItemDiagnostic, check_group_sourcing
 from app.core.bom_import import BomImport
@@ -11,6 +13,10 @@ from app.core.sourcing_editor import SourcingEditor
 
 class SourcingStateConflict(ValueError):
     """Výběr nebo záznam se od načtení formuláře změnil."""
+
+
+def sourcing_database_is_writable(path: Path) -> bool:
+    return os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,14 @@ class ItemProblem:
     @property
     def version(self) -> str:
         return self.stored.updated_at if self.stored is not None else ""
+
+    @property
+    def metadata_differs(self) -> bool:
+        return any(
+            (occurrence.description, occurrence.type) != (self.first.description, self.first.type)
+            for diagnostic in self.diagnostics
+            for occurrence in diagnostic.occurrences
+        )
 
 
 @dataclass(frozen=True)
