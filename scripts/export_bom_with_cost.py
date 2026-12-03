@@ -16,7 +16,10 @@ from app.core.sourcing_import import import_sourcing_xlsx
 
 
 def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExportResult, ...]:
-    results = tuple(BomExportResult(output / entry.path.name, entry.precision_warnings) for entry in staged)
+    results = tuple(
+        BomExportResult(output / f"{entry.path.stem.removesuffix('_COST')}.xlsx", entry.precision_warnings)
+        for entry in staged
+    )
     for result in results:
         if result.path.exists() or result.path.is_symlink():
             raise FileExistsError(f"Výstupní soubor již existuje: {result.path}")
@@ -52,7 +55,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("tsv", type=Path, help="Oracle TSV s kusovníkem a sloupcem Unit Cost")
     parser.add_argument("xlsx", type=Path, help="Sourcingová databáze XLSX")
     parser.add_argument("--groups", required=True, help="Item oddělené čárkami, jedna skupina na řádek")
-    parser.add_argument("--output", required=True, type=Path, help="Složka pro finální sešity")
+    parser.add_argument("--output", default=Path("output"), type=Path, help="Složka pro finální sešity (výchozí: output)")
     parser.add_argument("--sheet", help="Název sourcingového listu, jinak se použije aktivní list")
     args = parser.parse_args(argv)
 

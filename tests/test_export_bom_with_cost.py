@@ -8,7 +8,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from app.core.bom_export import BomExportResult
-from scripts.export_bom_with_cost import _publish
+from scripts.export_bom_with_cost import _publish, main
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHEETS = (
@@ -58,7 +58,7 @@ def run_export(tsv: Path, xlsx: Path, output: Path, *, groups: str = "0007\n0008
 
 
 def final_name(item: str) -> str:
-    return f"BOM_Sourcing_Split_{item}_rev.A00_COST.xlsx"
+    return f"BOM_Sourcing_Split_{item}_rev.A00.xlsx"
 
 
 def test_publishes_only_one_priced_workbook_per_group_and_preserves_inputs(tmp_path: Path) -> None:
@@ -113,6 +113,18 @@ def test_cost_error_in_later_group_prevents_any_publication(
     assert not tuple(tmp_path.glob(".bom-split-cost-*"))
 
 
+def test_default_output_is_relative_to_current_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tsv, xlsx, _ = write_inputs(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    assert main([str(tsv), str(xlsx), "--groups=0007", "--sheet", "Sourcing data"]) == 0
+
+    output = tmp_path / "output"
+    assert tuple(path.name for path in output.iterdir()) == (final_name("0007"),)
+
+
 def test_existing_final_workbook_blocks_publication_without_overwriting(tmp_path: Path) -> None:
     tsv, xlsx, output = write_inputs(tmp_path)
     output.mkdir()
@@ -137,10 +149,10 @@ def test_second_publication_failure_rolls_back_only_owned_files(
     output.mkdir()
     unrelated = output / "preexisting.xlsx"
     unrelated.write_bytes(b"preexisting")
-    first, second = (staging / final_name(item) for item in ("0007", "0008"))
+    first, second = (staging / final_name(item).replace(".xlsx", "_COST.xlsx") for item in ("0007", "0008"))
     for path in (first, second):
         path.write_bytes(b"new export")
-    first_target, second_target = (output / path.name for path in (first, second))
+    first_target, second_target = (output / final_name(item) for item in ("0007", "0008"))
     replacement = tmp_path / "replacement.xlsx"
     replacement.write_bytes(b"replacement")
     publish_error = FileExistsError("Druhý výstup nelze zveřejnit.")

@@ -1,6 +1,6 @@
 # BOM Split + COST
 
-Začátek interní aplikace pro zpracování kusovníků Oracle. První úkol pokrývá import TSV. Jádro v `app/core` používá standardní knihovnu Pythonu a funguje samostatně. Flask, SQLite a openpyxl jsou plánované pro pozdější úkoly.
+Interní nástroj pro zpracování kusovníků Oracle a export oceněných sešitů pomocí openpyxl.
 
 ## Příprava a testování
 
@@ -12,7 +12,17 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Stejné testy lze spustit bez instalace balíčků příkazem `python -m unittest discover -s tests -v`. Testovací TSV vznikají ze syntetických dat v dočasné složce.
+Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
+
+## Společný export BOM Split + COST
+
+V adresáři projektu spusťte v PowerShellu následující příkaz s vlastními vstupy a kořeny. Kořeny jedné skupiny oddělte čárkou. Pro více skupin oddělte skupiny novým řádkem v hodnotě `--groups`.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.export_bom_with_cost '.\oracle.tsv' '.\sourcing.xlsx' '--groups=ROOT_A,ROOT_B'
+```
+
+Pro každou skupinu vznikne jeden finální osm-listový sešit s cenami a vzorci, například `output/BOM_Sourcing_Split_ROOT_A_ROOT_B_rev.A00.xlsx`. Výchozí složka `output` je relativní k aktuálnímu adresáři. Jinou složku lze zvolit pomocí `--output`. Export odmítne přepsat existující sešit.
 
 ## Použití importéru
 
