@@ -10,7 +10,6 @@ from tempfile import TemporaryDirectory
 from typing import Iterable
 
 from openpyxl import Workbook
-from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -19,13 +18,14 @@ from .bom_filtering import filter_documentation
 from .bom_import import BomRow, import_bom
 from .bom_selection import SelectedAssemblyGroup, parse_assembly_groups, select_assembly_groups
 from .bom_split import BomSplitResult, split_bom
+from .excel_formatting import DATA_BORDER, excel_display_value, loses_excel_precision, number_format, style_header
 from .hsbt_filtering import filter_hsbt
 from .item_normalization import normalize_item
 from .sourcing_lookup import SourcingRecord, lookup_sourcing
 
 _SUMMARY_HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
-_NUMBER_FORMAT = "0.###############"
 _UNSAFE_FILENAME = re.compile(r"[^\w.-]+")
+_MIN_COLUMN_WIDTHS = {"Item": 18, "Description": 24, "Material type": 16, "Sourcing": 18}
 
 
 class BomExportError(ValueError):
@@ -81,10 +81,11 @@ def _append_row(
             number = float(value)
             if not math.isfinite(number):
                 raise BomExportError(f"{sheet.title}!{cell.coordinate}: hodnota je mimo číselný rozsah XLSX.")
-            if Decimal(format(number, ".15g")) != value or Decimal(str(number)) != value:
+            display = excel_display_value(number)
+            if loses_excel_precision(value, number, display):
                 warnings.append(ExcelPrecisionWarning(sheet.title, cell.coordinate, value))
             cell.value = number
-            cell.number_format = _NUMBER_FORMAT
+            cell.number_format = number_format(display)
         else:
             if len(value) > 32767:
                 raise BomExportError(f"{sheet.title}!{cell.coordinate}: text je delší než kapacita buňky XLSX.")
@@ -97,10 +98,13 @@ def _finish_sheet(sheet: Worksheet) -> None:
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
     for cell in sheet[1]:
-        cell.font = Font(bold=True)
+        style_header(cell)
     for index, cells in enumerate(sheet.columns, 1):
+        for cell in cells[1:]:
+            cell.border = DATA_BORDER
         width = max((len(str(cell.value)) for cell in cells if cell.value is not None), default=0)
-        sheet.column_dimensions[get_column_letter(index)].width = min(45, max(12, width + 2))
+        minimum = _MIN_COLUMN_WIDTHS.get(cells[0].value, 12)
+        sheet.column_dimensions[get_column_letter(index)].width = min(45, max(minimum, width + 2))
 
 
 def _summary_sheet(

@@ -74,7 +74,7 @@ def test_publishes_only_one_priced_workbook_per_group_and_preserves_inputs(tmp_p
     assert (tsv.read_bytes(), xlsx.read_bytes()) == before
     assert not tuple(tmp_path.glob(".bom-split-cost-*"))
     for name, price in zip(names, (2.5, None), strict=True):
-        book = load_workbook(output / name, read_only=True)
+        book = load_workbook(output / name)
         try:
             assert tuple(book.sheetnames) == SHEETS
             sheet = book["Sourcing"]
@@ -82,6 +82,16 @@ def test_publishes_only_one_priced_workbook_per_group_and_preserves_inputs(tmp_p
             assert sheet["G2"].value == price
             assert sheet["D2"].value == 3.25
             assert sheet["H2"].value == ('=IF(G2="","",G2*D2)' if price is not None else None)
+            for worksheet in book:
+                assert worksheet["A1"].fill.fgColor.rgb == "FF1F4E78"
+                assert worksheet["A1"].font.color.rgb == "FFFFFFFF"
+                assert worksheet.freeze_panes == "A2"
+                assert worksheet.auto_filter.ref == worksheet.dimensions
+            assert sheet["H1"].fill.fgColor.rgb == "FF1F4E78"
+            assert sheet["H2"].border.bottom.color.rgb == "FFD9D9D9"
+            if price is not None:
+                assert sheet["G2"].number_format == "0.#"
+                assert sheet["H2"].number_format == "0.###"
         finally:
             book.close()
 

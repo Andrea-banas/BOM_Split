@@ -151,3 +151,21 @@ def test_large_prices_are_numeric_and_report_precision_loss(source: Path, tmp_pa
         assert book["Sourcing"]["G2"].data_type == "n"
     finally:
         book.close()
+
+
+def test_cost_format_suppresses_binary_artifacts_without_changing_formula(source: Path, tmp_path: Path) -> None:
+    costs = write_costs(tmp_path / "prices.tsv", ("Level", "Item", "Unit Cost"), ("1", "0007", "0.500002"))
+    result = export_cost_workbook(source, costs)
+    assert result.precision_warnings == ()
+    book = load_workbook(result.path)
+    try:
+        sheet = book["Sourcing"]
+        assert sheet["G1"].fill.fgColor.rgb == sheet["H1"].fill.fgColor.rgb == "FF1F4E78"
+        assert sheet["G1"].font.bold and sheet["G1"].font.color.rgb == "FFFFFFFF"
+        assert sheet["G2"].value == pytest.approx(0.500002)
+        assert sheet["G2"].number_format == sheet["H2"].number_format == "0.######"
+        assert sheet["H2"].value == '=IF(G2="","",G2*D2)'
+        assert sheet["D2"].value == 2.5
+        assert sheet["G4"].value is None and sheet["G4"].border.bottom.color.rgb == "FFD9D9D9"
+    finally:
+        book.close()

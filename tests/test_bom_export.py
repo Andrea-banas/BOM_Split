@@ -84,7 +84,15 @@ class TestBomExport(unittest.TestCase):
         for sheet in book:
             self.assertEqual(sheet.freeze_panes, "A2")
             self.assertEqual(sheet.auto_filter.ref, sheet.dimensions)
-            self.assertTrue(sheet["A1"].font.bold)
+            for header in sheet[1]:
+                self.assertTrue(header.font.bold)
+                self.assertEqual(header.font.color.rgb, "FFFFFFFF")
+                self.assertEqual(header.fill.fgColor.rgb, "FF1F4E78")
+            for row in sheet.iter_rows(min_row=2):
+                for cell in row:
+                    self.assertEqual(cell.border.left.style, "thin")
+                    self.assertEqual(cell.border.left.color.rgb, "FFD9D9D9")
+            self.assertGreaterEqual(sheet.column_dimensions["A"].width, 12)
         for name in SHEETS[:5]:
             self.assertEqual(tuple(cell.value for cell in book[name][1]), SUMMARY)
         summary = book["Sourcing"]
@@ -97,7 +105,8 @@ class TestBomExport(unittest.TestCase):
         self.assertEqual(summary["F4"].value, "Noble parts")
         self.assertEqual(summary["A2"].data_type, "s")
         self.assertEqual(summary["D2"].data_type, "n")
-        self.assertNotEqual(summary["D2"].number_format, "General")
+        self.assertEqual(summary["D2"].number_format, "0.#")
+        self.assertEqual(summary["D4"].number_format, "0.###")
         self.assertTrue(all(summary[f"{column}{line}"].value is None for column in "GH" for line in range(2, 5)))
 
         for name, expected, normalized in (
@@ -190,3 +199,19 @@ class TestBomExport(unittest.TestCase):
         book = load_workbook(result.path)
         self.addCleanup(book.close)
         self.assertEqual(book["Sourcing"]["D2"].data_type, "n")
+
+    def test_quantity_format_hides_binary_artifacts_and_preserves_small_values(self) -> None:
+        original = oracle_row(1, "R", "0.00000000000000000000125")
+        original[14] = "0.500002"
+        self.write_bom(original)
+        result, = export_bom_workbooks(self.tsv, "R", records(R="Buy America"), self.output)
+        self.assertEqual(result.precision_warnings, ())
+        book = load_workbook(result.path)
+        self.addCleanup(book.close)
+        plain, split = book["BOMs"], book["BOMs_Split"]
+        self.assertEqual(plain["O2"].value, "0.500002")
+        self.assertEqual(plain["R2"].value, original[17])
+        self.assertEqual(split["O2"].number_format, "0.######")
+        self.assertEqual(split["R2"].number_format, "0.##############E+00")
+        self.assertAlmostEqual(split["O2"].value, 0.500002)
+        self.assertEqual(split["R2"].value, float(original[17]))
