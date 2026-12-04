@@ -57,6 +57,7 @@ class ItemProblem:
 class SourcingReport:
     checked: int
     problems: dict[str, ItemProblem]
+    stored: dict[str, StoredItem]
 
     @property
     def valid(self) -> int:
@@ -89,9 +90,10 @@ def build_sourcing_report(
     if failures:
         for diagnostic in BomExportSourcingError(tuple(failures)).diagnostics:
             by_item.setdefault(diagnostic.normalized_item, []).append(diagnostic)
-    return SourcingReport(len(keys), {
+    problems = {
         key: ItemProblem(tuple(diagnostics), stored.get(key)) for key, diagnostics in by_item.items()
-    })
+    }
+    return SourcingReport(len(keys), problems, {key: stored[key] for key in keys if key in stored})
 
 
 def repair_sourcing(

@@ -11,7 +11,9 @@
 {% endmacro %}
 {% block content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
-  <div class="bom-split__layout bom-split__groups-layout" data-sourcing-validation>
+  <div class="bom-split__layout bom-split__groups-layout" data-sourcing-validation
+       data-sourcing-editable="{{ 'true' if can_edit and not read_only else 'false' }}"
+       {% if saved_key is not none %}data-sourcing-saved-key="{{ saved_key }}"{% endif %}>
     <header class="bom-split__header">
       <h1 id="bom-split-title">Sourcing validation</h1>
       <ol class="bom-split__steps" aria-label="BOM Split progress">
@@ -66,13 +68,15 @@
           {% set variants = problem.metadata_choices %}
           {% set differs = variants | length > 1 %}
           {% set stored = problem.stored.data if problem.stored else none %}
-          <tr data-sourcing-key="{{ item }}" data-sourcing-issue="{{ 'missing' if problem.missing else 'invalid' }}">
+          <tr data-sourcing-key="{{ item }}" data-sourcing-issue="{{ 'missing' if problem.missing else 'invalid' }}"
+              data-sourcing-revision="{{ problem.version }}" data-sourcing-db-sourcing="{{ (stored.sourcing or '') if stored else '' }}"
+              data-sourcing-db-material="{{ (stored.material_type or '') if stored else '' }}">
             <th scope="row">
               <span class="bom-split__sourcing-item" data-sourcing-label>{{ item or "(Missing Item)" }}</span>
               {% if differs %}<span class="bom-split__sourcing-warning" role="img" aria-label="Oracle Description or Type differs" title="Oracle Description or Type differs">⚠</span>{% endif %}
             </th>
-            <td data-sourcing-label>{{ "Multiple descriptions" if variants | map(attribute="description") | unique | list | length > 1 else diagnostic.description }}</td>
-            <td data-sourcing-label>{{ "Multiple types" if variants | map(attribute="type") | unique | list | length > 1 else diagnostic.type }}</td>
+            <td data-sourcing-label>{{ "Multiple descriptions" if variants | map(attribute="description") | unique(case_sensitive=true) | list | length > 1 else diagnostic.description }}</td>
+            <td data-sourcing-label>{{ "Multiple types" if variants | map(attribute="type") | unique(case_sensitive=true) | list | length > 1 else diagnostic.type }}</td>
             <td><span class="bom-split__status">{{ 'Missing' if problem.missing else 'Invalid' }}</span></td>
             {% if editable %}
             <td>
@@ -98,9 +102,10 @@
                 <input type="hidden" name="item_version" value="{{ problem.version }}">
                 <button type="submit" class="bom-split__action bom-split__action--primary" aria-label="Save sourcing for {{ item }}">Save</button>
               </form>
-              <button type="button" class="bom-split__action" data-sourcing-reload hidden>Reload row</button>
+              <button type="button" class="bom-split__action" data-sourcing-reload
+                      title="Discard this draft and load the latest server values" hidden>Reload row</button>
               {% else %}—{% endif %}
-              <span data-sourcing-row-message role="status"></span>
+              <span class="bom-split__sourcing-feedback" data-sourcing-row-message role="status"></span>
             </td>
           </tr>
           <tr id="{{ detail_id }}" class="bom-split__sourcing-detail" hidden>
@@ -141,14 +146,16 @@
             </td>
           </tr>
           {% endfor %}
-          {% if resolved %}
-          <tr data-sourcing-key="{{ resolved.item_key }}" data-sourcing-issue="resolved">
-            <th class="bom-split__sourcing-item" scope="row" data-sourcing-label>{{ resolved.item_key }}</th>
-            <td data-sourcing-label>{{ resolved.data.description or "" }}</td><td data-sourcing-label>{{ resolved.data.type or "" }}</td>
+          {% for record in resolved %}
+          <tr data-sourcing-key="{{ record.item_key }}" data-sourcing-issue="resolved"
+              data-sourcing-revision="{{ record.updated_at }}" data-sourcing-db-sourcing="{{ record.data.sourcing }}"
+              data-sourcing-db-material="{{ record.data.material_type }}">
+            <th class="bom-split__sourcing-item" scope="row" data-sourcing-label>{{ record.item_key }}</th>
+            <td data-sourcing-label>{{ record.data.description or "" }}</td><td data-sourcing-label>{{ record.data.type or "" }}</td>
             <td><span class="bom-split__status">Resolved</span></td>
-            <td>{{ resolved.data.sourcing }}</td><td>{{ resolved.data.material_type }}</td><td>—</td><td>—</td>
+            <td>{{ record.data.sourcing }}</td><td>{{ record.data.material_type }}</td><td>—</td><td>—</td>
           </tr>
-          {% endif %}
+          {% endfor %}
           </tbody>
         </table>
       </div>

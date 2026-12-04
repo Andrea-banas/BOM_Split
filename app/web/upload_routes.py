@@ -234,7 +234,7 @@ def register_upload_routes(
         ), status
 
     @blueprint.route("/new/upload/<uuid:upload_id>/validation", methods=["GET", "POST"])
-    def sourcing_validation(upload_id: UUID) -> Response | tuple[str, int]:
+    def sourcing_validation(upload_id: UUID) -> Response | tuple[str, int] | tuple[str, int, dict[str, str]]:
         post = request.method == "POST"
         if post:
             check_csrf()
@@ -242,12 +242,14 @@ def register_upload_routes(
         actor = current_actor()
         can_edit = can_edit_sourcing(actor)
         action = request.form.get("action") if post else None
-        if action == "repair" and not can_edit:
+        inline = post and request.headers.get("X-BOM-Row-Save") == "1"
+        if action == "repair" and not can_edit and not inline:
             abort(403)
         error, status, continued = None, 200, False
         read_only = False
         report = None
-        resolved = None
+        outcome = ""
+        saved_key = None
         try:
             with _store().open_upload(actor, upload_id) as opened:
                 if opened is None:
@@ -270,7 +272,11 @@ def register_upload_routes(
                     bom = import_bom(source)
                     groups = draft.to_assembly_groups()
                     report = build_sourcing_report(bom, groups, database)
-                    if post and request.form.get("version") != str(draft.version):
+                    if action == "snapshot" and inline:
+                        outcome = "snapshot"
+                    elif action == "repair" and not can_edit:
+                        error, status = "Sourcing editing permission is no longer available. No changes were saved.", 403
+                    elif post and request.form.get("version") != str(draft.version):
                         error, status = "Assembly groups changed. Review the current validation result.", 409
                     elif action == "repair" and read_only:
                         error, status = "The sourcing database is read-only. No changes were saved.", 503
@@ -294,12 +300,11 @@ def register_upload_routes(
                             read_only = True
                             error, status = "The sourcing database is read-only. No changes were saved.", 503
                         else:
-                            if request.headers.get("X-BOM-Row-Save") != "1":
+                            if not inline:
                                 return redirect(url_for(".sourcing_validation", upload_id=upload_id), code=303)
                             # Inline odpověď je nový snímek všech skupin, ne jen uložené položky.
                             report = build_sourcing_report(bom, groups, database)
-                            if saved.item_key not in report.problems:
-                                resolved = saved
+                            outcome, saved_key = "saved", saved.item_key
                     elif action == "continue":
                         if report.problems:
                             error, status = "Resolve all sourcing issues before continuing.", 409
@@ -311,14 +316,19 @@ def register_upload_routes(
             return page(error=str(failure), status=409)
         except (OSError, sqlite3.Error, RuntimeError, ValueError, KeyError, TypeError):
             return page(error="Sourcing validation is unavailable. Contact your administrator.", status=503)
+        resolved = []
+        if inline and report is not None:
+            tracked = dict.fromkeys([*request.form.getlist("tracked_item"), request.form.get("item")])
+            resolved = [report.stored[key] for key in tracked if key in report.stored and key not in report.problems]
+            outcome = outcome or "rejected"
         return render_template(
             "bom_split/sourcing_validation.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
-            resolved=resolved,
+            resolved=resolved, saved_key=saved_key,
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING),
             error=error, continued=continued,
-        ), status
+        ), status, {"X-BOM-Sourcing-Response": outcome} if outcome else {}
 
     @blueprint.cli.command("cleanup-uploads")
     def cleanup_uploads() -> None:

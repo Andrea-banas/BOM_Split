@@ -495,6 +495,18 @@
   background: var(--bom-split-background, var(--_bom-bg));
 }
 
+.bom-split .bom-split__sourcing-feedback:not(:empty) {
+  display: block;
+  min-width: 13rem;
+  margin-block-start: 0.25rem;
+  white-space: pre-line;
+}
+
+.bom-split .bom-split__sourcing-table button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 .bom-split [data-sourcing-validation] [hidden] {
   display: none;
 }

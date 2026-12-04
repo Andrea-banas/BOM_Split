@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from app.core.bom_export import BomExportSourcingError, export_bom_workbooks
 from app.core.bom_import import import_bom
 from app.core.bom_selection import parse_assembly_groups
-from app.core.database import ItemDatabase
+from app.core.database import ItemData, ItemDatabase
 from app.core.sourcing_lookup import ALLOWED_SOURCING
 from app.web import upload_storage
 from app.web.bom_split import create_blueprint
@@ -33,7 +33,7 @@ def qa_workflow(tmp_path):
     app = Flask(__name__)
     app.config.update(
         TESTING=True, BOM_SPLIT_DATABASE_PATH=database.path, BOM_SPLIT_UPLOAD_DIR=directory,
-        BOM_SPLIT_BASE_TEMPLATE="portal-test.html",
+        BOM_SPLIT_BASE_TEMPLATE="portal-test.html", QA_ALLOW_EDIT=True,
     )
     app.jinja_loader = DictLoader({"portal-test.html": (
         '<main id="portal-shell"><title>{% block title %}{% endblock %}</title>'
@@ -42,7 +42,7 @@ def qa_workflow(tmp_path):
     app.register_blueprint(create_blueprint(
         resolve_identity=lambda: request.headers.get("Synthetic-Actor"),
         has_permission=lambda actor: actor in ("user-a", "user-b", "viewer"),
-        has_sourcing_edit_permission=lambda actor: actor in ("user-a", "user-b"),
+        has_sourcing_edit_permission=lambda actor: app.config["QA_ALLOW_EDIT"] and actor in ("user-a", "user-b"),
         issue_csrf_token=lambda: TOKEN,
         validate_csrf_token=lambda token: token == TOKEN,
     ))
@@ -238,7 +238,73 @@ def test_large_validation_table_and_inline_save(qa_workflow, tmp_path):
         "item_version": "", "sourcing": "Buy America", "material_type": " Synthetic material ",
     })
     assert response.status_code == 200 and response.cache_control.no_store
+    assert response.headers["X-BOM-Sourcing-Response"] == "saved"
+    assert 'data-sourcing-saved-key="0000001"' in response.text
     assert counts(response.text) == {"Checked items": "93", "Valid": "10", "Missing": "81", "Invalid sourcing": "2"}
     assert 'data-sourcing-key="0000001" data-sourcing-issue="resolved"' in response.text
     assert 'data-sourcing-key="0000002" data-sourcing-issue="missing"' in response.text
     assert database.get("0000001").data.material_type == " Synthetic material "
+
+
+def inline_request(client, url, action, item, **fields):
+    return client.post(url, headers={**OWNER, "X-BOM-Row-Save": "1"}, data={
+        "action": action, "item": item, "version": "4", "csrf_token": TOKEN, **fields,
+    })
+
+
+def test_refresh_returns_externally_resolved_draft_and_latest_database_state(qa_workflow):
+    app, tsv, database = qa_workflow
+    client = app.test_client()
+    url = prepare(client, tsv)
+    database.insert(ItemData("00009", sourcing="Noble part", material_type="First external value"), actor="user-b")
+    database.insert(ItemData("UNSELECTED", sourcing="Buy America", material_type="Outside current groups"))
+    response = inline_request(
+        client, url, "repair", "00077", item_version="", sourcing="Buy America", material_type="WEB",
+        metadata_line="13", tracked_item=["00009", "UNSELECTED"],
+    )
+    assert response.headers["X-BOM-Sourcing-Response"] == "saved"
+    assert 'data-sourcing-key="00009" data-sourcing-issue="resolved"' in response.text
+    assert 'data-sourcing-db-material="First external value"' in response.text
+    assert "Outside current groups" not in response.text
+
+    for current in ("Second external value", "Third external value"):
+        stored = database.update(ItemData("00009", sourcing="Noble parts", material_type=current), actor="user-b")
+        response = inline_request(client, url, "snapshot", "00009")
+        assert response.status_code == 200 and response.headers["X-BOM-Sourcing-Response"] == "snapshot"
+        assert f'data-sourcing-db-material="{current}"' in response.text
+        assert f'data-sourcing-revision="{stored.updated_at}"' in response.text
+        assert "data-sourcing-saved-key" not in response.text
+
+    stale = inline_request(client, url, "repair", "00009", item_version="", sourcing="Noble part", material_type="STALE")
+    assert stale.status_code == 409 and stale.headers["X-BOM-Sourcing-Response"] == "rejected"
+    assert 'data-sourcing-db-material="Third external value"' in stale.text
+    assert database.get("00009").data.material_type == "Third external value"
+
+
+@pytest.mark.parametrize(("cause", "expected"), [("permission", 403), ("readonly", 503)])
+def test_inline_permission_changes_return_authoritative_read_only_table(qa_workflow, monkeypatch, cause, expected):
+    app, tsv, database = qa_workflow
+    client = app.test_client()
+    url = prepare(client, tsv)
+    assert 'data-sourcing-editable="true"' in client.get(url, headers=OWNER).text
+    if cause == "permission":
+        app.config["QA_ALLOW_EDIT"] = False
+    else:
+        monkeypatch.setattr("app.web.upload_routes.sourcing_database_is_writable", lambda _: False)
+    response = inline_request(client, url, "repair", "00009", item_version="", sourcing="Noble parts", material_type="DRAFT")
+    assert response.status_code == expected
+    assert response.headers["X-BOM-Sourcing-Response"] == "rejected"
+    assert 'data-sourcing-editable="false"' in response.text
+    assert "Save sourcing" not in response.text and "data-sourcing-saved-key" not in response.text
+    assert database.get("00009") is None
+
+
+def test_inline_unknown_response_never_carries_save_acknowledgement(qa_workflow, tmp_path):
+    app, tsv, database = qa_workflow
+    client = app.test_client()
+    url = prepare(client, tsv)
+    app.config["BOM_SPLIT_DATABASE_PATH"] = tmp_path / "offline.sqlite3"
+    response = inline_request(client, url, "repair", "00009", item_version="", sourcing="Noble parts", material_type="DRAFT")
+    assert response.status_code == 503
+    assert "X-BOM-Sourcing-Response" not in response.headers and "data-sourcing-saved-key" not in response.text
+    assert database.get("00009") is None
