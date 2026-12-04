@@ -50,11 +50,13 @@ def test_blueprint_renders_using_the_portal_layout_and_generates_prefixed_asset_
         assert 'name="portal-head"' in page
         assert 'class="bom-split-preview"' not in page
         assert re.findall(r'<h2 id="[^"]+">([^<]+)</h2>', page) == [
-            "New BOM Split", "BOM Revision", "BOM Inspection", "Sourcing Database",
+            "New BOM Split", "BOM Revision", "Sourcing Database",
         ]
-        assert page.count('<svg class="bom-split__icon" aria-hidden="true"') == 4
-        assert page.count('fill="none" stroke="currentColor"') == 4
-        assert page.count("Not available yet") == 2
+        assert page.count('<svg class="bom-split__icon" aria-hidden="true"') == 3
+        assert page.count('fill="none" stroke="currentColor"') == 3
+        assert "BOM Inspection" not in page
+        revision_content = page.split('aria-labelledby="bom-split-revision-title">', 1)[1].split("</section>", 1)[0]
+        assert "Not available yet" in revision_content and "href=" not in revision_content
         assert 'href="/tools/bom/new/upload"' in page
         sourcing_content = page.split('id="bom-split-sourcing-title"', 1)[1].split("</section>", 1)[0]
         assert '<h3 id="bom-split-audit-title">Audit history</h3>' in sourcing_content
@@ -67,7 +69,9 @@ def test_blueprint_renders_using_the_portal_layout_and_generates_prefixed_asset_
         asset = client.get(asset_url)
         assert asset.status_code == 200 and asset.mimetype == "text/css"
         assert ".bom-split" in asset.text and "prefers-color-scheme: dark" in asset.text
-        assert ".bom-split__cards" in asset.text and "repeat(2, minmax(0, 1fr))" in asset.text
+        assert re.findall(r"\.bom-split \.bom-split__cards\s*\{[^}]*grid-template-columns: ([^;]+);", asset.text) == [
+            "minmax(0, 1fr)", "repeat(2, minmax(0, 1fr))", "repeat(3, minmax(0, 1fr))",
+        ]
         assert "grid-auto-rows: 1fr" in asset.text
         assert "@container bom-split-layout" in asset.text
         assert '[data-theme="light"] .bom-split' in asset.text
