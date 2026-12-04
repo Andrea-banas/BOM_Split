@@ -37,6 +37,10 @@ Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku 
 
 **Continue** spustí export. Web znovu ověří sourcing a vytvoří jeden sešit `BOM_Sourcing_Split_<roots>_rev.A00.xlsx` pro každou potvrzenou skupinu. Ceny bere z nahraného Oracle TSV. Na stránce **Export completed** stáhnete jednotlivé sešity nebo při více skupinách společný ZIP. Odkazy platí do expirace uploadu, jeho výměny nebo změny skupin. Pokud export jedné skupiny selže, aplikace nezpřístupní žádný nový sešit z dávky.
 
+**Sourcing Database** otevře katalog SQLite v2. V záložce **Database** lze hledat Item nebo Description, zvolit přesnou či částečnou shodu, filtrovat podle sourcingu a materiálového typu a řadit kliknutím na záhlaví. Výsledky se načítají po 50 položkách. Uživatel s oprávněním může založit položku nebo upravit její sourcing a materiálový typ. Při souběžné editaci formulář zachová rozepsané hodnoty, zobrazí aktuální stav a před dalším uložením vyžádá načtení aktuální verze.
+
+Záložka **Audit history** zobrazuje změny z katalogu i kroku **Sourcing Validation**. Každé auditní události zobrazí změněná pole s původní a novou hodnotou. Historii lze filtrovat podle Item, autora, akce a rozsahu dat v UTC.
+
 ## Společný export BOM Split + COST
 
 V adresáři projektu spusťte v PowerShellu následující příkaz s vlastními vstupy a kořeny. Kořeny jedné skupiny oddělte čárkou. Pro více skupin oddělte skupiny novým řádkem v hodnotě `--groups`.

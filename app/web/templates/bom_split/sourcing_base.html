@@ -1,0 +1,35 @@
+{% extends parent_template %}
+{% block title %}Sourcing Database · BOM Split{% endblock %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+{% endblock %}
+{% macro pagination(result, endpoint, args) %}
+  {% if result.pages > 1 %}
+  <nav class="bom-split__catalog-pagination" aria-label="Pagination">
+    {% if result.number > 1 %}
+    <a class="bom-split__action" href="{{ url_for(endpoint, page=result.number - 1, **args) }}">Previous page</a>
+    {% endif %}
+    <span>Page {{ result.number }} of {{ result.pages }}</span>
+    {% if result.number < result.pages %}
+    <a class="bom-split__action" href="{{ url_for(endpoint, page=result.number + 1, **args) }}">Next page</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+{% endmacro %}
+{% block content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout bom-split__groups-layout">
+    <header class="bom-split__catalog-header">
+      <h1 id="bom-split-title">Sourcing Database</h1>
+      <a class="bom-split__action" href="{{ url_for('.index') }}">Back to BOM Split</a>
+    </header>
+    <nav class="bom-split__catalog-tabs" aria-label="Sourcing database sections">
+      <a href="{{ url_for('.sourcing_catalog') }}"{% if not request.endpoint.endswith('.sourcing_audit') %} aria-current="page"{% endif %}>Database</a>
+      <a href="{{ url_for('.sourcing_audit') }}"{% if request.endpoint.endswith('.sourcing_audit') %} aria-current="page"{% endif %}>Audit history</a>
+    </nav>
+    {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
+    {% block sourcing_content %}{% endblock %}
+  </div>
+</section>
+{% endblock %}

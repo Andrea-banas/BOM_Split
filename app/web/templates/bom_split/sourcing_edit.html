@@ -1,0 +1,38 @@
+{% extends 'bom_split/sourcing_base.html' %}
+{% block sourcing_content %}
+  {% if draft is defined %}
+  <form method="post" class="bom-split__card bom-split__catalog-edit">
+    <h2>{{ 'Add item' if adding else 'Edit sourcing' }}</h2>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if adding %}
+    <label>Item<input name="item" value="{{ draft.item }}" required></label>
+    <label>Description<input name="description" value="{{ draft.description or '' }}"></label>
+    <label>Type<input name="type" value="{{ draft.type or '' }}"></label>
+    {% else %}
+    <input type="hidden" name="version" value="{{ version }}">
+    <dl class="bom-split__catalog-metadata">
+      <dt>Item</dt><dd class="bom-split__sourcing-item">{{ current.item }}</dd>
+      <dt>Description</dt><dd>{{ current.description or '—' }}</dd>
+      <dt>Type</dt><dd>{{ current.type or '—' }}</dd>
+      {% if conflict %}
+      <dt>Current sourcing</dt><dd>{{ current.sourcing or '—' }}</dd>
+      <dt>Current material type</dt><dd>{{ current.material_type or '—' }}</dd>
+      {% endif %}
+    </dl>
+    {% endif %}
+    <label>Sourcing<select name="sourcing" required>
+      <option value="">Choose sourcing</option>
+      {% for choice in choices %}<option{% if choice == draft.sourcing %} selected{% endif %}>{{ choice }}</option>{% endfor %}
+    </select></label>
+    <label>Material type<input name="material_type" value="{{ draft.material_type or '' }}" required></label>
+    <div class="bom-split__catalog-header">
+      <a class="bom-split__action" href="{{ url_for('.sourcing_catalog') }}">Cancel</a>
+      {% if conflict %}
+      <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.sourcing_edit', item=key) }}">Reload current values</a>
+      {% else %}
+      <button class="bom-split__action bom-split__action--primary" type="submit">Save item</button>
+      {% endif %}
+    </div>
+  </form>
+  {% endif %}
+{% endblock %}

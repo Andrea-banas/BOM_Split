@@ -54,13 +54,13 @@
             <ellipse cx="12" cy="5.5" rx="8" ry="3"/>
             <path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>
           </svg>
-          <span class="bom-split__status">Not available yet</span>
+          <a class="bom-split__action" href="{{ url_for('.sourcing_catalog') }}">Open database</a>
         </div>
         <h2 id="bom-split-sourcing-title">Sourcing Database</h2>
         <p>Find items and manage sourcing and material types.</p>
         <section class="bom-split__audit" aria-labelledby="bom-split-audit-title">
           <h3 id="bom-split-audit-title">Audit history</h3>
-          <span class="bom-split__status">Not available yet</span>
+          <a class="bom-split__action" href="{{ url_for('.sourcing_audit') }}">View audit history</a>
         </section>
       </section>
     </div>
