@@ -393,7 +393,8 @@
   background: var(--bom-split-surface, var(--_bom-panel));
 }
 
-.bom-split .bom-split__group-toolbar > button {
+.bom-split .bom-split__group-toolbar > button,
+.bom-split .bom-split__upload-form .bom-split__actions > button[type="submit"] {
   margin-inline-start: auto;
 }
 
@@ -430,6 +431,18 @@
   margin: 0;
   font-size: 1.4rem;
   font-weight: 650;
+}
+
+.bom-split .bom-split__validation-passed {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  color: var(--bom-split-accent, var(--_bom-accent));
+  background: var(--bom-split-accent-background, var(--_bom-accent-bg));
+}
+
+.bom-split .bom-split__validation-passed p {
+  color: inherit;
 }
 
 .bom-split .bom-split__validation-issues :is(input, select) {

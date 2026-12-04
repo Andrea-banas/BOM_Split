@@ -50,12 +50,13 @@ def qa_workflow(tmp_path):
 
 
 def prepare(client, tsv, actor="user-a"):
-    receipt = upload(client, tsv.read_bytes(), actor=actor).location
+    groups = upload(client, tsv.read_bytes(), actor=actor).location
     for version, root in enumerate(ROOTS):
-        response = edit(client, receipt + "/groups", "assign", version, target=str(version + 1), item=root, actor=actor)
+        response = edit(client, groups, "assign", version, target=str(version + 1), item=root, actor=actor)
         assert response.status_code == 303
-    assert edit(client, receipt + "/groups", "confirm", 3, actor=actor).status_code == 303
-    return receipt + "/validation"
+    response = edit(client, groups, "confirm", 3, actor=actor)
+    assert response.status_code == 303 and response.location == groups.removesuffix("/groups") + "/validation"
+    return response.location
 
 
 def test_complex_web_diagnostics_match_export_and_cli(qa_workflow, tmp_path, capsys):

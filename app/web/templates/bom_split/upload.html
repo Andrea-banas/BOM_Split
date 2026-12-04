@@ -41,17 +41,26 @@
       </form>
     </section>
     {% elif csrf_token %}
-    <form class="bom-split__card" data-bom-upload method="post" action="{{ url_for('.upload') }}" enctype="multipart/form-data">
+    {% if replacing %}
+    <p>Current file: <strong>{{ replacing.filename }}</strong></p>
+    {% if draft.version and draft.groups %}
+    <p class="bom-split__notice" role="status">Replacing this file clears the saved assembly groups once the new TSV passes validation.</p>
+    {% endif %}
+    {% endif %}
+    <form class="bom-split__card bom-split__upload-form" data-bom-upload method="post"
+          action="{{ url_for('.replace_upload', upload_id=upload_id) if replacing else url_for('.upload') }}"
+          enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if replacing %}<input type="hidden" name="version" value="{{ draft.version }}">{% endif %}
       <div class="bom-split__drop" data-drop-zone>
         <label for="oracle-tsv"><strong>Drag and drop an Oracle TSV</strong> or choose a file</label>
         <input id="oracle-tsv" type="file" name="oracle_tsv" accept=".tsv" required>
         <p data-file-summary role="status" hidden></p>
       </div>
       <div class="bom-split__actions">
-        <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+        <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) if replacing else url_for('.index') }}">Back</a>
         <button class="bom-split__action" data-remove-file type="button" hidden>Remove file</button>
-        <button class="bom-split__action bom-split__action--primary" type="submit">Continue</button>
+        <button class="bom-split__action bom-split__action--primary" type="submit">{{ "Replace file" if replacing else "Continue" }}</button>
       </div>
     </form>
     {% else %}

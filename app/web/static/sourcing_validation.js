@@ -9,6 +9,7 @@ if (issues) {
   const feedback = validation.querySelector("[data-sourcing-error]");
   const toolbar = validation.querySelector("[data-sourcing-toolbar]");
   const continueButton = toolbar.querySelector("button");
+  const passed = validation.querySelector("[data-sourcing-passed]");
   let busy = false;
 
   function entries(tbody) {
@@ -66,7 +67,7 @@ if (issues) {
     setEditable(form, !stale && editable);
     const message = entry.row.querySelector("[data-sourcing-row-message]");
     const reload = entry.row.querySelector("[data-sourcing-reload]");
-    reload.hidden = !stale && editable;
+    reload.hidden = !stale && editable && entry.row.dataset.unverified !== "true";
     const status = fresh?.sourcingIssue;
     let notice = "";
     if (stale) {
@@ -78,6 +79,9 @@ if (issues) {
       }
     }
     if (!editable) notice += `${notice ? "\n" : ""}Editing is unavailable.`;
+    if (entry.row.dataset.unverified === "true") {
+      notice += `${notice ? "\n" : ""}Save not verified. Reload this row to check its current state.`;
+    }
     message.textContent = notice;
   }
 
@@ -191,23 +195,36 @@ if (issues) {
           !newToolbar.elements.namedItem("csrf_token") || !newToolbar.querySelector("button") ||
           refreshed.some((node) => !node) || !serverError ||
           !["true", "false"].includes(state.dataset.sourcingEditable) ||
+          !["true", "false"].includes(state.dataset.sourcingValid) ||
           (verified && isSave && state.dataset.sourcingSavedKey !== item)) {
         throw new Error("Incomplete sourcing response");
       }
       const incoming = new Map(entries(freshRows).map((entry) => [entry.row.dataset.sourcingKey, entry]));
       updateRows(incoming, verified ? item : null, newToolbar, state.dataset.sourcingEditable === "true");
       const message = serverError.textContent.trim();
-      showError(message);
+      const clean = state.dataset.sourcingValid === "true";
+      const pendingDraft = rows.querySelector('[data-conflict="true"], [data-unverified="true"]');
+      const canProceed = clean && !pendingDraft;
+      passed.hidden = !canProceed;
+      issues.hidden = canProceed;
+      continueButton.disabled ||= !canProceed;
+      showError(message || (clean && pendingDraft ? "Validation is clear. Review the unresolved drafts before continuing." : ""));
       if (rejected && row.isConnected && row.dataset.conflict !== "true") {
         row.querySelector("[data-sourcing-row-message]").textContent = message || "Save rejected.";
       }
       ["counts", "status", "permission"].forEach((marker, index) => {
         validation.querySelector(`[data-sourcing-${marker}]`).replaceWith(refreshed[index]);
       });
-      if (verified && isSave && !refreshed[1].textContent.trim()) {
+      if (verified && isSave && !clean && !refreshed[1].textContent.trim()) {
         refreshed[1].textContent = `Saved ${item}.`;
       }
     } catch {
+      if (isSave && row.isConnected) {
+        row.dataset.dirty = "true";
+        row.dataset.unverified = "true";
+        row.querySelector("[data-sourcing-reload]").hidden = false;
+        row.querySelector("[data-sourcing-row-message]").textContent = "Save not verified. Your draft is still here.";
+      }
       showError(isSave ? "Unable to verify this save. The draft is still here." : "Unable to reload this row. The draft is still here.");
     } finally {
       if (isSave && row.isConnected && row.dataset.conflict !== "true") setEditable(form, true);

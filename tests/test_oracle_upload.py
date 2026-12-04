@@ -68,7 +68,7 @@ def upload(client, content: bytes, filename="synthetic.tsv", actor="user-a", tok
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-be"])
-def test_upload_receipt_and_source_bytes(portal, tmp_path, encoding):
+def test_upload_opens_groups_directly_and_keeps_source_bytes(portal, tmp_path, encoding):
     client = portal.test_client()
     content = oracle_tsv(encoding)
     form = client.get(URL, headers={"Synthetic-Actor": "user-a"})
@@ -79,18 +79,17 @@ def test_upload_receipt_and_source_bytes(portal, tmp_path, encoding):
     assert client.get("/bom-split/bom-split-assets/upload.js", headers={"Synthetic-Actor": "user-a"}).status_code == 200
     response = upload(client, content, "Syntetický kusovník.TSV")
     assert response.status_code == 303
-    upload_id = UUID(response.location.rsplit("/", 1)[1])
+    assert response.location.endswith("/groups")
+    upload_id = UUID(response.location.removesuffix("/groups").rsplit("/", 1)[1])
     assert upload_id.version == 4
 
     receipt = client.get(response.location, headers={"Synthetic-Actor": "user-a"})
     assert receipt.status_code == 200
     assert receipt.headers["Cache-Control"] == "no-store"
-    assert f"Syntetický kusovník.TSV ({len(content)} bytes)" in receipt.text
-    assert "Total BOM rows</dt><dd>3" in receipt.text
-    assert re.search(r"Root assemblies</dt>\s*<dd>\s*<span>2</span>", receipt.text)
-    assert "<li>0007</li><li>0004</li>" in receipt.text
+    assert "Syntetický kusovník.TSV · 3 BOM rows · 2 root assemblies" in receipt.text
+    assert re.findall(r'data-assembly-item="([^"]+)"', receipt.text) == ["0007", "0004"]
     assert "COMPONENT" not in receipt.text
-    assert "Validation status" in receipt.text and "Passed" in receipt.text
+    assert "Upload summary" not in receipt.text and "Change file" in receipt.text
     stored, = tmp_path.glob("*/*/oracle.tsv")
     assert stored.parent.name == str(upload_id)
     assert stored.read_bytes() == content
@@ -112,6 +111,7 @@ def test_upload_receipt_and_source_bytes(portal, tmp_path, encoding):
 def test_invalid_files_are_removed(portal, tmp_path, content, message):
     response = upload(portal.test_client(), content)
     assert response.status_code == 400
+    assert response.location is None and 'name="oracle_tsv"' in response.text
     assert message in response.text
     assert str(tmp_path) not in response.text and "secret" not in response.text
     assert not list(tmp_path.glob("*/*"))
@@ -123,10 +123,11 @@ def test_ambiguous_normalized_roots_are_marked_when_a_unique_root_exists(portal,
     result = upload(client, content)
     assert result.status_code == 303
     receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"}).text
-    assert "Passed with warnings" in receipt
-    assert "<span>3</span>" in receipt
-    assert receipt.count("<li>0007 · <strong>Ambiguous</strong></li>") == 2
-    assert "<li>0004</li>" in receipt
+    assert "Ambiguous root Items occur more than once" in receipt
+    assert "3 root assemblies" in receipt
+    assert receipt.count('<span class="bom-split__status">Ambiguous</span>') == 2
+    assert 'data-assembly-item="0007"' not in receipt
+    assert 'data-assembly-item="0004"' in receipt
     stored, = tmp_path.glob("*/*/oracle.tsv")
     assert stored.read_bytes() == content
 
@@ -143,8 +144,8 @@ def test_matching_non_root_does_not_make_root_ambiguous(portal):
     result = upload(client, oracle_tsv(items=(" - 0007", " ---0007", "0004")))
     assert result.status_code == 303
     receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"})
-    assert "<li>0007</li><li>0004</li>" in receipt.text
-    assert "Passed with warnings" not in receipt.text
+    assert re.findall(r'data-assembly-item="([^"]+)"', receipt.text) == ["0007", "0004"]
+    assert "Ambiguous root Items" not in receipt.text
 
 
 # Dvojité lomítko v multipart hlavičce reprezentuje jedno zpětné lomítko v názvu.
@@ -190,7 +191,7 @@ def test_authorization_and_owner_isolation(portal, tmp_path):
     other_user = {"Synthetic-Actor": "user-b"}
     assert client.get(first, headers=other_user).status_code == 404
     assert client.get(first).status_code == 403
-    assert client.post(first + "/remove", data={"csrf_token": TOKEN}, headers=other_user).status_code == 404
+    assert client.post(first.removesuffix("/groups") + "/remove", data={"csrf_token": TOKEN}, headers=other_user).status_code == 404
     assert client.get(second, headers=other_user).status_code == 200
     assert len(list(tmp_path.glob("*/*/oracle.tsv"))) == 2
 
@@ -200,7 +201,7 @@ def test_csrf_and_owner_can_remove_upload(portal, tmp_path):
     for token in (None, "invalid"):
         assert upload(client, oracle_tsv(), token=token).status_code == 403
     assert not list(tmp_path.iterdir())
-    receipt = upload(client, oracle_tsv()).location
+    receipt = upload(client, oracle_tsv()).location.removesuffix("/groups")
     owner = {"Synthetic-Actor": "user-a"}
     assert client.post(receipt + "/remove", headers=owner).status_code == 403
     assert client.get(receipt, headers=owner).status_code == 200
@@ -296,11 +297,9 @@ def test_upload_rejects_deployment_storage_and_missing_csrf_adapter(portal, tmp_
 
 
 def new_group_page(client, *, items=(" - 0007", "COMPONENT", "0004", "0009")):
-    receipt = upload(client, oracle_tsv(items=items)).location
-    page = client.get(receipt, headers={"Synthetic-Actor": "user-a"}).text
-    groups_url = receipt + "/groups"
-    assert f'href="{groups_url}">Continue</a>' in page
-    return receipt, groups_url
+    groups_url = upload(client, oracle_tsv(items=items)).location
+    assert groups_url.endswith("/groups")
+    return groups_url.removesuffix("/groups"), groups_url
 
 
 def edit(client, url, action, version, *, actor="user-a", token=TOKEN, **fields):
@@ -332,7 +331,7 @@ def test_assembly_groups_start_with_three_and_confirm_only_nonempty_groups(porta
 
     assert client.get(receipt, headers=owner).status_code == 200
     page = client.get(groups, headers=owner).text
-    assert "Groups confirmed" in page
+    assert "Continue to validation" in page
     assert "Group 1 · 2 assemblies" in page and "Group 2 · 1 assembly" in page
     assert "Expected output:</strong> 2 XLSX files" in page
     assert "BOM_Sourcing_Split_0004_0007_rev.A00.xlsx" in page
@@ -379,7 +378,45 @@ def test_group_catalog_labels_memberships_and_keeps_actions_in_toolbar(portal):
     assert ">Group 3</span>" in rows[1] and ">Group 1</span>" not in rows[1]
     assert "bom-split__assembly-memberships" not in rows[2]
     toolbar = page.split('class="bom-split__group-toolbar"', 1)[1].split("</form>", 1)[0]
-    assert all(text in toolbar for text in (">Back</a>", "Expected output:", ">Confirm groups</button>"))
+    assert all(text in toolbar for text in (">Back</a>", "Expected output:", ">Continue to validation</button>"))
+
+
+def test_change_file_is_validated_and_retires_only_old_owned_upload(portal, tmp_path):
+    client = portal.test_client()
+    receipt, groups = new_group_page(client)
+    owner = {"Synthetic-Actor": "user-a"}
+    other_owner = {"Synthetic-Actor": "user-b"}
+    url = receipt + "/change"
+    original, = tmp_path.glob("*/*/oracle.tsv")
+    other = upload(client, oracle_tsv(), actor="user-b").location
+    assert client.get(url, headers=other_owner).status_code == 404
+    assert "clears the saved assembly groups" not in client.get(url, headers=owner).text
+    assert edit(client, groups, "assign", 0, target="1", item="0007").status_code == 303
+    assert "clears the saved assembly groups" in client.get(url, headers=owner).text
+
+    def replace_file(content, version="1", token=TOKEN, headers=owner):
+        return client.post(url, headers=headers, data={
+            "version": version, "csrf_token": token, "oracle_tsv": (io.BytesIO(content), "replacement.tsv"),
+        })
+
+    replacement = oracle_tsv(items=("0008", "COMPONENT", "0006"))
+    assert replace_file(replacement, headers=other_owner).status_code == 404
+    assert replace_file(replacement, token="invalid").status_code == 403
+    assert replace_file(replacement, version="0").status_code == 409
+    invalid = replace_file(b"invalid")
+    assert invalid.status_code == 400 and "Invalid Oracle TSV" in invalid.text
+    assert invalid.location is None and "clears the saved assembly groups" in invalid.text
+    assert original.is_file() and GroupDraft.read(original.parent).groups[0] == ("0007",)
+
+    result = replace_file(replacement)
+    assert result.status_code == 303 and result.location.endswith("/groups") and result.location != groups
+    page = client.get(result.location, headers=owner).text
+    assert "replacement.tsv · 3 BOM rows · 2 root assemblies" in page
+    assert "Group 1 · 0 assemblies" in page
+    assert not original.parent.exists()
+    assert client.get(groups, headers=owner).status_code == 404
+    assert client.get(other, headers=other_owner).status_code == 200
+    assert len(list(tmp_path.glob("*/*/oracle.tsv"))) == 2
 
 
 def test_server_rejects_invalid_ambiguous_duplicate_and_empty_groups(portal, tmp_path):

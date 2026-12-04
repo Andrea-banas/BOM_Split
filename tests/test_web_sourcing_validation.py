@@ -43,10 +43,12 @@ def confirm_groups(client, groups):
     # První kořen je v obou skupinách a čtvrtý není vybrán.
     assert edit(client, groups, "assign", 0, target="1", item=["0007", "0004"]).status_code == 303
     assert edit(client, groups, "assign", 1, target="2", item="0007").status_code == 303
-    assert edit(client, groups, "confirm", 2).status_code == 303
+    result = edit(client, groups, "confirm", 2)
     page = client.get(groups, headers=OWNER).text
     url = groups.removesuffix("/groups") + "/validation"
-    assert f'href="{url}">Continue to validation</a>' in page
+    assert result.status_code == 303 and result.location == url
+    assert page.count(">Continue to validation</button>") == 1
+    assert "Confirm groups" not in page
     return url
 
 
@@ -88,6 +90,10 @@ def test_complete_sourcing_revalidates_before_continue(workflow, tmp_path):
     assert response.status_code == 200 and response.cache_control.no_store
     assert counts(response.text) == {"Checked items": "3", "Valid": "3", "Missing": "0", "Invalid sourcing": "0"}
     assert "All checked items have valid sourcing." in response.text
+    assert 'data-sourcing-valid="true"' in response.text
+    assert 'data-sourcing-issues hidden' in response.text
+    assert 'data-sourcing-passed role="status">' in response.text
+    assert edit(client, groups, "confirm", 3).location == url
     assert f'href="{groups}">Back to Groups</a>' in response.text
     assert "Excel export is not available yet." in submit(client, url, "continue").text
     assert db.path.read_bytes() == before
@@ -134,6 +140,27 @@ def test_missing_invalid_common_items_and_repair_audit(workflow):
     assert db.history("0004")[-1].actor == "user-a"
     assert "All checked items have valid sourcing." in client.get(url, headers=OWNER).text
     assert client.get(receipt, headers=OWNER).status_code == 200
+
+
+def test_last_inline_repair_returns_verified_pass_layout(workflow):
+    app_for, db = workflow
+    client = app_for().test_client()
+    seed(db, "0007")
+    seed(db, "0004")
+    _, groups = new_group_page(client)
+    url = confirm_groups(client, groups)
+    before = client.get(url, headers=OWNER).text
+    assert 'data-sourcing-valid="false"' in before and 'data-sourcing-passed role="status" hidden' in before
+    assert submit(client, url, "continue", group_version="2").status_code == 409
+    result = client.post(url, headers={**OWNER, "X-BOM-Row-Save": "1"}, data={
+        "action": "repair", "version": "3", "csrf_token": TOKEN, "item": "COMPONENT", "item_version": "",
+        "sourcing": "Buy America", "material_type": "Synthetic",
+    })
+    assert result.status_code == 200 and result.headers["X-BOM-Sourcing-Response"] == "saved"
+    assert 'data-sourcing-valid="true"' in result.text
+    assert 'data-sourcing-issues hidden' in result.text
+    assert 'data-sourcing-passed role="status">' in result.text
+    assert counts(result.text) == {"Checked items": "3", "Valid": "3", "Missing": "0", "Invalid sourcing": "0"}
 
 
 def test_unsupported_stored_sourcing_and_edit_permission(workflow):
@@ -228,8 +255,8 @@ def test_validation_matches_existing_filter_order(workflow):
     kept[0], kept[1] = "3", "CHILD-REQUIRES-SOURCING"
     tsv = io.StringIO(newline="")
     csv.writer(tsv, delimiter="\t").writerows([headers, root, documentation, hsbt, descendant, child, kept, second])
-    receipt = upload(client, tsv.getvalue().encode()).location
-    url = confirm_groups(client, receipt + "/groups")
+    groups = upload(client, tsv.getvalue().encode()).location
+    url = confirm_groups(client, groups)
     response = client.get(url, headers=OWNER)
     assert counts(response.text) == {"Checked items": "4", "Valid": "3", "Missing": "1", "Invalid sourcing": "0"}
     assert "CHILD-REQUIRES-SOURCING" in response.text
