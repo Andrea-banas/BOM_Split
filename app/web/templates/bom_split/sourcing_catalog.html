@@ -1,0 +1,58 @@
+{% extends 'bom_split/sourcing_base.html' %}
+{% block sourcing_content %}
+  <form method="get" class="bom-split__catalog-filters" aria-label="Filter database">
+    <label>Item or Description<input type="search" name="q" value="{{ args.q }}"></label>
+    <label>Match<select name="match">
+      <option value="partial"{% if args.match == 'partial' %} selected{% endif %}>Contains</option>
+      <option value="exact"{% if args.match == 'exact' %} selected{% endif %}>Exact</option>
+    </select></label>
+    <label>Sourcing<select name="sourcing">
+      <option value="">All categories</option>
+      {% for choice in choices %}<option{% if choice == args.sourcing %} selected{% endif %}>{{ choice }}</option>{% endfor %}
+    </select></label>
+    <label>Material type<input name="material" value="{{ args.material }}"></label>
+    <input type="hidden" name="sort" value="{{ args.sort }}">
+    <input type="hidden" name="direction" value="{{ args.direction }}">
+    <button class="bom-split__action" type="submit">Search</button>
+    {% if args.q or args.sourcing or args.material or args.match == 'exact' %}
+    <a class="bom-split__action" href="{{ url_for('.sourcing_catalog') }}">Clear filters</a>
+    {% endif %}
+  </form>
+  {% if results is defined %}
+  <div class="bom-split__catalog-header">
+    <p>{{ results.total }} {{ 'item' if results.total == 1 else 'items' }} found</p>
+    {% if editable %}
+    <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.sourcing_add') }}">Add item</a>
+    {% else %}
+    <p class="bom-split__status">Read-only</p>
+    {% endif %}
+  </div>
+  <div class="bom-split__sourcing-scroll bom-split__catalog-scroll" role="region" aria-label="Sourcing items" tabindex="0">
+    <table class="bom-split__sourcing-table bom-split__catalog-table">
+      <thead><tr>
+        {% for key in ('item', 'description', 'type', 'sourcing', 'material_type') %}
+        {% set sorted_here = args.sort == key %}
+        <th scope="col"{% if sorted_here %} aria-sort="{{ 'ascending' if args.direction == 'asc' else 'descending' }}"{% endif %}>
+          <a href="{{ url_for('.sourcing_catalog', **dict(args, sort=key, direction='desc' if sorted_here and args.direction == 'asc' else 'asc')) }}"
+             aria-label="Sort by {{ fields[key] }}">{{ fields[key] }}{% if sorted_here %} <span aria-hidden="true">{{ '↑' if args.direction == 'asc' else '↓' }}</span>{% endif %}</a>
+        </th>
+        {% endfor %}
+        {% if editable %}<th scope="col">Edit</th>{% endif %}
+      </tr></thead>
+      <tbody>
+        {% for record in results.rows %}
+        <tr>
+          <th class="bom-split__sourcing-item" scope="row">{{ record.data.item }}</th>
+          <td>{{ record.data.description or '—' }}</td><td>{{ record.data.type or '—' }}</td>
+          <td>{{ record.data.sourcing or '—' }}</td><td>{{ record.data.material_type or '—' }}</td>
+          {% if editable %}<td><a class="bom-split__action" aria-label="Edit {{ record.item_key }}" href="{{ url_for('.sourcing_edit', item=record.item_key) }}">Edit</a></td>{% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 6 if editable else 5 }}">No matching items.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(results, '.sourcing_catalog', args) }}
+  {% endif %}
+{% endblock %}

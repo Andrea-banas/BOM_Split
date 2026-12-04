@@ -22,6 +22,7 @@ from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditVal
 from app.core.sourcing_lookup import ALLOWED_SOURCING
 
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
+from .sourcing_routes import SOURCING_ENDPOINTS
 from .sourcing_validation import (
     MetadataSelectionError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
     sourcing_database_is_writable,
@@ -32,7 +33,7 @@ from .workbook_exports import ZIP_NAME, ExportExpired, generate_export, publishe
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_UPLOAD_ENDPOINTS = {
+_PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | {
     "upload", "replace_upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation",
     "export_results", "download_workbook", "download_zip",
 }
@@ -76,10 +77,10 @@ def _store() -> UploadStore:
 def register_upload_routes(
     blueprint: Blueprint,
     current_actor: Callable[[], str],
-    issue_csrf_token: Callable[[], str] | None,
-    validate_csrf_token: Callable[[str], bool] | None,
+    get_csrf_token: Callable[[], str],
+    check_csrf: Callable[[], None],
     get_sourcing_database: Callable[[], ItemDatabase],
-    has_sourcing_edit_permission: Callable[[str], bool] | None,
+    can_edit_sourcing: Callable[[str], bool],
 ) -> None:
     def page(
         *, error: str | None = None, status: int = 200, receipt: UploadReceipt | None = None,
@@ -92,45 +93,15 @@ def register_upload_routes(
             error=error, receipt=receipt, upload_id=upload_id, csrf_token=token, replacing=replacing, draft=draft,
         ), status
 
-    def get_csrf_token() -> str:
-        if issue_csrf_token is not None and validate_csrf_token is not None:
-            try:
-                token = issue_csrf_token()
-                if isinstance(token, str) and token:
-                    return token
-            except Exception:
-                current_app.logger.warning("BOM Split CSRF token adapter failed.")
-        abort(403)
-
-    def check_csrf() -> None:
-        if issue_csrf_token is None or validate_csrf_token is None:
-            abort(403)
-        tokens = request.form.getlist("csrf_token")
-        if len(tokens) == 1 and tokens[0]:
-            try:
-                if validate_csrf_token(tokens[0]) is True:
-                    return
-            except Exception:
-                current_app.logger.warning("BOM Split CSRF validation adapter failed.")
-        abort(403)
-
-    def can_edit_sourcing(actor: str) -> bool:
-        if has_sourcing_edit_permission is None:
-            return False
-        try:
-            return has_sourcing_edit_permission(actor) is True
-        except Exception:
-            current_app.logger.warning("BOM Split sourcing permission adapter failed.")
-            return False
-
     @blueprint.url_value_preprocessor
     def limit_multipart(endpoint: str | None, values: dict | None) -> None:
         # Nastavíme limit před případnou kontrolou CSRF v portálu, která může načíst formulář.
-        if request.method != "POST" or (endpoint or "").rpartition(".")[2] not in _UPLOAD_ENDPOINTS:
+        name = (endpoint or "").rpartition(".")[2]
+        if request.method != "POST" or name not in _PRIVATE_ENDPOINTS:
             return
         configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
         limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
-        if (endpoint or "").rpartition(".")[2] in {"assembly_groups", "sourcing_validation"}:
+        if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation"}:
             limit = _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
@@ -139,14 +110,17 @@ def register_upload_routes(
 
     @blueprint.after_request
     def private_upload_response(response: Response) -> Response:
-        if (request.endpoint or "").rpartition(".")[2] in _UPLOAD_ENDPOINTS:
+        if (request.endpoint or "").rpartition(".")[2] in _PRIVATE_ENDPOINTS:
             response.cache_control.no_store = True
             response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @blueprint.errorhandler(RequestEntityTooLarge)
     def request_too_large(error: RequestEntityTooLarge) -> tuple[str, int]:
-        if (request.endpoint or "").rpartition(".")[2] in {"assembly_groups", "sourcing_validation"}:
+        name = (request.endpoint or "").rpartition(".")[2]
+        if name in SOURCING_ENDPOINTS:
+            return "The sourcing request is too large.", 413
+        if name in {"assembly_groups", "sourcing_validation"}:
             return page(error="The workflow request is too large.", status=413)
         return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
 

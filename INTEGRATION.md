@@ -1,6 +1,6 @@
 # Integrace modulu BOM Split do Flask portálu
 
-BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. Karta **New BOM Split** otevírá nahrávání Oracle TSV. Ostatní části mají stav **Not available yet**. **Audit history** je podsekcí **Sourcing Database**.
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision**, **BOM Inspection** a **Sourcing Database**. **New BOM Split** otevírá nahrávání Oracle TSV a **Sourcing Database** otevírá katalog a audit. **BOM Revision** a **BOM Inspection** mají stav **Not available yet**.
 
 ## Instalace a místní náhled
 
@@ -109,6 +109,12 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 - Výstup je uložený vedle TSV v soukromém adresáři příslušného uploadu. Stávající souborový zámek brání souběžnému generování a publikace celého adresáře zpřístupní XLSX i případný ZIP najednou. Opakované požadavky se stejnou verzí skupin a stejným sourcingem znovu použijí dokončenou dávku.
 - Zobrazení výsledků i stažení vždy vyžaduje oprávnění k modulu, platný upload aktuálního vlastníka a odpovídající verzi skupin. Změna skupin zneplatní předchozí odkazy. Expirace, odstranění a výměna uploadu odstraní i jeho výstupy a pracovní soubory.
 - Generování probíhá v jednom požadavku. Při nastavení časových limitů aplikačního serveru a reverzní proxy počítejte s velikostí dávky. Úložiště musí mít volné místo na pracovní XLSX, finální soubory a ZIP. Stávající příkaz `cleanup-uploads` uklízí expirované dávky.
+
+## Katalog sourcingu a audit
+
+- Záložky **Database** (`/sourcing`) a **Audit history** (`/sourcing/audit`) pod prefixem Blueprintu vyžadují oprávnění k modulu. Čtení používá existující SQLite v2 bez inicializace nebo migrace. Katalog i audit načítají výsledky po stránkách na serveru. Počet v auditu uvádí počet událostí, jedna událost může zobrazit více změněných polí.
+- Přidání a editace vyžadují `has_sourcing_edit_permission(actor)`, platný CSRF token a zapisovatelnou databázi. Zápisy používají `SourcingEditor` a stejný transakční audit jako **Sourcing Validation**. Audit autora převezme z identity portálu. Editace kontroluje verzi `updated_at` uvnitř transakce. Zastaralá verze vrací HTTP 409 a aktuální hodnoty pro porovnání.
+- V lokálním náhledu `BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT=0` povolí čtení katalogu a auditu a blokuje zápisy. Pro ruční testy editace používejte syntetickou databázi a samostatné nastavení na portu 5000. Časy auditu a hranice kalendářních filtrů jsou v UTC. U auditních zdrojů z importu se zobrazí jméno sešitu a list, absolutní cesta zůstává jen v databázi.
 
 ## Co musí potvrdit správce portálu
 

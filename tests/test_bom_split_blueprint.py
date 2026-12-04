@@ -54,10 +54,12 @@ def test_blueprint_renders_using_the_portal_layout_and_generates_prefixed_asset_
         ]
         assert page.count('<svg class="bom-split__icon" aria-hidden="true"') == 4
         assert page.count('fill="none" stroke="currentColor"') == 4
-        assert page.count("Not available yet") == 4
+        assert page.count("Not available yet") == 2
         assert 'href="/tools/bom/new/upload"' in page
         sourcing_content = page.split('id="bom-split-sourcing-title"', 1)[1].split("</section>", 1)[0]
         assert '<h3 id="bom-split-audit-title">Audit history</h3>' in sourcing_content
+        assert 'href="/tools/bom/sourcing">Open database</a>' in page
+        assert 'href="/tools/bom/sourcing/audit"' in sourcing_content
         assert "Generate a BOM Split workbook with cost from an Oracle TSV." in page
         assert "bom-split__workflow" not in page and "Select assembly groups" not in page
         asset_url = "/tools/bom/bom-split-assets/bom_split.css"

@@ -1,0 +1,47 @@
+{% extends 'bom_split/sourcing_base.html' %}
+{% block sourcing_content %}
+  <form method="get" class="bom-split__catalog-filters" aria-label="Filter audit history">
+    <label>Item<input type="search" name="item" value="{{ args.item }}"></label>
+    <label>Author<input type="search" name="actor" value="{{ args.actor }}"></label>
+    <label>Action<select name="action">
+      <option value="">All actions</option>
+      <option value="insert"{% if args.action == 'insert' %} selected{% endif %}>Add</option>
+      <option value="update"{% if args.action == 'update' %} selected{% endif %}>Update</option>
+    </select></label>
+    <label>From date (UTC)<input type="date" name="from_date" value="{{ args.from_date }}"></label>
+    <label>To date (UTC)<input type="date" name="to_date" value="{{ args.to_date }}"></label>
+    <button class="bom-split__action" type="submit">Filter</button>
+    {% if args.values()|select|list %}<a class="bom-split__action" href="{{ url_for('.sourcing_audit') }}">Clear filters</a>{% endif %}
+  </form>
+  {% if results is defined %}
+  <p>{{ results.total }} {{ 'event' if results.total == 1 else 'events' }} found</p>
+  <div class="bom-split__sourcing-scroll bom-split__catalog-scroll" role="region" aria-label="Audit history" tabindex="0">
+    <table class="bom-split__sourcing-table bom-split__audit-table">
+      <thead><tr>
+        <th scope="col">Date &amp; time (UTC)</th><th scope="col">Author</th><th scope="col">Item</th>
+        <th scope="col">Action</th><th scope="col">Field</th><th scope="col">Old value</th>
+        <th scope="col">New value</th><th scope="col">Source</th>
+      </tr></thead>
+      {% for event, source, changes in rows %}
+      <tbody>
+        {% for field, before, after in changes %}
+        <tr>
+          {% if loop.first %}
+          <td rowspan="{{ changes|length }}"><time datetime="{{ event.changed_at }}" title="{{ event.changed_at }}">{{ event.changed_at[:19]|replace('T', ' ') }}</time></td>
+          <td rowspan="{{ changes|length }}">{{ event.actor or '—' }}</td>
+          <th class="bom-split__sourcing-item" scope="rowgroup" rowspan="{{ changes|length }}">{{ event.item_key }}</th>
+          <td rowspan="{{ changes|length }}">{{ 'Add' if event.operation == 'insert' else 'Update' }}</td>
+          {% endif %}
+          <td>{{ field }}</td><td>{{ before if before is not none else '—' }}</td><td>{{ after if after is not none else '—' }}</td>
+          {% if loop.first %}<td rowspan="{{ changes|length }}">{{ source or '—' }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% else %}
+      <tbody><tr><td colspan="8">No matching audit events.</td></tr></tbody>
+      {% endfor %}
+    </table>
+  </div>
+  {{ pagination(results, '.sourcing_audit', args) }}
+  {% endif %}
+{% endblock %}

@@ -4,9 +4,9 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Callable, Generic, Iterable, Iterator, TypeVar
 
 from .item_normalization import normalize_item
 from .sourcing_lookup import ALLOWED_SOURCING, SourcingRecord
@@ -14,6 +14,14 @@ from .sourcing_lookup import ALLOWED_SOURCING, SourcingRecord
 _SCHEMA_VERSION = 2
 _APPLICATION_ID = 0x424F4D53
 _V1_PRICE_FIELDS = ("unit_cost", "cost_currency", "cost_unit")
+ITEM_SORT_COLUMNS = {
+    "item": "item_key",
+    "description": "fold_text(description)",
+    "type": "fold_text(type)",
+    "sourcing": "fold_text(sourcing)",
+    "material_type": "fold_text(material_type)",
+}
+_T = TypeVar("_T")
 _ITEM_SCHEMA = """
 CREATE TABLE items (
     item_key TEXT PRIMARY KEY NOT NULL CHECK (item_key <> ''),
@@ -116,6 +124,14 @@ class ItemBatchResult:
     conflicts: tuple[ItemConflict, ...] = ()
 
 
+@dataclass(frozen=True)
+class DatabasePage(Generic[_T]):
+    rows: tuple[_T, ...]
+    total: int
+    number: int
+    pages: int
+
+
 _DATA_FIELDS = tuple(field.name for field in fields(ItemData))
 
 
@@ -146,6 +162,47 @@ def _encode(data: ItemData) -> dict[str, str | None]:
 def _as_stored(row: sqlite3.Row) -> StoredItem:
     return StoredItem(row["item_key"], ItemData(**{field: row[field] for field in _DATA_FIELDS}),
                       row["created_at"], row["updated_at"])
+
+
+def _as_audit(row: sqlite3.Row) -> ItemAuditEntry:
+    return ItemAuditEntry(
+        row["item_key"], row["operation"], row["changed_at"], row["actor"], row["source"],
+        ItemData(**json.loads(row["before_json"])) if row["before_json"] is not None else None,
+        ItemData(**json.loads(row["after_json"])),
+    )
+
+
+def _item_search(text: str, *, exact: bool) -> tuple[str, tuple[str, ...]]:
+    key = normalize_item(text)
+    if exact:
+        return "(item_key = ? OR fold_text(description) = ?)", (key, text.casefold())
+    return (
+        "((? <> '' AND instr(fold_text(item_key), ?) > 0) OR instr(fold_text(description), ?) > 0)",
+        (key, key.casefold(), text.casefold()),
+    )
+
+
+def _page(
+    db: sqlite3.Connection, table: str, order: str, filters: list[str], values: list[str],
+    number: int, limit: int, convert: Callable[[sqlite3.Row], _T],
+) -> DatabasePage[_T]:
+    # Tabulku a řazení vybírá kód. Veškeré hodnoty filtrů se předávají jako parametry.
+    if number < 1 or not 1 <= limit <= 100:
+        raise ValueError("Invalid page number or size.")
+    where = f" WHERE {' AND '.join(filters)}" if filters else ""
+    db.execute("BEGIN")
+    total = db.execute(f"SELECT COUNT(*) FROM {table}{where}", values).fetchone()[0]
+    pages = max(1, (total + limit - 1) // limit)
+    number = min(number, pages)
+    result = db.execute(
+        f"SELECT * FROM {table}{where} ORDER BY {order} LIMIT ? OFFSET ?",
+        (*values, limit, (number - 1) * limit),
+    )
+    return DatabasePage(tuple(convert(row) for row in result), total, number, pages)
+
+
+def _enable_text_search(db: sqlite3.Connection) -> None:
+    db.create_function("fold_text", 1, lambda value: (value or "").casefold(), deterministic=True)
 
 
 def _validate_schema(db: sqlite3.Connection, version: int) -> None:
@@ -282,19 +339,64 @@ class ItemDatabase:
         text = query.strip()
         if not text:
             return ()
-        item = normalize_item(text).casefold()
+        condition, values = _item_search(text, exact=False)
         with self._connection() as db:
-            db.create_function("fold_text", 1, str.casefold, deterministic=True)
+            _enable_text_search(db)
             rows = db.execute(
-                """
-                SELECT * FROM items
-                WHERE (? <> '' AND instr(fold_text(item_key), ?) > 0)
-                    OR instr(fold_text(COALESCE(description, '')), ?) > 0
-                ORDER BY item_key LIMIT ? OFFSET ?
-                """,
-                (item, item, text.casefold(), limit, offset),
+                f"SELECT * FROM items WHERE {condition} ORDER BY item_key LIMIT ? OFFSET ?",
+                (*values, limit, offset),
             )
             return tuple(_as_stored(row) for row in rows)
+
+    def item_page(
+        self, *, query: str = "", exact: bool = False, sourcing: str = "", material_type: str = "",
+        sort: str = "item", descending: bool = False, page: int = 1, limit: int = 50,
+    ) -> DatabasePage[StoredItem]:
+        filters: list[str] = []
+        values: list[str] = []
+        if query.strip():
+            condition, search_values = _item_search(query if exact else query.strip(), exact=exact)
+            filters.append(condition)
+            values.extend(search_values)
+        if sourcing:
+            filters.append("sourcing = ?")
+            values.append(sourcing)
+        if material_type:
+            filters.append("fold_text(material_type) = ?")
+            values.append(material_type.casefold())
+        if sort not in ITEM_SORT_COLUMNS:
+            raise ValueError("Unknown sorting column.")
+        direction = "DESC" if descending else "ASC"
+        order = f"{ITEM_SORT_COLUMNS[sort]} {direction}, item_key"
+        with self._connection() as db:
+            _enable_text_search(db)
+            return _page(db, "items", order, filters, values, page, limit, _as_stored)
+
+    def audit_page(
+        self, *, item: str = "", actor: str = "", operation: str = "",
+        since: date | None = None, until: date | None = None, page: int = 1, limit: int = 50,
+    ) -> DatabasePage[ItemAuditEntry]:
+        filters: list[str] = []
+        values: list[str] = []
+        key = normalize_item(item).casefold()
+        if key:
+            filters.append("instr(fold_text(item_key), ?) > 0")
+            values.append(key)
+        if actor:
+            filters.append("instr(fold_text(actor), ?) > 0")
+            values.append(actor.casefold())
+        if operation:
+            filters.append("operation = ?")
+            values.append(operation)
+        if since is not None:
+            filters.append("changed_at >= ?")
+            values.append(since.isoformat())
+        if until is not None:
+            filters.append("changed_at <= ?")
+            values.append(datetime.combine(until, time.max, tzinfo=UTC).isoformat())
+        with self._connection() as db:
+            _enable_text_search(db)
+            return _page(db, "item_audit", "changed_at DESC, id DESC", filters, values, page, limit, _as_audit)
 
     def read_sourcing_records(self) -> tuple[SourcingRecord, ...]:
         """Přečte sourcing v2 v jedné transakci bez inicializace nebo migrace."""
@@ -445,11 +547,4 @@ class ItemDatabase:
     def history(self, item: str) -> tuple[ItemAuditEntry, ...]:
         with self._connection() as db:
             rows = db.execute("SELECT * FROM item_audit WHERE item_key = ? ORDER BY id", (_item_key(item),))
-            return tuple(
-                ItemAuditEntry(
-                    row["item_key"], row["operation"], row["changed_at"], row["actor"], row["source"],
-                    ItemData(**json.loads(row["before_json"])) if row["before_json"] is not None else None,
-                    ItemData(**json.loads(row["after_json"])),
-                )
-                for row in rows
-            )
+            return tuple(_as_audit(row) for row in rows)

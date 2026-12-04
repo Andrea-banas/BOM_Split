@@ -4,10 +4,11 @@ import sqlite3
 from pathlib import Path
 from typing import Callable
 
-from flask import Blueprint, abort, current_app, g, render_template
+from flask import Blueprint, abort, current_app, g, render_template, request
 
 from app.core.database import DatabaseSchemaError, ItemDatabase
 from app.core.sourcing_editor import SourcingEditor
+from .sourcing_routes import register_sourcing_routes
 from .sourcing_validation import sourcing_database_is_writable
 from .upload_routes import register_upload_routes
 
@@ -89,11 +90,42 @@ def create_blueprint(
             abort(403)
         g.bom_split_actor = actor
 
+    def get_csrf_token() -> str:
+        if issue_csrf_token is not None and validate_csrf_token is not None:
+            try:
+                token = issue_csrf_token()
+                if isinstance(token, str) and token:
+                    return token
+            except Exception:
+                current_app.logger.warning("BOM Split CSRF token adapter failed.")
+        abort(403)
+
+    def check_csrf() -> None:
+        if issue_csrf_token is None or validate_csrf_token is None:
+            abort(403)
+        tokens = request.form.getlist("csrf_token")
+        if len(tokens) == 1 and tokens[0]:
+            try:
+                if validate_csrf_token(tokens[0]) is True:
+                    return
+            except Exception:
+                current_app.logger.warning("BOM Split CSRF validation adapter failed.")
+        abort(403)
+
+    def can_edit_sourcing(actor: str) -> bool:
+        if has_sourcing_edit_permission is None:
+            return False
+        try:
+            return has_sourcing_edit_permission(actor) is True
+        except Exception:
+            current_app.logger.warning("BOM Split sourcing permission adapter failed.")
+            return False
+
     @blueprint.get("/")
     def index() -> str:
         database_notice = None
         try:
-            get_sourcing_editor()
+            get_sourcing_database()
         except SourcingConfigurationError as error:
             database_notice = str(error)
         return render_template(
@@ -103,7 +135,10 @@ def create_blueprint(
         )
 
     register_upload_routes(
-        blueprint, current_actor, issue_csrf_token, validate_csrf_token,
-        get_sourcing_database, has_sourcing_edit_permission,
+        blueprint, current_actor, get_csrf_token, check_csrf, get_sourcing_database, can_edit_sourcing,
+    )
+    register_sourcing_routes(
+        blueprint, current_actor, get_csrf_token, check_csrf, get_sourcing_database, can_edit_sourcing,
+        csrf_available=issue_csrf_token is not None and validate_csrf_token is not None,
     )
     return blueprint
