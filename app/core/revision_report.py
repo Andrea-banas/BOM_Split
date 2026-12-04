@@ -1,0 +1,57 @@
+"""Zápis obou revizních reportů ze stejné sady událostí."""
+
+from copy import copy
+from typing import Iterable, TypeVar
+
+from openpyxl.worksheet.worksheet import Worksheet
+
+from .bom_export import ExcelPrecisionWarning, _append_row, _finish_sheet
+from .excel_numeric_xml import ExcelNumericValues
+from .revision_comparison import RevisionEvent
+
+_SUMMARY_HEADERS = ("Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty")
+_DETAIL_HEADERS = (
+    *_SUMMARY_HEADERS[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *_SUMMARY_HEADERS[6:],
+)
+_ACTION_COLORS = {"Add": "FF008000", "Disable": "FFC00000", "Change": "FFC65911"}
+_T = TypeVar("_T")
+
+
+def write_revision_report(
+    sheet: Worksheet, events: Iterable[RevisionEvent], numeric: ExcelNumericValues, *, detail: bool = False,
+) -> tuple[ExcelPrecisionWarning, ...]:
+    warnings: list[ExcelPrecisionWarning] = []
+    headers = _DETAIL_HEADERS if detail else _SUMMARY_HEADERS
+    _append_row(sheet, 1, headers, warnings, numeric)
+    for row, event in enumerate(events, 2):
+        metadata = event.metadata
+        occurrences = metadata.occurrences
+        values = (
+            event.assembly, _common(entry.sourcing for entry in occurrences), event.action, event.item,
+            _common(entry.description for entry in occurrences), metadata.oracle_revision,
+        )
+        if detail:
+            values += (
+                _common(entry.type for entry in occurrences), _common(entry.item_seq for entry in occurrences),
+                _common(entry.quantity for entry in occurrences), metadata.total,
+                _common(entry.unit_cost for entry in occurrences),
+            )
+        _append_row(sheet, row, (*values, event.old_quantity, event.new_quantity), warnings, numeric)
+        if event.action:
+            font = copy(sheet.cell(row, 3).font)
+            font.color = _ACTION_COLORS[event.action]
+            sheet.cell(row, 3).font = font
+        if event.oracle_revision_changed:
+            font = copy(sheet.cell(row, 6).font)
+            font.color, font.bold = "FFFF0000", True
+            sheet.cell(row, 6).font = font
+
+    _finish_sheet(sheet)
+    if detail and sheet.max_row == 1:
+        sheet["A2"] = "No changes detected"
+    return tuple(warnings)
+
+
+def _common(values: Iterable[_T]) -> _T | None:
+    distinct = set(values)
+    return distinct.pop() if len(distinct) == 1 else None

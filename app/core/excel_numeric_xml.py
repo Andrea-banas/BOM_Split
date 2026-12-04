@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from posixpath import normpath
 from tempfile import TemporaryFile
+from typing import Mapping
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -58,7 +59,7 @@ class ExcelNumericValues:
         cell.value = value
         self._sheets.setdefault(cell.parent.title, {})[cell.coordinate] = str(value)
 
-    def save(self, book: Workbook, path: Path) -> None:
+    def save(self, book: Workbook, path: Path, *, sheet_payloads: Mapping[str, bytes] | None = None) -> None:
         with TemporaryFile() as staging:
             book.save(staging)
             members = {
@@ -66,9 +67,11 @@ class ExcelNumericValues:
                 for sheet in book.worksheets
                 if self._sheets.get(sheet.title)
             }
+            archived = {sheet.path.lstrip("/"): sheet_payloads[sheet.title] for sheet in book.worksheets
+                        if sheet_payloads and sheet.title in sheet_payloads}
             with ZipFile(staging) as source, ZipFile(path, "w") as target:
                 for entry in source.infolist():
-                    payload = source.read(entry)
+                    payload = archived[entry.filename] if entry.filename in archived else source.read(entry)
                     if entry.filename in members:
                         payload = _replace_numeric_values(payload, members[entry.filename])
                     target.writestr(entry, payload)

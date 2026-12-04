@@ -51,6 +51,27 @@ result = validate_revision_inputs("current.tsv", ["BOM_Sourcing_Split_ROOT_rev.A
 
 Platný `result.batch` obsahuje původní kořeny v pořadí sešitu, následující revize, výstupní názvy, seznam historických listů a ponechané historické výskyty s množstvím a dostupnou cenou jako `Decimal`. Při chybě zůstane `result.batch` prázdný a `result.issues` obsahuje důvod a dostupný kontext pro opravu vstupu. Volitelný `existing_output_names` přijímá názvy už existující v cílové složce. Podporované profily a omezení popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
 
+## BOM Revision a společný report z Pythonu
+
+```python
+from app.core.revision_export import export_bom_revision
+
+result = export_bom_revision(
+    "current.tsv",
+    ["BOM_Sourcing_Split_ROOT_rev.A00.xlsx"],
+    "sourcing.sqlite",
+    "output/revision-batch",
+)
+for issue in result.issues:
+    print(issue.code, issue.workbook, issue.sheet, issue.row, issue.reason)
+if result.report_path:
+    print(result.report_path)
+```
+
+Dávka bere jeden nový Oracle TSV, jeden nebo více předchozích Excelů a existující SQLite v2. Kořeny a revize přebírá z jednotlivých sešitů. Z jediného čtecího snímku sourcingu vzniknou oceněné kusovníky s novými revizními listy a společný `Revision_Report.xlsx`. Při chybě má výsledek jen strukturovanou diagnostiku. Varování o omezené zobrazitelné přesnosti Excelu jsou v `workbooks[*].precision_warnings` a `report_precision_warnings`.
+
+Rodič výstupní složky musí existovat a cílová složka dávky musí být nová. Zvolte privátní umístění s právy pro zapisující proces. Celá dávka se objeví najednou v cíli a případný další běh vyžaduje nový název složky. Windows používá atomické přejmenování adresáře, Linux vyžaduje podporu `renameat2(RENAME_NOREPLACE)` v knihovně C a souborovém systému. Podporovaný historický obsah a blokující případy uvádí [REVISION_SPEC.md](REVISION_SPEC.md).
+
 ## Společný export BOM Split + COST
 
 V adresáři projektu spusťte v PowerShellu následující příkaz s vlastními vstupy a kořeny. Kořeny jedné skupiny oddělte čárkou. Pro více skupin oddělte skupiny novým řádkem v hodnotě `--groups`.

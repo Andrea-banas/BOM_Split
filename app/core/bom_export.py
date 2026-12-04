@@ -163,7 +163,7 @@ def _split_headers(headers: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _append_row(
-    sheet: Worksheet, row_number: int, values: Iterable[str | Decimal], warnings: list[ExcelPrecisionWarning],
+    sheet: Worksheet, row_number: int, values: Iterable[str | Decimal | None], warnings: list[ExcelPrecisionWarning],
     numeric: ExcelNumericValues,
 ) -> None:
     for column, value in enumerate(values, start=1):
@@ -177,7 +177,7 @@ def _append_row(
                 warnings.append(ExcelPrecisionWarning(sheet.title, cell.coordinate, value))
             numeric.write(cell, stored)
             cell.number_format = number_format(stored)
-        else:
+        elif value is not None:
             if len(value) > 32767:
                 raise BomExportError(f"{sheet.title}!{cell.coordinate}: text je delší než kapacita buňky XLSX.")
             cell.value = value
@@ -261,6 +261,39 @@ def _save_workbook(
     return tuple(warnings)
 
 
+@dataclass(frozen=True)
+class PreparedBomGroup:
+    group: SelectedAssemblyGroup
+    split: BomSplitResult
+    aggregation: BomAggregationResult
+
+
+def prepare_bom_groups(
+    groups: Iterable[SelectedAssemblyGroup], records: tuple[SourcingRecord, ...], *,
+    summarize_sourcing_errors: bool = True,
+) -> tuple[PreparedBomGroup, ...]:
+    """Ověří sourcing celé dávky před splitem a agregací."""
+    checked: list[tuple[SelectedAssemblyGroup, SourcingLookupResult]] = []
+    failures: list[tuple[SelectedAssemblyGroup, SourcingValidationError]] = []
+    for group in groups:
+        _, sourcing, error = check_group_sourcing(group, records)
+        if error is not None and summarize_sourcing_errors:
+            failures.append((group, error))
+            continue
+        if sourcing is None:
+            assert error is not None
+            raise error
+        checked.append((group, sourcing))
+    if failures:
+        raise BomExportSourcingError(tuple(failures))
+
+    prepared = []
+    for group, sourcing in checked:
+        split = split_bom(group, sourcing)
+        prepared.append(PreparedBomGroup(group, split, aggregate_bom(split)))
+    return tuple(prepared)
+
+
 def export_bom_workbooks(
     tsv_path: str | Path,
     groups_text: str | tuple[AssemblyGroup, ...],
@@ -277,39 +310,30 @@ def export_bom_workbooks(
     records = tuple(sourcing_records)
     directory = Path(output_directory)
     names: set[str] = set()
-    checked: list[tuple[Path, SelectedAssemblyGroup, SourcingLookupResult]] = []
-    sourcing_failures: list[tuple[SelectedAssemblyGroup, SourcingValidationError]] = []
-    for group in groups:
-        name = assembly_group_output_name(group.group)
-        target = directory / name
-        if name.casefold() in names:
-            raise BomExportError(f"Kolize názvu výstupního souboru: {name}")
-        names.add(name.casefold())
-        if not overwrite and (target.exists() or target.is_symlink()):
-            raise FileExistsError(f"Výstupní soubor již existuje: {target}")
-        _, sourcing, error = check_group_sourcing(group, records)
-        if error is not None and summarize_sourcing_errors:
-            sourcing_failures.append((group, error))
-            continue
-        if sourcing is None:
-            assert error is not None
-            raise error
-        checked.append((target, group, sourcing))
+    targets: list[Path] = []
 
-    if sourcing_failures:
-        raise BomExportSourcingError(tuple(sourcing_failures))
+    def checked_targets() -> Iterable[SelectedAssemblyGroup]:
+        for group in groups:
+            name = assembly_group_output_name(group.group)
+            target = directory / name
+            if name.casefold() in names:
+                raise BomExportError(f"Kolize názvu výstupního souboru: {name}")
+            names.add(name.casefold())
+            if not overwrite and (target.exists() or target.is_symlink()):
+                raise FileExistsError(f"Výstupní soubor již existuje: {target}")
+            targets.append(target)
+            yield group
 
-    prepared: list[tuple[Path, SelectedAssemblyGroup, BomSplitResult, BomAggregationResult]] = []
-    for target, group, sourcing in checked:
-        split = split_bom(group, sourcing)
-        prepared.append((target, group, split, aggregate_bom(split)))
+    prepared = prepare_bom_groups(checked_targets(), records, summarize_sourcing_errors=summarize_sourcing_errors)
 
     directory.mkdir(parents=True, exist_ok=True)
     results: list[BomExportResult] = []
     with TemporaryDirectory(prefix=".bom-export-", dir=directory) as staging:
         # Nejdřív se zapíšou všechny sešity. Zveřejní se až jako hotové soubory.
-        for target, group, split, aggregation in prepared:
-            warnings = _save_workbook(Path(staging) / target.name, group, split, aggregation)
+        for target, prepared_group in zip(targets, prepared, strict=True):
+            warnings = _save_workbook(
+                Path(staging) / target.name, prepared_group.group, prepared_group.split, prepared_group.aggregation,
+            )
             results.append(BomExportResult(target, warnings))
         for result in results:
             source = Path(staging) / result.path.name
