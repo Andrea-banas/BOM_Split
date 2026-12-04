@@ -10,7 +10,8 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from app.core.bom_export import BomExportResult
-from scripts.export_bom_with_cost import _publish, main
+from app.core.combined_export import _publish
+from scripts.export_bom_with_cost import main
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHEETS = (

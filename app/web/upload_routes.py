@@ -2,15 +2,20 @@
 
 import sqlite3
 from contextlib import nullcontext
+from os import fstat
 from pathlib import Path
 from typing import Callable
 from uuid import UUID
+from zipfile import BadZipFile
 
 import click
-from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, send_file, url_for
+from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.core.bom_import import import_bom
+from app.core.cost_export import CostExportError
+from app.core.cost_lookup import UnitCostValidationError
 from app.core.database import ItemDatabase, ItemVersionConflict
 from app.core.item_normalization import normalize_item
 from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
@@ -22,11 +27,23 @@ from .sourcing_validation import (
     sourcing_database_is_writable,
 )
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
+from .workbook_exports import ZIP_NAME, ExportExpired, generate_export, published_workbooks
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_UPLOAD_ENDPOINTS = {"upload", "replace_upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation"}
+_UPLOAD_ENDPOINTS = {
+    "upload", "replace_upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation",
+    "export_results", "download_workbook", "download_zip",
+}
+
+
+def _price_error(error: UnitCostValidationError) -> str:
+    conflicts = [f"Conflicting Unit Cost for {entry.item}: {', '.join(str(price.price) for price in entry.candidates)}."
+                 for entry in error.conflicts]
+    invalid = [f"Invalid Unit Cost for {entry.item} at Oracle TSV row {entry.line_number}: {entry.value!r}."
+               for entry in error.invalid_prices]
+    return " ".join(conflicts + invalid)
 
 
 def _positive_int(key: str, default: int) -> int:
@@ -274,7 +291,7 @@ def register_upload_routes(
         inline = post and request.headers.get("X-BOM-Row-Save") == "1"
         if action == "repair" and not can_edit and not inline:
             abort(403)
-        error, status, continued = None, 200, False
+        error, status = None, 200
         read_only = False
         report = None
         outcome = ""
@@ -335,10 +352,25 @@ def register_upload_routes(
                             report = build_sourcing_report(bom, groups, database)
                             outcome, saved_key = "saved", saved.item_key
                     elif action == "continue":
-                        if report.problems:
-                            error, status = "Resolve all sourcing issues before continuing.", 409
+                        if inline:
+                            error, status = "Choose a valid sourcing action.", 400
+                        elif report.problems:
+                            error, status = "Resolve all sourcing issues before exporting.", 409
                         else:
-                            continued = True
+                            try:
+                                batch = generate_export(directory, draft, report, receipt.expires_at)
+                            except UnitCostValidationError as failure:
+                                error, status = _price_error(failure), 422
+                            except CostExportError:
+                                error, status = "The workbooks could not be priced. Check the Unit Cost values, currency and price units in the Oracle TSV.", 422
+                            except ExportExpired:
+                                return page(error="This upload expired before the export completed. Upload the TSV again.", status=410)
+                            except (OSError, ValueError, ArithmeticError, BadZipFile, InvalidFileException,
+                                    IllegalCharacterError, SyntaxError, KeyError):
+                                current_app.logger.warning("BOM Split could not generate the workbook batch.")
+                                error, status = "The export failed. No workbooks were published. Try again or contact your administrator.", 503
+                            else:
+                                return redirect(url_for(".export_results", upload_id=upload_id, batch=batch), code=303)
                     elif post:
                         error, status = "Choose a valid sourcing action.", 400
         except UploadBusy as failure:
@@ -356,8 +388,52 @@ def register_upload_routes(
             csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
             resolved=resolved, saved_key=saved_key,
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING),
-            error=error, continued=continued,
+            error=error,
         ), status, {"X-BOM-Sourcing-Response": outcome} if outcome else {}
+
+    @blueprint.get("/new/upload/<uuid:upload_id>/export/<batch>")
+    @blueprint.get("/new/upload/<uuid:upload_id>/export/<batch>/download/<int:number>", endpoint="download_workbook")
+    @blueprint.get("/new/upload/<uuid:upload_id>/export/<batch>/download-all", endpoint="download_zip")
+    def export_results(upload_id: UUID, batch: str, number: int | None = None) -> Response | tuple[str, int]:
+        endpoint = (request.endpoint or "").rpartition(".")[2]
+        try:
+            with _store().open_upload(current_actor(), upload_id) as opened:
+                if opened is None:
+                    abort(404)
+                directory, _ = opened
+                draft = GroupDraft.read(directory)
+                files = published_workbooks(directory, draft, batch)
+                if not files:
+                    abort(404)
+                if endpoint == "export_results":
+                    return render_template(
+                        "bom_split/export.html",
+                        parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+                        upload_id=upload_id, batch=batch, workbooks=tuple(zip(draft.groups, files, strict=True)),
+                    ), 200
+                if endpoint == "download_zip":
+                    if len(files) < 2:
+                        abort(404)
+                    path, mimetype = files[0].with_name(ZIP_NAME), "application/zip"
+                else:
+                    if number is None or not 1 <= number <= len(files):
+                        abort(404)
+                    path = files[number - 1]
+                    mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                # Otevřený deskriptor drží soubor po uvolnění zámku i během přenosu.
+                stream = path.open("rb")
+                try:
+                    size = fstat(stream.fileno()).st_size
+                    response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
+                    response.content_length = size
+                    return response
+                except BaseException:
+                    stream.close()
+                    raise
+        except UploadBusy as failure:
+            return page(error=str(failure), status=409)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            return page(error="The export is unavailable. Contact your administrator.", status=503)
 
     @blueprint.cli.command("cleanup-uploads")
     def cleanup_uploads() -> None:

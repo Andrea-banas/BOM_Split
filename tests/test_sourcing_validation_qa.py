@@ -2,6 +2,8 @@ import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import copy
+from io import BytesIO
 from threading import Barrier
 from uuid import UUID
 
@@ -104,8 +106,11 @@ def test_complex_web_diagnostics_match_export_and_cli(qa_workflow, tmp_path, cap
     assert counts(client.get(url, headers=OWNER).text) == {
         "Checked items": "13", "Valid": "13", "Missing": "0", "Invalid sourcing": "0",
     }
-    assert submit(client, url, "continue", group_version="4").status_code == 200
-    assert not list(tmp_path.rglob("*.xlsx"))
+    export = submit(client, url, "continue", group_version="4")
+    assert export.status_code == 303
+    page = client.get(export.location, headers=OWNER)
+    assert page.status_code == 200 and '<main id="portal-shell">' in page.text
+    assert "3 Excel workbooks created" in page.text
     assert {record.sourcing for record in db.read_sourcing_records()} == ALLOWED_SOURCING
 
     snapshot = db.path.read_bytes()
@@ -114,6 +119,29 @@ def test_complex_web_diagnostics_match_export_and_cli(qa_workflow, tmp_path, cap
     assert len(list(output.glob("*.xlsx"))) == 3
     assert "Vytvořeno:" in capsys.readouterr().out
     assert db.path.read_bytes() == snapshot
+    for index, root in enumerate(ROOTS, start=1):
+        response = client.get(f"{export.location}/download/{index}", headers=OWNER, buffered=True)
+        assert response.status_code == 200
+        cli_file = output / f"BOM_Sourcing_Split_{root}_rev.A00.xlsx"
+        with closing(load_workbook(BytesIO(response.data))) as web, closing(load_workbook(cli_file)) as cli:
+            assert tuple(web.sheetnames) == tuple(cli.sheetnames) == (
+                "Buy America", "Assembly in America", "Noble part", "Buy Secheron USA",
+                "Assemble + Buy Secheron", "Sourcing", "BOMs", "BOMs_Split",
+            )
+            for name in web.sheetnames:
+                left, right = web[name], cli[name]
+                assert (left.dimensions, left.freeze_panes, left.auto_filter.ref) == (
+                    right.dimensions, right.freeze_panes, right.auto_filter.ref,
+                )
+                assert {key: col.width for key, col in left.column_dimensions.items()} == {
+                    key: col.width for key, col in right.column_dimensions.items()
+                }
+                for left_row, right_row in zip(left.rows, right.rows, strict=True):
+                    for a, b in zip(left_row, right_row, strict=True):
+                        assert (a.value, a.data_type, a.number_format) == (b.value, b.data_type, b.number_format)
+                        assert all(copy(getattr(a, style)) == copy(getattr(b, style)) for style in (
+                            "font", "fill", "border", "alignment",
+                        ))
     first = output / "BOM_Sourcing_Split_00001_rev.A00.xlsx"
     with closing(load_workbook(first)) as workbook:
         sourcing = workbook["Sourcing"]

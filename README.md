@@ -33,7 +33,9 @@ Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a 
 
 Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Continue to validation** ověří a uloží neprázdné skupiny a rovnou otevře validaci sourcingu.
 
-Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel ukládá změny po řádcích. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Po potvrzené bezchybné validaci se tabulka a filtry skryjí a zobrazí se **Validation passed**. Pokud zbývá konflikt nebo nepotvrzený zápis, tabulka ponechá rozepsané hodnoty k vyřešení. Excel se zatím vytváří přes CLI. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
+Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel ukládá změny po řádcích. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Po potvrzené bezchybné validaci se tabulka a filtry skryjí a zobrazí se **Validation passed**. Pokud zbývá konflikt nebo nepotvrzený zápis, tabulka ponechá rozepsané hodnoty k vyřešení. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
+
+**Continue** spustí export. Web znovu ověří sourcing a vytvoří jeden sešit `BOM_Sourcing_Split_<roots>_rev.A00.xlsx` pro každou potvrzenou skupinu. Ceny bere z nahraného Oracle TSV. Na stránce **Export completed** stáhnete jednotlivé sešity nebo při více skupinách společný ZIP. Odkazy platí do expirace uploadu, jeho výměny nebo změny skupin. Pokud export jedné skupiny selže, aplikace nezpřístupní žádný nový sešit z dávky.
 
 ## Společný export BOM Split + COST
 
