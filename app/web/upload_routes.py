@@ -1,7 +1,7 @@
 """Krok Upload v portálu a správa životnosti uložených souborů."""
 
 import sqlite3
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from os import fstat
 from pathlib import Path
 from typing import Callable
@@ -13,13 +13,13 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from app.core.bom_import import import_bom
-from app.core.cost_export import CostExportError
-from app.core.cost_lookup import UnitCostValidationError
-from app.core.database import ItemDatabase, ItemVersionConflict
-from app.core.item_normalization import normalize_item
-from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
-from app.core.sourcing_lookup import ALLOWED_SOURCING
+from ..core.bom_import import import_bom
+from ..core.cost_export import CostExportError
+from ..core.cost_lookup import UnitCostValidationError
+from ..core.database import ItemDatabase, ItemVersionConflict
+from ..core.item_normalization import normalize_item
+from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
+from ..core.sourcing_lookup import ALLOWED_SOURCING
 
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
@@ -63,7 +63,7 @@ def _store() -> UploadStore:
     protected = [_PROJECT_ROOT, Path(deployment).resolve()]
     if current_app.static_folder:
         protected.append(Path(current_app.static_folder).resolve())
-    if any(directory.is_relative_to(path) for path in protected):
+    if any(directory.is_relative_to(path) or path.is_relative_to(directory) for path in protected):
         raise UploadError("Upload storage must be outside the deployment and static directories.")
     if not directory.is_dir():
         raise UploadError("Private upload storage is unavailable. Contact your administrator.")
@@ -371,7 +371,8 @@ def register_upload_routes(
     def export_results(upload_id: UUID, batch: str, number: int | None = None) -> Response | tuple[str, int]:
         endpoint = (request.endpoint or "").rpartition(".")[2]
         try:
-            with _store().open_upload(current_actor(), upload_id) as opened:
+            with ExitStack() as lease:
+                opened = lease.enter_context(_store().open_upload(current_actor(), upload_id))
                 if opened is None:
                     abort(404)
                 directory, _ = opened
@@ -394,16 +395,14 @@ def register_upload_routes(
                         abort(404)
                     path = files[number - 1]
                     mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                # Otevřený deskriptor drží soubor po uvolnění zámku i během přenosu.
-                stream = path.open("rb")
-                try:
-                    size = fstat(stream.fileno()).st_size
-                    response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
-                    response.content_length = size
-                    return response
-                except BaseException:
-                    stream.close()
-                    raise
+                stream = lease.enter_context(path.open("rb"))
+                size = fstat(stream.fileno()).st_size
+                response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
+                response.content_length = size
+                # WSGI zavře soubor i zámek po dokončení nebo přerušení streamu. Úklid mezitím nepoběží.
+                response.direct_passthrough = False
+                response.call_on_close(lease.pop_all().close)
+                return response
         except UploadBusy as failure:
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):

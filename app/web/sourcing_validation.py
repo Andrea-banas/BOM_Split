@@ -4,11 +4,11 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.core.bom_export import BomExportSourcingError, SourcingItemDiagnostic, SourcingOccurrence, check_group_sourcing
-from app.core.bom_import import BomImport
-from app.core.bom_selection import AssemblyGroup, select_assembly_groups
-from app.core.database import ItemDatabase, StoredItem
-from app.core.sourcing_editor import SourcingEditor
+from ..core.bom_export import BomExportSourcingError, SourcingItemDiagnostic, SourcingOccurrence, check_group_sourcing
+from ..core.bom_import import BomImport
+from ..core.bom_selection import AssemblyGroup, select_assembly_groups
+from ..core.database import ItemDatabase, StoredItem
+from ..core.sourcing_editor import SourcingEditor
 
 
 class SourcingStateConflict(ValueError):

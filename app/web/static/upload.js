@@ -1,4 +1,4 @@
-for (const form of document.querySelectorAll("[data-bom-upload]")) {
+for (const form of document.querySelectorAll(".bom-split [data-bom-upload]")) {
   const input = form.elements.oracle_tsv;
   const zone = form.querySelector("[data-drop-zone]");
   const summary = form.querySelector("[data-file-summary]");

@@ -3,7 +3,7 @@
 {% block head %}
   {{ super() }}
   <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
-  <script src="{{ url_for('.static', filename='sourcing_validation.js') }}" defer></script>
+  <script type="module" src="{{ url_for('.static', filename='sourcing_validation.js') }}"></script>
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

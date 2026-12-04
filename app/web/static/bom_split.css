@@ -151,6 +151,12 @@
   }
 }
 
+@container bom-split-layout (min-width: 42rem) {
+  .bom-split .bom-split__cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .bom-split .bom-split__audit {
   border-block-start: 1px solid var(--bom-split-border, var(--_bom-border));
   margin-block-start: 0.65rem;

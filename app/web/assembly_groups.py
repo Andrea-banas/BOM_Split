@@ -5,10 +5,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Sequence
 
-from app.core.bom_export import BomExportError, assembly_group_output_name
-from app.core.bom_import import BomImport
-from app.core.bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
-from app.core.item_normalization import normalize_item
+from ..core.bom_export import BomExportError, assembly_group_output_name
+from ..core.bom_import import BomImport
+from ..core.bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
+from ..core.item_normalization import normalize_item
 
 
 class GroupEditError(ValueError):

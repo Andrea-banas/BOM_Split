@@ -1,4 +1,4 @@
-const board = document.querySelector("[data-assembly-board]");
+const board = document.querySelector(".bom-split [data-assembly-board]");
 if (board) {
   const assemblySearch = board.querySelector("[data-assembly-search]");
   const rows = [...board.querySelectorAll("[data-assembly-row]")];

@@ -7,10 +7,10 @@ from typing import Callable
 
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
-from app.core.database import ITEM_SORT_COLUMNS, ItemAuditEntry, ItemData, ItemDatabase, ItemVersionConflict
-from app.core.item_normalization import normalize_item
-from app.core.sourcing_editor import DuplicateSourcingItemError, SourcingEditor, SourcingEditValidationError
-from app.core.sourcing_lookup import ALLOWED_SOURCING
+from ..core.database import ITEM_SORT_COLUMNS, ItemAuditEntry, ItemData, ItemDatabase, ItemVersionConflict
+from ..core.item_normalization import normalize_item
+from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditor, SourcingEditValidationError
+from ..core.sourcing_lookup import ALLOWED_SOURCING
 
 from .sourcing_validation import sourcing_database_is_writable
 

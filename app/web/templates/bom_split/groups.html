@@ -3,7 +3,7 @@
 {% block head %}
   {{ super() }}
   <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
-  <script src="{{ url_for('.static', filename='groups.js') }}" defer></script>
+  <script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -33,7 +33,8 @@
         <li>Upload</li><li aria-current="step">Groups</li><li>Validation</li><li>Export</li>
       </ol>
       <div class="bom-split__card-top">
-        <p>{{ receipt.filename }} · {{ receipt.total_rows }} BOM rows · {{ receipt.roots | length }} root assemblies</p>
+        {% set root_count = receipt.roots | length %}
+        <p>{{ receipt.filename }} · {{ receipt.total_rows }} BOM {{ 'row' if receipt.total_rows == 1 else 'rows' }} · {{ root_count }} {{ 'root assembly' if root_count == 1 else 'root assemblies' }}</p>
         <a class="bom-split__action" href="{{ url_for('.replace_upload', upload_id=upload_id) }}">Change file</a>
       </div>
     </header>

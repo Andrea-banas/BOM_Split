@@ -1,4 +1,4 @@
-const validation = document.querySelector("[data-sourcing-validation]");
+const validation = document.querySelector(".bom-split [data-sourcing-validation]");
 const issues = validation?.querySelector("[data-sourcing-issues]");
 const toolbar = validation?.querySelector("[data-sourcing-toolbar]");
 const continueButton = toolbar?.querySelector("button");

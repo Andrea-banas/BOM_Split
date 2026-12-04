@@ -19,9 +19,9 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-from app.core.bom_import import BomImportError, import_bom
-from app.core.cost_lookup import UnitCostLookupError, find_unit_cost_column
-from app.core.item_normalization import normalize_item
+from ..core.bom_import import BomImportError, import_bom
+from ..core.cost_lookup import UnitCostLookupError, find_unit_cost_column
+from ..core.item_normalization import normalize_item
 
 
 class UploadError(ValueError):
