@@ -1,6 +1,6 @@
 # Integrace modulu BOM Split do Flask portálu
 
-BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision** a **Sourcing Database**. **New BOM Split** otevírá nahrávání Oracle TSV a **Sourcing Database** otevírá katalog a audit. **BOM Revision** má stav **Not available yet** a čeká na novou specifikaci.
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision** a **Sourcing Database**. **New BOM Split** otevírá nahrávání Oracle TSV a **Sourcing Database** otevírá katalog a audit. **BOM Revision** má stav **Not available yet**. Plánované chování popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
 
 ## Instalace a místní náhled
 
@@ -171,20 +171,3 @@ python -m flask --app portal_simulation:create_browser_app run --host 127.0.0.1 
 ```
 
 Simulace je dostupná na `http://127.0.0.1:5002/tps/tools/oracle-bom/`. Pro ruční práci poskytuje syntetickou identitu s právem editace pouze na loopbacku.
-
-## Potvrzená pravidla budoucích revizí BOM
-
-- Vstupem je právě jeden nový Oracle TSV a jeden nebo více předchozích sešitů BOM Split XLSX. Počet sešitů v dávce není pevně stanoven.
-- Každý vstupní XLSX se zpracuje samostatně proti stejnému TSV. Kořenové sestavy se automaticky převezmou z příslušného vstupního sešitu.
-- Pro každý vstupní XLSX vznikne nový BOM Split včetně COST. Revize v názvu každého výstupu se zvýší o jednu oproti jeho vlastnímu vstupu. Původní soubory se nepřepisují.
-- Každý výstupní sešit zachová všechny revizní listy ze svého vstupu a přidá vlastní list `Revision_Axx` s jedinou anglickou tabulkou.
-- Tabulka porovnává výhradně výsledné listy `Sourcing` příslušného předchozího a nového exportu. Uvádí pouze `ADD` pro novou položku, `DISABLE` pro odstraněnou položku a `CHANGE` pro změnu celkového množství ve výsledném Splitu. Nezměněné položky ani změny odstraněných podstromů se v tabulce nezobrazují.
-- Ceny se aktualizují v rámci COST. Cenové změny nedostávají samostatný záznam v revizní tabulce.
-
-### Revision Report Generator
-
-- Report vychází ze skutečných změn výsledného Splitu. Uživatel nastaví **Destination** na **Prague**, **USA** nebo **Both**, vybere jednu, více nebo všechny skupiny sestav a může filtrovat akce **ADD**, **DISABLE** a **CHANGE**. Náhled se automaticky aktualizuje podle výběru. Přesné přiřazení sourcingových kategorií k lokalitám bude ještě potvrzeno.
-- Report začíná anglickým úvodem e-mailu. Každá skupina má vlastní nadpis s čísly kořenových sestav, čísla původní a nové revize a samostatnou tabulku se sloupci **Action**, **Item**, **Description** a **Qty**.
-- **ADD** je zeleně a uvádí nové množství. **DISABLE** je červeně a buňka **Qty** zůstává prázdná. **CHANGE** je žlutě a uvádí pouze nové množství ve formátu `→ 15`.
-- **Copy report** zkopíruje formátovaný HTML report s tabulkami pro vložení do Outlooku. K dispozici bude také záložní textová varianta.
-- Report neobsahuje ceny. Filtry ovlivňují pouze náhled a kopírovaný report. Obsah výsledných Excelů zůstává stejný.

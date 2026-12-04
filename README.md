@@ -22,7 +22,7 @@ Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 .\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
 ```
 
-Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** čeká na novou specifikaci. Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
+Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** je zatím neaktivní. Požadavky na plánované zpracování popisuje [REVISION_SPEC.md](REVISION_SPEC.md). Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
 
 ```powershell
 $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'

@@ -1,0 +1,100 @@
+# BOM Revision – technická specifikace 4.01
+
+Tento dokument nahrazuje předchozí specifikaci revizí. Zahrnuje rozhodnutí potvrzená zadáním 4.02. Zbývající technické otázky jsou uvedeny samostatně. Etapa 4.02 pokrývá načtení a validaci vstupů.
+
+## Potvrzené požadavky
+
+**Vstup dávky.** Právě jeden aktuální Oracle TSV, jeden nebo více existujících sešitů `BOM_Sourcing_Split` a existující sourcing SQLite v2. Každý sešit obsahuje jednu nebo více kořenových sestav. Kořeny se převezmou automaticky z příslušného sešitu. Pro všechny vstupy platí tentýž nový TSV.
+
+**Výstup dávky.** Pro každý vstup vznikne aktualizovaný `BOM_Sourcing_Split` se zvýšenou vlastní revizí. Dávka má jeden společný `Revision_Report.xlsx`. Tři vstupy tedy dávají tři oceněné kusovníky a jeden společný report. Při chybě kteréhokoliv vstupu se celá dávka zastaví a nezveřejní se žádný dílčí výsledek. Původní sešity a TSV se nepřepisují.
+
+**Revize souboru.** Zachová se základ původního názvu i písmeno revize. Zvýší se pouze dvoumístná číselná část revizní přípony. Příklady jsou `A00 → A01`, `A01 → A02`, `C00 → C01`, `C09 → C10` a `A98 → A99`. Vstup s revizí `99` se odmítne a písmeno se automaticky nemění. Kolize plánovaných výstupů zastaví celou dávku.
+
+**Podklad porovnání.** Porovnávají se pouze položky ponechané po existujících pravidlech BOM Split. Každý kořen se vyhodnocuje samostatně v rámci svého vstupního sešitu. Stejný Item ve dvou sestavách tvoří dvě nezávislá porovnání. Stejné výsledné množství za celý sešit může stále znamenat změnu v jednotlivých sestavách.
+
+**Akce a Oracle Revision.** `Add` označuje novou položku, `Disable` odstraněnou položku a `Change` změnu množství existující položky. Cenová změna ani samotná změna Description, Type, Sourcing nebo Material type revizní událost nevytváří. Pokud se u položky zachované na obou stranách změnila Oracle Revision, patří do obou reportů. Při shodném množství zůstává Action prázdné, při změně množství je `Change`. Do `Revision` se v těchto případech zapisuje nová Oracle hodnota a text buňky je červený a tučný. `Add` nemá starou revizi k porovnání. `Disable` používá dostupné původní údaje. Revize souboru, například `C01`, je od Oracle Revision položky oddělená hodnota.
+
+**Příklad oddělení sestav.** Syntetický `DEMO-0001` v `ROOT-01` se změní z 2 na 3 a dostane `Change`. V `ROOT-02` stejný Item zmizí a dostane `Disable` s novým množstvím 0. Obě události musí zůstat samostatnými řádky v detailu i společném reportu.
+
+**Nový BOM Split + COST.** Osm základních listů vznikne z aktuálního TSV a aktuálního sourcingu stávajícím jádrem, včetně hierarchie, normalizace, filtrování, agregace, kategorií, vzhledu a vzorců. Ceny pocházejí z nového TSV. Nulová cena je platná, chybějící cena zůstává prázdná a konfliktní ceny se odmítnou existující validací. `Total cost` odpovídá aktuální `Unit cost` a souhrnnému `Total`. Starší sešit bez COST nesmí být odmítnut pouze kvůli absenci cenových sloupců.
+
+## Přesný formát výstupů
+
+Oba reporty mají anglická záhlaví. AutoFilter pokrývá všechny sloupce reportu, první řádek je zamražený a šířky jsou čitelné. `Item` a `Assembly` jsou text včetně počátečních nul. Známá množství a ceny jsou numerické buňky. `Add` má zelený text, `Disable` červený a `Change` tmavě oranžový. Pozadí buňky Action odpovídá zbytku řádku. Změněná Oracle Revision má červený tučný text při stejném pozadí jako ostatní buňky řádku.
+
+### Aktualizovaný BOM_Sourcing_Split
+
+Osm základních listů zůstává v pořadí `Buy America`, `Assembly in America`, `Noble part`, `Buy Secheron USA`, `Assemble + Buy Secheron`, `Sourcing`, `BOMs`, `BOMs_Split`. Všechny dřívější revizní listy se zachovají se svými názvy, obsahem, formátováním a vzorci. Přidá se jeden detailní list `Revision_<nová revize>`, například `Revision_C01`. Záhlaví obsahuje přesně těchto 13 sloupců:
+
+```text
+Assembly | Sourcing | Action | Item | Description | Revision | Type | Item Seq | Quantity | Extended Quantity | Unit Cost | Old Qty | New Qty
+```
+
+I při nulovém počtu událostí se revize zvýší, základní listy a ceny se aktualizují a nový detailní list obsahuje text `No changes detected`.
+
+### Společný Revision Report
+
+`Revision_Report.xlsx` obsahuje jediný list `Revision Report` s událostmi všech vstupních sešitů. Záhlaví obsahuje přesně těchto osm sloupců:
+
+```text
+Assembly | Sourcing | Action | Item | Description | Revision | Old Qty | New Qty
+```
+
+Při nulovém počtu změn vznikne společný list se záhlavím a filtrem. Detail i souhrn se generují ze stejných událostí.
+
+## Co poskytuje současné jádro
+
+- `app/core/bom_import.py` zachovává fyzická data TSV a pořadí. `BomRow` poskytuje `Level` z A, `Item` z B, `Quantity` z O a `Extended Quantity` z R jako `Decimal`. `Revision` a `Item Seq` jsou případná pole v původních hodnotách, které přesné názvy a pozice musí potvrdit profil vstupu.
+- `app/core/bom_selection.py` odvozuje rozsahy kořenů z `Level = 1`, ukončuje je při `Level <= 1` a odmítá chybějící nebo duplicitní normalizované kořeny. `app/core/bom_split.py` zachovává u ponechaných výskytů původní čísla řádků. To umožní na nové straně přiřadit výskyt ke kořeni pomocí původního rozsahu i v případě, že kořenový řádek filtrem neprošel.
+- `app/core/bom_export.py` zapisuje do `BOMs` původní vybrané řádky a do `BOMs_Split` ponechané řádky v pořadí zdroje, s normalizovaným Item a numerickými hodnotami O a R. Číslo zdrojového řádku se do XLSX samostatně neukládá. `BOMs_Split` také nemusí obsahovat všechny původní kořenové řádky.
+- `app/core/bom_aggregation.py` agreguje list `Sourcing` po klíči `(Item, Description, Type)` za celou skupinu sešitu. `Sourcing` může poskytnout historickou kategorii a cenu, pokud je shoda přesná a jednoznačná. Příslušnost ke kořeni z něj nelze spolehlivě zjistit. Identita revizní události se použije pouze při revizním porovnání.
+- `app/core/combined_export.py` kombinuje `export_bom_workbooks()` a `export_cost_workbook()` a publikuje oceněnou dávku bez přepsání existujících souborů. `app/core/excel_numeric_xml.py` chrání přesný zápis numerických konstant. Pro revize je třeba doplnit orchestrace a zachování historie kolem stejných výpočtů.
+
+## Datový model a návrh architektury
+
+Názvy jsou pracovní návrh typovaných datových struktur, bez požadavku na změnu databázového schématu.
+
+- `RevisionBatch` drží jeden validovaný import Oracle, čtecí snímek sourcingu SQLite v2 a uspořádaný seznam vstupních sešitů. `PreviousWorkbook` identifikuje konkrétní vstup v dávce a drží `FileRevision(letter, number)`, kořeny v původním pořadí, profil historického formátu a seznam historických listů. Číselná část `FileRevision` má rozsah 0–99 a na výstupu se formátuje na dvě číslice.
+- `AssemblySnapshot` představuje jednu stranu porovnání v konkrétním sešitu a u konkrétního kořene. Obsahuje ponechané `ItemOccurrence` s původním a normalizovaným Item, zdrojovým řádkem, cestou předků, Oracle Revision, Item Seq, O a R jako `Decimal` a dostupnými metadaty. Chybějící hodnota je odlišná od nuly i od nepotvrzeného přiřazení.
+- `RevisionEvent` obsahuje identifikaci vstupního sešitu pro diagnostiku, kořen, Item, starý a nový stav, případnou akci, příznak změny Oracle Revision a zdrojové výskyty. `RevisionIssue` uchovává sešit, list a řádky, sestavu, důvod a závažnost. `WorkbookRevisionResult` váže přijaté události a případné chyby k jednomu vstupu. Identifikátory a diagnostika nejsou dalšími sloupci reportu.
+
+Navržené zpracování:
+
+1. Validátor předem ověří strukturu, názvy, limit revizí, kořeny, výstupní kolize a podporovaný profil každého XLSX. Vstupy otevře jen pro čtení, s omezením velikosti rozbaleného sešitu a počtu čtených buněk podle provozní konfigurace. Výpočet revizí nevyhodnocuje vzorce a nepřipojuje externí zdroje sešitu. Soukromá pracovní složka oddělí vstupy, mezisoubory a hotové výstupy.
+2. Na staré straně se kořeny a původní hierarchie přečtou z `BOMs`. Řádky `BOMs_Split` se přiřadí k řádkům původního listu v pořadí. Porovnání zohlední převod Item, číselné O a R, přejmenování prázdných a duplicitních záhlaví a přesnost XLSX. Při více přípustných přiřazeních vznikne blokující diagnostika s kandidátními řádky. Starý `BOMs` se znovu nefiltruje současným sourcingem.
+3. Na nové straně se jednou načte aktuální TSV a konzistentní snímek SQLite v2. Pro každý sešit existující jádro vybere jeho kořeny, aplikuje filtry a sourcing a vytvoří aktuální BOM Split + COST. Ponechané výskyty převzaté z jádra se přiřadí podle původních rozsahů kořenů. Výpočet reportu nepoužívá hodnotu Excel vzorce ani nepřepočítává cenová pravidla.
+4. Porovnávací služba pracuje s typovanými snímky a vrátí události a diagnostiku. Dva zapisovače XLSX převezmou stejnou sadu událostí a uplatní přesné hlavičky, pravidla pro formáty a archivaci historie. Pracuje se s `Decimal`, bez převodu přes binární `float` při rozhodování o změně. Podporovaný historický XLSX může poskytovat pouze dříve uloženou přesnost. Pokud lze z jednoznačně přiřazeného `BOMs` použít původní desetinný text R, má pro porovnání přednost. Rozdíl způsobený pouze dřívějším zaokrouhlením nelze bez potvrzené politiky automaticky označit jako změnu.
+5. Publikace zpřístupní až ověřené sešity a společný report. Zdrojové sešity, TSV ani SQLite se při exportu nemění. Pozdější Flask integrace převezme soukromé úložiště, oprávnění, ochranu CSRF a úklid z New BOM Split.
+
+## Potvrzená pravidla identity a reportování
+
+- Klíč porovnání je (vstupní sešit, normalizovaná Assembly, normalizovaný Item). Extended Quantity z fyzického R se sčítá samostatně za každý takový klíč. Přítomnost položky se určuje podle skutečných ponechaných výskytů a zahrnuje i nulové množství.
+- Přesun uvnitř jedné Assembly při shodném součtu a shodné Oracle Revision nevytváří revizní událost. Při přesunu do jiného kořene vznikne Disable pro původní kořen a Add pro nový. Výsledky různých kořenů i výsledky stejné Assembly z různých vstupních sešitů zůstávají samostatné v obou reportech.
+- Add má Old Qty = 0 a Disable má New Qty = 0. Při více rozdílných hodnotách Item Seq, Quantity, Description nebo Type zůstane příslušná buňka prázdná. Chybějící historická cena zůstane prázdná, dostupná nulová cena zůstane nulou.
+- Nejednoznačné párování a nejednoznačná Oracle Revision blokují dávku. Pokud mají všechny ponechané výskyty dané položky na každé straně jednoznačnou Oracle Revision, porovnají se tyto dvě hodnoty. Přechody z prázdné hodnoty na vyplněnou i opačným směrem jsou změna Oracle Revision.
+- Chybějící nebo duplicitní kořen v novém TSV je chyba vstupu, nikoli hromadné odebrání položek sestavy. Kontrola musí oddělit skutečně prázdnou revizi existující buňky od chybějícího sloupce nebo nedoloženého profilu sešitu.
+- Historické revizní listy se zachovají s hodnotami, formátováním a vzorci. Případy bez prokazatelně bezpečného zachování historického významu, například vzorec odkazující na přepisovaný list Sourcing, se označí jako nevyřešené. Ztrátový převod se neprovede.
+
+## Zbývající technické otázky
+
+- Podpora dalších historických aliasů či rozložení se přidá až po doložení jejich struktury. Starší sešit bez COST musí splnit povinný profil, sešit bez identifikovatelného sloupce Oracle Revision zatím není podporovaný.
+- Způsob zápisu detailního Extended Quantity u více ponechaných výskytů a pořadí výsledných událostí se ověří v etapě porovnání a reportování. Doporučené pořadí je vstup, Assembly a první výskyt Item. Žádné automatické toleranční zaokrouhlení není schválené.
+- Přenos formátů a vzorců mezi sešity musí být ověřen v etapě 4.04. Samotné zachování textu vzorce ještě nezaručuje stejný výsledek po aktualizaci základních listů.
+
+## Testovací scénáře
+
+- Jeden vstup i dávka tří sešitů, nezávisle `A00 → A01`, `C00 → C01`, `C09 → C10`. Ověřit hranici 98 a 99 a odmítnutí celé dávky při chybě jediného sešitu.
+- Více kořenů v sešitu, stejný Item ve více kořenech, stejný kořen ve více vstupních sešitech. Ověřit samostatné řádky i při nulové změně součtu za celý sešit. Pokrýt chybějící a nejednoznačný kořen, nejednoznačné přiřazení starého výskytu a kolizi souboru nebo listu.
+- `Add`, `Disable`, `Change`, nulové množství přítomné položky a různé desetinné hodnoty. Samostatná změna Oracle Revision, současná změna Oracle Revision a množství, více revizí při shodných i různých Item Seq, přesun a změna pořadí výskytů. Ověřit blokování při nejednoznačné revizi a změnu mezi prázdnou a vyplněnou revizí.
+- Změna pouze ceny, Description, Type, sourcingu nebo materiálového typu nevytvoří událost. Starší sešit bez COST, nulová a chybějící cena, konfliktní cena a neplatný sourcing. Ověřit shodu osmilistového výsledku s výstupem stávajícího BOM Split + COST pro stejný TSV, sestavy a snímek sourcingu.
+- Přesné názvy a pořadí sloupců, počet listů a událostí, anglické akce, styl textu Action a Revision, neměnné pozadí, filter a freeze. Testovat počáteční nuly, numerické typy a vzorce v XLSX. Revize bez změn má nový detailní list s `No changes detected` a společný list se záhlavím a filtrem.
+- Historie s více listy včetně formátů, vzorců, číselných konstant a odkazů na další listy. Zkontrolovat neměnnost vstupních souborů a SQLite, odmítnutí nebezpečného názvu a chování při selhání publikace a opakovaném spuštění. Testy používají pouze syntetická data.
+
+## Navržené etapy 4.02–4.07
+
+1. **4.02 – Čtení historie a validace vstupů.** Schválené profily sešitů, revizní přípona, kořeny, zpětné přiřazení výskytů a diagnostika nejednoznačnosti.
+2. **4.03 – Porovnání po kořenech.** Typované staré a nové snímky, schválená identita, množství, Oracle Revision a testy mezních případů.
+3. **4.04 – Aktualizovaný sešit.** Opětovné použití BOM Split + COST, zachování předchozích revizních listů a nový detailní list se schválenými formáty.
+4. **4.05 – Společný report a dávka.** Projekce událostí, výstup `Revision_Report.xlsx`, kolize a bezpečná publikace podle schválené politiky.
+5. **4.06 – Zapojení do Flask portálu.** Nahrání TSV a XLSX, přehled automaticky rozpoznaných kořenů, diagnostika a stahování výsledků s existujícími adaptéry zabezpečení.
+6. **4.07 – Integrační kontrola.** Regrese New BOM Split, kompatibilita schválených XLSX profilů, obě cesty reportování a portálový provoz na syntetických datech.
