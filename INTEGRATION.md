@@ -1,6 +1,6 @@
 # Integrace modulu BOM Split do Flask portálu
 
-BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision** a **Sourcing Database**. **New BOM Split** otevírá nahrávání Oracle TSV a **Sourcing Database** otevírá katalog a audit. **BOM Revision** má stav **Not available yet**. Plánované chování popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
+BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikace. Úvodní stránka obsahuje karty **New BOM Split**, **BOM Revision** a **Sourcing Database**. **New BOM Split** otevírá nahrávání Oracle TSV a **Sourcing Database** otevírá katalog a audit. **BOM Revision** přijímá aktuální Oracle TSV a předchozí sešity a nabídne oceněné revize a společný report. Chování popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
 
 ## Instalace a místní náhled
 
@@ -43,6 +43,10 @@ portal_app.config.update(
     BOM_SPLIT_UPLOAD_DIR=r"D:\ExampleData\BOMSplit\uploads",
     BOM_SPLIT_UPLOAD_MAX_BYTES=25 * 1024 * 1024,
     BOM_SPLIT_UPLOAD_TTL_SECONDS=3600,
+    BOM_SPLIT_REVISION_MAX_WORKBOOKS=12,
+    BOM_SPLIT_REVISION_MAX_BYTES=192 * 1024 * 1024,
+    BOM_SPLIT_REVISION_XLSX_MAX_BYTES=64 * 1024 * 1024,
+    BOM_SPLIT_REVISION_UNPACKED_MAX_BYTES=512 * 1024 * 1024,
     BOM_SPLIT_DEPLOYMENT_ROOT=r"D:\ExamplePortal\releases",
     BOM_SPLIT_BASE_TEMPLATE="portal/example_shell.html",
 )
@@ -81,6 +85,8 @@ Prohlížeč načítá lokální JavaScript jako moduly ze stejného původu. Ov
 
 - `BOM_SPLIT_UPLOAD_DIR` nastavte na existující absolutní cestu k soukromé zapisovatelné složce. Složka se nesmí překrývat s kořenem nasazení ani veřejnou složkou. Přístup k ní má mít pouze účet služby a správce. Při použití více procesů stejné instance musí mít přístup ke stejnému adresáři a souborovým zámkům operačního systému.
 - `BOM_SPLIT_UPLOAD_MAX_BYTES` omezuje samotný TSV, výchozí hodnota je 25 MiB. Modul omezuje také velikost požadavku před načtením multipart formuláře. Pokud je limit portálu nebo proxy přísnější, uplatní se i ten.
+- Revize používají podadresář `.revisions` uvnitř `BOM_SPLIT_UPLOAD_DIR` a stejný interval expirace. `BOM_SPLIT_REVISION_MAX_WORKBOOKS` omezuje počet XLSX na 12. `BOM_SPLIT_REVISION_XLSX_MAX_BYTES` omezuje každý XLSX na 64 MiB a `BOM_SPLIT_REVISION_MAX_BYTES` omezuje všechny vstupy v dávce na 192 MiB. `BOM_SPLIT_REVISION_UNPACKED_MAX_BYTES` omezuje součet rozbalených XLSX na 512 MiB. Hodnoty jsou výchozí. TSV podléhá společnému TSV limitu. Modulu musí vyhovět také limity portálu, WSGI serveru a proxy pro velikost požadavku, počet částí multipart a čas zpracování.
+- Před zahájením revizního exportu modul ověří otisky vstupů. Celá dávka používá jeden čtecí snímek sourcingu. XLSX, společný report a ZIP se zveřejní jednou operací ve složce uploadu. Pro Linux ověřte před nasazením `renameat2(RENAME_NOREPLACE)` v knihovně C a na konkrétním cílovém souborovém systému. Úložiště musí poskytovat stejné souborové zámky všem procesům instance. Sdílené nebo síťové úložiště použijte až po ověření zámků i atomického přejmenování na cílovém prostředí.
 - `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro automatický úklid naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací. Sledujte jeho návratový kód, poslední úspěšný běh a volné místo. Právě používané uploady, včetně probíhajících stahování, příkaz přeskočí a zpracuje je při dalším běhu.
 - `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
 - Po validaci upload přesměruje do Groups se serverem vygenerovaným ID. V záhlaví Groups je původní jméno. Uložený soubor má pevný interní název a původní bajty. Při výměně server ověří vlastníka a verzi skupin. Původní upload včetně skupin vyřadí až po úspěšné validaci nového TSV.
@@ -143,7 +149,7 @@ Před přidáním souborů do Gitu zkontrolujte `git status --short` a `git diff
 - Export používá stejnou funkci jako CLI. Validace a export pracují se stejným čtecím snímkem zdrojových záznamů SQLite. Ceny se čtou z nahraného Oracle TSV. Chybná cena zastaví celou dávku.
 - Výstup je uložený vedle TSV v soukromém adresáři příslušného uploadu. Stávající souborový zámek brání souběžnému generování a publikace celého adresáře zpřístupní XLSX i případný ZIP najednou. Opakované požadavky se stejnou verzí skupin a stejným sourcingem znovu použijí dokončenou dávku.
 - Zobrazení výsledků i stažení vždy vyžaduje oprávnění k modulu, platný upload aktuálního vlastníka a odpovídající verzi skupin. Změna skupin zneplatní předchozí odkazy. Expirace, odstranění a výměna uploadu odstraní i jeho výstupy a pracovní soubory.
-- Generování probíhá v jednom požadavku. Na cílovém hardwaru změřte největší běžný TSV, počet souběžných skupin, paměť a dobu exportu. Podle toho nastavte limit těla požadavku, časové limity aplikačního serveru i proxy a kapacitu pracovní složky. Počítejte s místem na pracovní XLSX, finální soubory a ZIP. Intervalu úklidu a TTL přizpůsobte reálnou délku zpracování a stahování. Stávající příkaz `cleanup-uploads` uklízí expirované dávky při pravidelném spouštění plánovačem portálu.
+- Generování probíhá v jednom požadavku. Na cílovém hardwaru změřte největší běžný TSV, počet souběžných skupin, paměť a dobu exportu. Podle toho nastavte limit těla požadavku, časové limity aplikačního serveru i proxy a kapacitu pracovní složky. Počítejte s místem na pracovní XLSX, finální soubory a ZIP. Intervalu úklidu a TTL přizpůsobte reálnou délku zpracování a stahování. Příkaz `cleanup-uploads` uklízí oba pracovní postupy při pravidelném spouštění plánovačem portálu. U revize plánujte prostor i na soukromé kopie vstupů, mezisoubory, výstup a samostatný ZIP.
 
 ## Katalog sourcingu a audit
 

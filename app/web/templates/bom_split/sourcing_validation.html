@@ -1,5 +1,5 @@
 {% extends parent_template %}
-{% block title %}New BOM Split · Sourcing validation{% endblock %}
+{% block title %}{{ "BOM Revision" if revision_workflow else "New BOM Split" }} · Sourcing validation{% endblock %}
 {% block head %}
   {{ super() }}
   <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
@@ -11,19 +11,31 @@
 {% endmacro %}
 {% block content %}
 {% set passed = report is not none and not report.problems %}
+{% set ready = passed and not revision_issues %}
+{% set validation_endpoint = '.revision_validation' if revision_workflow else '.sourcing_validation' %}
 <section class="bom-split" aria-labelledby="bom-split-title">
   <div class="bom-split__layout bom-split__groups-layout" data-sourcing-validation
        data-sourcing-editable="{{ 'true' if can_edit and not read_only else 'false' }}"
-       data-sourcing-valid="{{ 'true' if passed else 'false' }}"
+       data-sourcing-valid="{{ 'true' if ready else 'false' }}"
        {% if saved_key is not none %}data-sourcing-saved-key="{{ saved_key }}"{% endif %}>
     <header class="bom-split__header">
-      <h1 id="bom-split-title">Sourcing validation</h1>
+      <h1 id="bom-split-title">{{ "BOM Revision validation" if revision_workflow else "Sourcing validation" }}</h1>
+      {% if revision_workflow %}
+      <ol class="bom-split__steps" aria-label="BOM Revision progress">
+        <li>Upload</li><li aria-current="step">Validation</li><li>Download</li>
+      </ol>
+      <p>{{ revision_files[0].name }}</p>
+      {% else %}
       <ol class="bom-split__steps" aria-label="BOM Split progress">
         <li>Upload</li><li>Groups</li><li aria-current="step">Validation</li><li>Export</li>
       </ol>
       <p>{{ receipt.filename }}</p>
+      {% endif %}
     </header>
     <p class="bom-split__notice" role="alert" data-sourcing-error{% if not error %} hidden{% endif %}>{{ error or "" }}</p>
+    {% if revision_workflow %}
+      {% include "bom_split/revision_validation_summary.html" %}
+    {% endif %}
     {% if report is not none %}
     <dl class="bom-split__card bom-split__validation-counts" data-sourcing-counts aria-live="polite">
       <div><dt>Checked items</dt><dd>{{ report.checked }}</dd></div>
@@ -32,7 +44,7 @@
       <div><dt>Invalid sourcing</dt><dd>{{ report.invalid }}</dd></div>
     </dl>
     <p role="status" data-sourcing-status></p>
-    <section class="bom-split__notice bom-split__validation-passed" data-sourcing-passed role="status"{% if not passed %} hidden{% endif %}>
+    <section class="bom-split__notice bom-split__validation-passed" data-sourcing-passed role="status"{% if not ready %} hidden{% endif %}>
       <svg class="bom-split__icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor">
         <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
       </svg>
@@ -103,7 +115,7 @@
             <td><button type="button" class="bom-split__action" data-sourcing-details aria-controls="{{ detail_id }}" aria-expanded="false" aria-label="Details for {{ item or 'missing Item' }}">Details</button></td>
             <td>
               {% if editable %}
-              <form id="{{ form_id }}" method="post" action="{{ url_for('.sourcing_validation', upload_id=upload_id) }}" data-sourcing-form>
+              <form id="{{ form_id }}" method="post" action="{{ url_for(validation_endpoint, upload_id=upload_id) }}" data-sourcing-form>
                 {{ form_fields() }}
                 <input type="hidden" name="action" value="repair">
                 <input type="hidden" name="item" value="{{ item }}">
@@ -134,10 +146,10 @@
               </label>
               {% endif %}
               {% endif %}
-              <p><strong>Affected groups and root assemblies</strong></p>
+              <p><strong>{{ "Affected workbooks and root assemblies" if revision_workflow else "Affected groups and root assemblies" }}</strong></p>
               <ul>
               {% for occurrence_group in problem.diagnostics %}
-                <li>Group {{ occurrence_group.group.line_number }}
+                <li>{% if revision_workflow %}{{ revision_batch.workbooks[occurrence_group.group.line_number - 1].path.name }}{% else %}Group {{ occurrence_group.group.line_number }}{% endif %}
                   <ul>
                   {% for occurrence in occurrence_group.occurrences %}
                     <li>{{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}
@@ -174,12 +186,17 @@
       <progress aria-label="Generating workbooks"></progress>
       <span>Generating Excel workbooks…</span>
     </div>
-    <form method="post" class="bom-split__group-toolbar" data-sourcing-toolbar>
+    <form method="post" class="bom-split__group-toolbar" data-sourcing-toolbar
+          {% if revision_workflow %}action="{{ url_for(validation_endpoint, upload_id=upload_id) }}"{% endif %}>
       {{ form_fields() }}
       <input type="hidden" name="action" value="continue">
+      {% if revision_workflow %}
+      <a class="bom-split__action" href="{{ url_for('.revision_upload') }}">Back to Upload</a>
+      {% else %}
       <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">Back to Groups</a>
+      {% endif %}
       <button type="submit" class="bom-split__action bom-split__action--primary"
-              {% if not passed %}disabled{% endif %}>Continue</button>
+              {% if not ready %}disabled{% endif %}>{{ "Generate revision" if revision_workflow else "Continue" }}</button>
     </form>
   </div>
 </section>

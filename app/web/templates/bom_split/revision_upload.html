@@ -1,0 +1,51 @@
+{% extends parent_template %}
+{% block title %}BOM Revision · Upload{% endblock %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+  <script type="module" src="{{ url_for('.static', filename='revision_upload.js') }}"></script>
+{% endblock %}
+{% block content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout bom-split__groups-layout">
+    <header class="bom-split__header">
+      <h1 id="bom-split-title">BOM Revision</h1>
+      <ol class="bom-split__steps" aria-label="BOM Revision progress">
+        <li aria-current="step">Upload</li><li>Validation</li><li>Download</li>
+      </ol>
+    </header>
+    {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
+    {% if csrf_token %}
+    <form method="post" action="{{ url_for('.revision_upload') }}" enctype="multipart/form-data" data-revision-upload>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="attempt" value="{{ attempt }}">
+      <div class="bom-split__revision-inputs">
+        <div class="bom-split__drop" data-revision-drop>
+          <label for="revision-oracle"><strong>Current Oracle TSV</strong></label>
+          <p>Drop one TSV here or choose a file.</p>
+          <input id="revision-oracle" type="file" name="oracle_tsv" accept=".tsv" required>
+          <p role="status" data-revision-file-status></p>
+          <ul class="bom-split__revision-files" data-revision-files></ul>
+        </div>
+        <div class="bom-split__drop" data-revision-drop>
+          <label for="revision-history"><strong>Previous BOM Split workbooks</strong></label>
+          <p>Drop one or more XLSX files here or choose files.</p>
+          <input id="revision-history" type="file" name="previous_xlsx" accept=".xlsx" multiple required>
+          <p role="status" data-revision-file-status></p>
+          <ul class="bom-split__revision-files" data-revision-files></ul>
+        </div>
+      </div>
+      <div class="bom-split__notice bom-split__export-progress" role="status" data-revision-progress hidden>
+        <progress aria-label="Validating revision uploads"></progress><span>Uploading and validating files…</span>
+      </div>
+      <div class="bom-split__group-toolbar">
+        <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+        <button class="bom-split__action bom-split__action--primary" type="submit">Continue</button>
+      </div>
+    </form>
+    {% else %}
+    <a class="bom-split__action" href="{{ url_for('.revision_upload') }}">Back to Upload</a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

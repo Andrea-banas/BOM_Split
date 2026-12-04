@@ -20,6 +20,7 @@ from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
+from ..core.revision_xlsx import RevisionInputLimits
 
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
@@ -27,13 +28,19 @@ from .sourcing_validation import (
     MetadataSelectionError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
     sourcing_database_is_writable,
 )
+from .revision_storage import MAX_BATCH_BYTES, MAX_BATCH_UNPACKED, MAX_WORKBOOKS, RevisionStore
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
 from .workbook_exports import ZIP_NAME, ExportExpired, generate_export, published_workbooks
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | {
+_REVISION_NAMESPACE = ".revisions"
+_REVISION_ENDPOINTS = {
+    "revision_upload", "revision_validation", "revision_cancel", "revision_results", "revision_download",
+    "revision_download_report", "revision_download_zip",
+}
+_PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | _REVISION_ENDPOINTS | {
     "upload", "replace_upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation",
     "export_results", "download_workbook", "download_zip",
 }
@@ -74,6 +81,32 @@ def _store() -> UploadStore:
     )
 
 
+def _revision_store(base: UploadStore | None = None) -> RevisionStore:
+    base = base or _store()
+    directory = base.directory / _REVISION_NAMESPACE
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.resolve() != directory or not directory.is_dir():
+        raise UploadError("Private revision storage is unavailable.")
+    return RevisionStore(
+        directory, base.ttl_seconds,
+        RevisionInputLimits(tsv_bytes=base.max_bytes,
+                            xlsx_bytes=_positive_int("BOM_SPLIT_REVISION_XLSX_MAX_BYTES", 64 * 1024**2)),
+        max_workbooks=_positive_int("BOM_SPLIT_REVISION_MAX_WORKBOOKS", MAX_WORKBOOKS),
+        max_bytes=_positive_int("BOM_SPLIT_REVISION_MAX_BYTES", MAX_BATCH_BYTES),
+        max_unpacked=_positive_int("BOM_SPLIT_REVISION_UNPACKED_MAX_BYTES", MAX_BATCH_UNPACKED),
+    )
+
+
+def stream_download(path: Path, mimetype: str, lease: ExitStack) -> Response:
+    stream = lease.enter_context(path.open("rb"))
+    response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
+    response.content_length = fstat(stream.fileno()).st_size
+    # WSGI při dokončení nebo přerušení streamu zavře soubor i zámek uploadu.
+    response.direct_passthrough = False
+    response.call_on_close(lease.pop_all().close)
+    return response
+
+
 def register_upload_routes(
     blueprint: Blueprint,
     current_actor: Callable[[], str],
@@ -101,12 +134,19 @@ def register_upload_routes(
             return
         configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
         limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
-        if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation"}:
+        max_parts = 8
+        if name == "revision_upload":
+            try:
+                limit = _positive_int("BOM_SPLIT_REVISION_MAX_BYTES", MAX_BATCH_BYTES) + _MULTIPART_OVERHEAD
+                max_parts = _positive_int("BOM_SPLIT_REVISION_MAX_WORKBOOKS", MAX_WORKBOOKS) + 3
+            except UploadError as error:
+                abort(503, description=str(error))
+        if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation", "revision_validation", "revision_cancel"}:
             limit = _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
-        request.max_form_parts = 8 if parts_limit is None else min(parts_limit, 8)
+        request.max_form_parts = max_parts if parts_limit is None else min(parts_limit, max_parts)
 
     @blueprint.after_request
     def private_upload_response(response: Response) -> Response:
@@ -120,6 +160,14 @@ def register_upload_routes(
         name = (request.endpoint or "").rpartition(".")[2]
         if name in SOURCING_ENDPOINTS:
             return "The sourcing request is too large.", 413
+        if name == "revision_upload":
+            return render_template(
+                "bom_split/revision_upload.html",
+                parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+                error="The revision upload exceeds the request limit. Choose fewer or smaller files.",
+            ), 413
+        if name in _REVISION_ENDPOINTS:
+            return "The revision request is too large.", 413
         if name in {"assembly_groups", "sourcing_validation"}:
             return page(error="The workflow request is too large.", status=413)
         return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
@@ -395,14 +443,7 @@ def register_upload_routes(
                         abort(404)
                     path = files[number - 1]
                     mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                stream = lease.enter_context(path.open("rb"))
-                size = fstat(stream.fileno()).st_size
-                response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
-                response.content_length = size
-                # WSGI zavře soubor i zámek po dokončení nebo přerušení streamu. Úklid mezitím nepoběží.
-                response.direct_passthrough = False
-                response.call_on_close(lease.pop_all().close)
-                return response
+                return stream_download(path, mimetype, lease)
         except UploadBusy as failure:
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
@@ -412,7 +453,10 @@ def register_upload_routes(
     def cleanup_uploads() -> None:
         """Odstraní expirované a osiřelé Oracle TSV ze soukromého úložiště."""
         try:
-            removed = _store().cleanup()
+            store = _store()
+            removed = store.cleanup()
+            if (store.directory / _REVISION_NAMESPACE).exists():
+                removed += _revision_store(store).cleanup()
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise click.ClickException("Upload cleanup failed. Check the private storage configuration.") from None
         click.echo(f"Expired or orphaned uploads removed: {removed}")

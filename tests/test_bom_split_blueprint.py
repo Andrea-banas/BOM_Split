@@ -56,7 +56,7 @@ def test_blueprint_renders_using_the_portal_layout_and_generates_prefixed_asset_
         assert page.count('fill="none" stroke="currentColor"') == 3
         assert "BOM Inspection" not in page
         revision_content = page.split('aria-labelledby="bom-split-revision-title">', 1)[1].split("</section>", 1)[0]
-        assert "Not available yet" in revision_content and "href=" not in revision_content
+        assert 'href="/tools/bom/revision/upload"' in revision_content and "Start revision" in revision_content
         assert 'href="/tools/bom/new/upload"' in page
         sourcing_content = page.split('id="bom-split-sourcing-title"', 1)[1].split("</section>", 1)[0]
         assert '<h3 id="bom-split-audit-title">Audit history</h3>' in sourcing_content
