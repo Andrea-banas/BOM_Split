@@ -2,7 +2,8 @@
 
 import re
 from dataclasses import dataclass, replace
-from decimal import MAX_EMAX, MIN_EMIN, Decimal, localcontext
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal, getcontext, localcontext
+from typing import Iterable
 
 from .bom_split import BomSplitResult
 
@@ -46,19 +47,32 @@ class BomAggregationResult:
     categories: tuple[SourcingCategory, ...]
 
 
+def quantity_precision(values: Iterable[Decimal]) -> int:
+    """Počet číslic pro přesný součet, včetně rezervy na přenos."""
+    highest: int | None = None
+    lowest = count = 0
+    for value in values:
+        adjusted = value.adjusted()
+        highest = adjusted if highest is None else max(highest, adjusted)
+        lowest = min(lowest, int(value.as_tuple().exponent))
+        count += 1
+    return max(1, highest - lowest + 1 + len(str(count))) if highest is not None else 0
+
+
+def quantity_context(quantities: tuple[Decimal, ...]) -> Context:
+    context = getcontext().copy()
+    if quantities:
+        context.prec = quantity_precision(quantities)
+        context.Emax = MAX_EMAX
+        context.Emin = MIN_EMIN
+    return context
+
+
 def aggregate_bom(split: BomSplitResult) -> BomAggregationResult:
     """Sečte množství z R a vrátí souhrn i pět kategorií v pevném pořadí."""
     rows = split.kept_rows
     quantities = tuple(entry.row.extended_quantity for entry in rows)
-    with localcontext() as context:
-        if quantities:
-            # Rozsah číslic a rezerva na přenos zabrání zaokrouhlení i u dlouhých hodnot.
-            lowest = min(int(value.as_tuple().exponent) for value in quantities)
-            highest = max(value.adjusted() for value in quantities)
-            context.prec = max(1, highest - min(lowest, 0) + 1 + len(str(len(quantities))))
-            context.Emax = MAX_EMAX
-            context.Emin = MIN_EMIN
-
+    with localcontext(quantity_context(quantities)):
         items_by_key: dict[tuple[str, str, str], AggregatedItem] = {}
         first_lines: dict[tuple[str, str, str], int] = {}
         for entry in rows:

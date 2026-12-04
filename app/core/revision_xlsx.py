@@ -31,10 +31,11 @@ class RevisionInputLimits:
     unpacked_bytes: int = 256 * 1024**2
     archive_members: int = 2048
     sheet_cells: int = 2_500_000
+    quantity_digits: int = 10_000
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 1 for value in (
-            self.tsv_bytes, self.xlsx_bytes, self.unpacked_bytes, self.archive_members, self.sheet_cells,
+            self.tsv_bytes, self.xlsx_bytes, self.unpacked_bytes, self.archive_members, self.sheet_cells, self.quantity_digits,
         )):
             raise ValueError("Limity vstupů musejí být kladná celá čísla.")
 

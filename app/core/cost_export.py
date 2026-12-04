@@ -3,7 +3,7 @@
 import csv
 import os
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -48,6 +48,7 @@ class CostExportError(ValueError):
 class CostExportResult:
     path: Path
     precision_warnings: tuple[ExcelPrecisionWarning, ...]
+    unit_costs: Mapping[str, Decimal | None] = field(default_factory=dict, compare=False, repr=False)
 
 
 def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decimal | None]) -> None:
@@ -197,4 +198,4 @@ def export_cost_workbook(
                     os.link(pending, target)
         finally:
             book.close()
-    return CostExportResult(target, tuple(warnings))
+    return CostExportResult(target, tuple(warnings), lookup.prices)

@@ -1,0 +1,292 @@
+"""Příprava a atomická publikace oceněné dávky revizí BOM."""
+
+import ctypes
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from stat import S_ISREG
+from tempfile import TemporaryDirectory
+from typing import BinaryIO, Iterable
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from .bom_aggregation import BomAggregationError, quantity_precision
+from .bom_export import (
+    BomExportError, BomExportSourcingError, ExcelPrecisionWarning, _save_workbook, prepare_bom_groups,
+)
+from .bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
+from .cost_export import CostExportError, export_cost_workbook
+from .cost_lookup import UnitCostLookupError, UnitCostValidationError
+from .database import DatabaseSchemaError, ItemDatabase
+from .excel_numeric_xml import ExcelNumericValues
+from .item_normalization import normalize_item
+from .revision_comparison import RevisionEvent, compare_revision
+from .revision_history import transfer_history
+from .revision_input import RevisionIssue, _REPORT_NAME, validate_revision_inputs
+from .revision_report import write_revision_report
+from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, _sheet_members
+
+
+@dataclass(frozen=True)
+class WorkbookRevisionResult:
+    previous_name: str
+    path: Path
+    events: tuple[RevisionEvent, ...]
+    precision_warnings: tuple[ExcelPrecisionWarning, ...]
+
+
+@dataclass(frozen=True)
+class RevisionExportResult:
+    workbooks: tuple[WorkbookRevisionResult, ...] = ()
+    report_path: Path | None = None
+    issues: tuple[RevisionIssue, ...] = ()
+    report_precision_warnings: tuple[ExcelPrecisionWarning, ...] = ()
+
+
+@dataclass(frozen=True)
+class _InputSnapshot:
+    original: Path
+    path: Path
+    limit: int
+    signature: tuple[int, int, int, int, int, bytes]
+    oracle: bool
+
+
+def _signature(path: Path, limit: int, target: BinaryIO | None = None) -> tuple[int, int, int, int, int, bytes]:
+    def metadata(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    entry = path.stat()
+    if not S_ISREG(entry.st_mode):
+        raise OSError("Vstup není běžný soubor.")
+    source_entry = metadata(entry)
+    with path.open("rb") as stream:
+        before = metadata(os.fstat(stream.fileno()))
+        digest = sha256()
+        size = 0
+        if before[2] > limit:
+            raise OverflowError
+        while chunk := stream.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                raise OverflowError
+            digest.update(chunk)
+            if target is not None:
+                target.write(chunk)
+        if (size != before[2] or before[:3] != source_entry[:3]
+                or before != metadata(os.fstat(stream.fileno())) or source_entry != metadata(path.stat())):
+            raise OSError("Vstup se změnil během čtení.")
+        return (*source_entry, digest.digest())
+
+
+def _snapshot_inputs(
+    stage: Path, oracle_tsv: Path, workbooks: tuple[Path, ...], limits: RevisionInputLimits,
+) -> tuple[list[_InputSnapshot], list[RevisionIssue]]:
+    snapshots: list[_InputSnapshot] = []
+    issues: list[RevisionIssue] = []
+    for index, original in enumerate((oracle_tsv, *workbooks)):
+        oracle = index == 0
+        limit = limits.tsv_bytes if oracle else limits.xlsx_bytes
+        if not original.name:
+            issues.append(RevisionIssue("input_read", "Očekává se cesta ke vstupnímu souboru."))
+            continue
+        folder = stage / f"input-{index}"
+        folder.mkdir()
+        path = folder / original.name
+        try:
+            with path.open("xb") as target:
+                signature = _signature(original, limit, target)
+        except OverflowError:
+            issues.append(RevisionIssue("tsv_limit" if oracle else "xlsx_limit", "Vstup překračuje velikostní limit.",
+                                        workbook=None if oracle else original.name, source=original.name if oracle else None))
+        except OSError:
+            issues.append(RevisionIssue("input_read", "Vstup nelze načíst do pracovní složky.",
+                                        workbook=None if oracle else original.name, source=original.name if oracle else None))
+        else:
+            snapshots.append(_InputSnapshot(original, path, limit, signature, oracle))
+    return snapshots, issues
+
+
+def _changed_inputs(snapshots: Iterable[_InputSnapshot]) -> tuple[RevisionIssue, ...]:
+    issues = []
+    for snapshot in snapshots:
+        try:
+            if _signature(snapshot.original, snapshot.limit) == snapshot.signature:
+                continue
+        except (OSError, OverflowError):
+            pass
+        issues.append(RevisionIssue(
+            "input_changed", "Vstup se po vytvoření snímku změnil nebo již není čitelný.",
+            workbook=None if snapshot.oracle else snapshot.original.name,
+            source=snapshot.original.name if snapshot.oracle else None,
+        ))
+    return tuple(issues)
+
+
+def _publish_directory(staged: Path, destination: Path) -> None:
+    # Jediná operace zpřístupní celou složku a závod o cílový název nesmí přepsat vítěze.
+    if os.name == "nt":
+        staged.rename(destination)
+        return
+    if sys.platform == "linux":
+        try:
+            rename_no_replace = ctypes.CDLL(None, use_errno=True).renameat2
+        except AttributeError as error:
+            raise OSError("Systém nepodporuje atomickou publikaci adresáře bez přepsání.") from error
+        rename_no_replace.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        rename_no_replace.restype = ctypes.c_int
+        if rename_no_replace(-100, os.fsencode(staged), -100, os.fsencode(destination), 1):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), destination)
+        return
+    raise OSError("Atomická publikace dávky je podporována ve Windows a v Linuxu s renameat2.")
+
+
+def _verify_workbook(path: Path, sheet_names: tuple[str, ...]) -> None:
+    with ZipFile(path) as archive:
+        if archive.testzip() is not None or tuple(_sheet_members(archive)) != sheet_names:
+            raise RevisionXlsxError("output_check", "Výstupní XLSX nemá očekávanou strukturu.")
+
+
+def _price_issues(error: UnitCostValidationError, book: str) -> tuple[RevisionIssue, ...]:
+    conflicts = (
+        RevisionIssue(
+            "conflicting_price",
+            "Konfliktní Unit Cost: " + ", ".join(
+                f"{candidate.price} ({', '.join(path.name for path in candidate.sources)})"
+                for candidate in conflict.candidates
+            ),
+            book, item=conflict.item,
+        ) for conflict in error.conflicts
+    )
+    invalid = (
+        RevisionIssue("invalid_price", f"Neplatná Unit Cost {issue.value!r}.",
+                      book, row=issue.line_number, item=issue.item, source=issue.source.name)
+        for issue in error.invalid_prices
+    )
+    return (*conflicts, *invalid)
+
+
+def _render_batch(
+    stage: Path, destination: Path, snapshots: list[_InputSnapshot], database: Path, limits: RevisionInputLimits,
+) -> RevisionExportResult:
+    oracle, *history = snapshots
+    validation = validate_revision_inputs(oracle.path, (entry.path for entry in history), limits=limits)
+    batch = validation.batch
+    if batch is None:
+        return RevisionExportResult(issues=validation.issues)
+    try:
+        records = ItemDatabase(database).read_sourcing_records()
+    except (OSError, DatabaseSchemaError, sqlite3.Error):
+        return RevisionExportResult(issues=(RevisionIssue(
+            "sourcing_database", "Sourcingovou databázi SQLite v2 nelze bezpečně načíst.", source=database.name,
+        ),))
+    groups = tuple(AssemblyGroup(index, book.roots) for index, book in enumerate(batch.workbooks, 1))
+    selected = select_assembly_groups(batch.oracle, groups)
+    quantity_issues = []
+    for group, previous in zip(selected, batch.workbooks, strict=True):
+        current = (row.extended_quantity for row in group.bom.rows)
+        old = (row.extended_quantity for row in previous.occurrences)
+        # Krátký exponent v TSV může vyžadovat obrovský mezivýsledek.
+        if max(quantity_precision(current), quantity_precision(old)) > limits.quantity_digits:
+            quantity_issues.append(RevisionIssue(
+                "quantity_limit", "Přesný součet množství by překročil povolený výpočetní rozsah.", previous.path.name,
+            ))
+    if quantity_issues:
+        return RevisionExportResult(issues=tuple(quantity_issues))
+    try:
+        prepared = prepare_bom_groups(selected, records)
+    except BomExportSourcingError as error:
+        return RevisionExportResult(issues=tuple(
+            RevisionIssue(reason.code, reason.message, batch.workbooks[item.group.line_number - 1].path.name,
+                          row=row.tsv_line_number, assembly=normalize_item(row.root_item), item=item.normalized_item,
+                          source=oracle.original.name)
+            for item in error.diagnostics for row in item.occurrences for reason in item.reasons
+        ))
+
+    output = stage / "ready"
+    output.mkdir()
+    results = []
+    issues = []
+    for index, (previous, group) in enumerate(zip(batch.workbooks, prepared, strict=True)):
+        work = stage / f"export-{index}"
+        work.mkdir()
+        try:
+            original = work / "BOM_Sourcing_Split_current.xlsx"
+            warnings = _save_workbook(original, group.group, group.split, group.aggregation)
+            cost = export_cost_workbook(original, oracle.path)
+            events, comparison_issues = compare_revision(previous, group, cost.unit_costs, oracle.original.name)
+            if comparison_issues:
+                issues.extend(comparison_issues)
+                continue
+            numeric = ExcelNumericValues()
+            numeric.preserve_from(cost.path)
+            with closing(load_workbook(cost.path)) as book:
+                history_xml = transfer_history(previous, book, limits)
+                details = book.create_sheet(previous.next_sheet)
+                detail_warnings = write_revision_report(details, events, numeric, detail=True)
+                target = output / previous.output_name
+                numeric.save(book, target, sheet_payloads=history_xml)
+                _verify_workbook(target, tuple(book.sheetnames))
+            results.append(WorkbookRevisionResult(
+                previous.path.name, destination / target.name, events,
+                warnings + cost.precision_warnings + detail_warnings,
+            ))
+        except UnitCostValidationError as error:
+            issues.extend(_price_issues(error, previous.path.name))
+        except RevisionXlsxError as error:
+            issues.append(RevisionIssue(error.code, str(error), previous.path.name, error.sheet, error.row))
+        except (BomExportError, CostExportError, UnitCostLookupError) as error:
+            issues.append(RevisionIssue("workbook_export", str(error), previous.path.name))
+        except (OSError, ParseError, BadZipFile, InvalidFileException, ValueError, KeyError, TypeError, IndexError,
+                ArithmeticError, RuntimeError):
+            issues.append(RevisionIssue("workbook_export", "Sešit nelze bezpečně vytvořit nebo ověřit.", previous.path.name))
+    if issues:
+        return RevisionExportResult(issues=tuple(issues))
+    with closing(Workbook()) as report:
+        report.active.title = "Revision Report"
+        numeric = ExcelNumericValues()
+        warnings = write_revision_report(report.active, (event for result in results for event in result.events), numeric)
+        numeric.save(report, output / _REPORT_NAME)
+        _verify_workbook(output / _REPORT_NAME, ("Revision Report",))
+
+    changes = _changed_inputs(snapshots)
+    if changes:
+        return RevisionExportResult(issues=changes)
+    try:
+        _publish_directory(output, destination)
+    except FileExistsError:
+        return RevisionExportResult(issues=(RevisionIssue("output_collision", "Cílový adresář dávky již existuje."),))
+    except OSError:
+        return RevisionExportResult(issues=(RevisionIssue("publication_failed", "Adresář dávky nelze atomicky zveřejnit."),))
+    return RevisionExportResult(tuple(results), destination / _REPORT_NAME, report_precision_warnings=warnings)
+
+
+def export_bom_revision(
+    oracle_tsv: str | Path, previous_workbooks: Iterable[str | Path], sourcing_database: str | Path,
+    output_directory: str | Path, *, limits: RevisionInputLimits | None = None,
+) -> RevisionExportResult:
+    """Vytvoří celou dávku revizí v novém adresáři s existujícím rodičem."""
+    requested = Path(output_directory)
+    limits = limits or RevisionInputLimits()
+    try:
+        destination = requested.parent.resolve(strict=True) / requested.name
+        if destination.exists() or destination.is_symlink():
+            return RevisionExportResult(issues=(RevisionIssue("output_collision", "Cílový adresář dávky již existuje."),))
+        with TemporaryDirectory(prefix=".bom-revision-", dir=destination.parent, ignore_cleanup_errors=True) as temp:
+            stage = Path(temp)
+            snapshots, issues = _snapshot_inputs(stage, Path(oracle_tsv), tuple(map(Path, previous_workbooks)), limits)
+            if issues:
+                return RevisionExportResult(issues=tuple(issues))
+            return _render_batch(stage, destination, snapshots, Path(sourcing_database), limits)
+    except (BomSelectionError, BomAggregationError, BomExportError, RevisionXlsxError) as error:
+        return RevisionExportResult(issues=(RevisionIssue("batch_export", str(error)),))
+    except (OSError, BadZipFile, ParseError, ValueError, ArithmeticError):
+        return RevisionExportResult(issues=(RevisionIssue("batch_export", "Dávku nelze připravit nebo uložit."),))
