@@ -3,7 +3,7 @@
 {% block head %}
   {{ super() }}
   <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
-  <script src="{{ url_for('.static', filename='upload.js') }}" defer></script>
+  <script type="module" src="{{ url_for('.static', filename='upload.js') }}"></script>
 {% endblock %}
 {% block content %}
 <section class="bom-split" aria-labelledby="bom-split-title">

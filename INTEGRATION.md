@@ -4,7 +4,11 @@ BOM Split se registruje jako Blueprint `bom_split` do existující Flask aplikac
 
 ## Instalace a místní náhled
 
-Projekt vyžaduje Python 3.11 nebo novější. Podporovaná větev je Flask 3.1.x. Jinja2 dodává Flask jako svou závislost. Z adresáře projektu spusťte:
+- Python 3.11 nebo novější a SQLite 3.35 nebo novější z modulu `sqlite3`. Verzi SQLite ověřte v běhovém prostředí portálu pomocí `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+- Běhové závislosti jsou Flask `>=3.1,<3.2` a openpyxl `>=3.1,<4`. Jinja2, Werkzeug a Click dodává Flask. Pro testy je potřeba pytest `>=8.4,<10`. Použijte omezení z `requirements.txt` a otestujte je společně se závislostmi portálu.
+- Pro export ani správu sourcingu nejsou potřeba externí služby, přístup k internetu ani AI.
+
+Z adresáře projektu spusťte:
 
 ```powershell
 python -m venv .venv
@@ -23,7 +27,11 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 
 Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
 
-## Registrace v portálu
+## Příprava vydání a registrace v portálu
+
+1. Připravte oddělené testovací prostředí portálu se syntetickou databází, vlastním pracovním adresářem a testovacími identitami. Ověřte kompatibilitu závislostí a proces nasazení na konkrétním testovaném commitu.
+2. Přeneste pouze soubory sledované Gitem. Pokud portál používá vlastní balíček `app`, umístěte sledovaný obsah složky `app/` modulu pod jedinečný importní název, například `bom_split_module/`, se zachováním složek `core/`, `web/templates/` a `web/static/`. Registraci potom importujte z `bom_split_module.web.bom_split`. Pro příkazy z `scripts/` používejte samostatný checkout vydání a jeho vlastní Python prostředí. Nekopírujte pracovní složku se skutečnými daty.
+3. V portálu nastavte místní provozní cesty, připojte šablonu a adaptéry a přidejte odkaz do navigace TPS. Vývojovou továrnu `app.web.dev:create_app` do portálu neregistrujte.
 
 V místě, kde portál registruje své Blueprinty, přidejte následující volání. Názvy služeb identity a oprávnění v příkladu jsou syntetické. Nahraďte je skutečnými adaptéry portálu.
 
@@ -53,6 +61,7 @@ portal_app.register_blueprint(create_blueprint(
 - `has_permission(actor)` vrací `True`, pokud má identita přístup k modulu. Chybějící adaptér, neověřená identita, zamítnutí nebo selhání adaptéru vrátí HTTP 403. Kontrola se vztahuje i na statické soubory modulu.
 - V autorizovaném požadavku Blueprintu získá budoucí audit autora funkcí `current_actor()` z `app.web.bom_split`. Adaptér identity musí používat ověřenou relaci portálu. Formulářová pole, parametry URL a klientské hlavičky nejsou zdrojem auditní identity.
 - Prefix nastavuje `url_prefix`, výchozí hodnota je `/bom-split`. Při standardní registraci přidejte položku **TPS → BOM Split** do navigace portálu s odkazem `url_for("bom_split.index")`.
+- Ukázka používá hodnoty `portal_app.config`. Portál načítá cestu k souborům a další nastavení vlastním způsobem. Proměnné prostředí `BOM_SPLIT_DATABASE_PATH`, `BOM_SPLIT_UPLOAD_DIR` a `BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT` automaticky načítá jen místní vývojová továrna.
 
 ## Šablona a styl
 
@@ -66,11 +75,13 @@ Pokud portál používá jiné názvy bloků, připojte tenkou nadřazenou šabl
 
 Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="light"` a `data-theme="dark"` na nadřazeném prvku. Bez této volby se řídí systémovým motivem. Portál může na svém obalu nastavit vlastní hodnoty proměnných `--bom-split-background`, `--bom-split-surface`, `--bom-split-text`, `--bom-split-muted`, `--bom-split-border`, `--bom-split-accent`, `--bom-split-accent-background`, `--bom-split-font` a `--bom-split-radius`.
 
+Prohlížeč načítá lokální JavaScript jako moduly ze stejného původu. Ověřte, že politika CSP portálu umožňuje tyto soubory a jeho vlastní formuláře. Modul nevyžaduje `unsafe-inline` ani externí CDN.
+
 ## Nahrávání Oracle TSV
 
-- `BOM_SPLIT_UPLOAD_DIR` nastavte na existující absolutní cestu k soukromé zapisovatelné složce mimo kořen nasazení a veřejné složky. Přístup k ní má mít pouze účet služby a správce. Při použití více procesů stejné instance musí mít přístup ke stejnému adresáři.
+- `BOM_SPLIT_UPLOAD_DIR` nastavte na existující absolutní cestu k soukromé zapisovatelné složce. Složka se nesmí překrývat s kořenem nasazení ani veřejnou složkou. Přístup k ní má mít pouze účet služby a správce. Při použití více procesů stejné instance musí mít přístup ke stejnému adresáři a souborovým zámkům operačního systému.
 - `BOM_SPLIT_UPLOAD_MAX_BYTES` omezuje samotný TSV, výchozí hodnota je 25 MiB. Modul omezuje také velikost požadavku před načtením multipart formuláře. Pokud je limit portálu nebo proxy přísnější, uplatní se i ten.
-- `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro úklid souborů, ke kterým se uživatel nevrátí, naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací.
+- `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro automatický úklid naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací. Sledujte jeho návratový kód, poslední úspěšný běh a volné místo. Právě používané uploady, včetně probíhajících stahování, příkaz přeskočí a zpracuje je při dalším běhu.
 - `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
 - Po validaci upload přesměruje do Groups se serverem vygenerovaným ID. V záhlaví Groups je původní jméno. Uložený soubor má pevný interní název a původní bajty. Při výměně server ověří vlastníka a verzi skupin. Původní upload včetně skupin vyřadí až po úspěšné validaci nového TSV.
 - Upload ověřuje také hlavičky `Description` ve sloupci C a `Type` ve sloupci E. Pokud normalizovaný Item označuje více kořenů s `Level = 1`, souhrn označí všechny jeho výskyty jako **Ambiguous**. Upload pokračuje, pokud existuje alespoň jeden jednoznačný kořen. Krok Groups výběr nejednoznačného Item odmítne.
@@ -90,9 +101,33 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 
 ## Databáze
 
-`BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující SQLite databázi v2 na trvalém zapisovatelném úložišti. Uložte ji mimo adresář s aplikací a mimo kořen nasazení. `BOM_SPLIT_DEPLOYMENT_ROOT` může vymezit společný kořen všech verzí portálu. Výchozí hranicí je `portal_app.root_path`.
+`BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující SQLite databázi v2 na trvalém úložišti. Uložte ji mimo adresář s aplikací, kořen nasazení, statické složky a prostor pro uploady. `BOM_SPLIT_DEPLOYMENT_ROOT` může vymezit společný kořen všech verzí portálu. Výchozí hranicí je `portal_app.root_path`.
 
-Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migraci databáze provádí správce samostatně podle [README](README.md). Databázový soubor i rodičovská složka musí umožnit zápis budoucímu procesu portálu. Složka musí přežít výměnu nasazené verze a mít nastavené zálohování. Chybná konfigurace se zobrazí jako obecná diagnostika bez cesty, obsahu databáze nebo výpisu výjimky.
+Web při startu databázi nezakládá ani nemigruje. Pro editaci potřebuje účet služby zápis do databáze i jejího nadřazeného adresáře pro soubory žurnálu. V režimu čtení přístup k modulu zůstává, pokud účet může databázi číst. Pro produkci a testy zřiďte různé úložné kořeny. Používejte místní svazek s ověřeným zamykáním SQLite a atomickými operacemi pro pracovní soubory. Sdílení mezi více hostiteli vyžaduje samostatné ověření konkrétního úložiště.
+
+### Inicializace a import
+
+1. Správce vytvoří neveřejné trvalé složky pro databázi a pro zálohy. Přidělí přístup jen účtu služby a schváleným správcům. Dočasným uploadům vyhradí samostatnou zapisovatelnou složku s omezeným přístupem.
+2. Pro nový zdroj spusťte import níže s novou cílovou cestou. Import založí SQLite v2 a uloží validovanou dávku s auditní identitou. Samostatnou inicializaci prázdné databáze a pravidla migrace popisuje [README](README.md).
+3. Před připojením ověřte návratový kód a počty vložených, neplatných a konfliktních položek. Konflikt nebo neplatný řádek blokuje zápis dávky. Opakované odlišné importy řešte podle schváleného postupu správy databáze.
+
+```powershell
+python -m scripts.import_sourcing_db 'D:\ExampleInput\sourcing.xlsx' 'D:\ExampleData\BOMSplit\sourcing.sqlite3' --author 'verified-operator-id'
+```
+
+### Záloha, ověření obnovy a aktualizace
+
+1. Zálohujte do nového souboru v neveřejném úložišti podle politiky portálu. Příkaz používá SQLite Backup API, takže zahrne potvrzené transakce dostupné v žurnálu WAL. Ověří SQLite v2 a integritu a odmítne existující cíl. Nespouštějte prosté kopírování samotného živého souboru databáze.
+2. Obnovu nacvičte jako vytvoření nového kandidáta stejným příkazem ze zálohy. Ověřte schéma, čitelnost katalogu a historii v izolovaném režimu čtení. Pro ostrou obnovu nejprve zastavte zápisy a zazálohujte aktuální databázi. Přepněte konfiguraci na novou ověřenou cestu s nastavenými oprávněními. Původní databázi a její doprovodné soubory uchovejte podle politiky správce.
+3. Před aktualizací zaznamenejte hash původní verze a konfiguraci, vyzkoušejte obnovu a připravte ověřenou zálohu. Aktualizaci nejprve ověřte v odděleném testovacím prostředí. Adresář vydání vyměňujte odděleně od SQLite a uploadů. Po startu zkontrolujte přístup povolených i zakázaných rolí, katalog, audit, jeden syntetický export a příkaz úklidu.
+4. Pro návrat spusťte předchozí ověřenou verzi programu se stejnou databází, pokud podporuje její schéma. Pokud schéma nesouhlasí, zvolte správnou ověřenou zálohu a schvalte dopad na zápisy od jejího vytvoření. Migrace se nespouštějí automaticky.
+
+```powershell
+python -m scripts.backup_sourcing_db 'D:\ExampleData\BOMSplit\sourcing.sqlite3' 'D:\ExampleBackups\sourcing-before-release.sqlite3'
+python -m scripts.backup_sourcing_db 'D:\ExampleBackups\sourcing-before-release.sqlite3' 'D:\ExampleRestore\sourcing-candidate.sqlite3'
+```
+
+Před přidáním souborů do Gitu zkontrolujte `git status --short` a `git diff --cached --name-only`. Do repozitáře patří zdrojový kód a testy generující syntetické vstupy. Zálohy, auditní výpisy, firemní data, hesla a soubory s provozní konfigurací ukládejte mimo checkout. `.gitignore` chrání běžné datové přípony a pracovní adresáře při běžném přidávání souborů a nenahrazuje kontrolu obsahu commitu.
 
 ## Validace sourcingu
 
@@ -108,7 +143,7 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 - Export používá stejnou funkci jako CLI. Validace a export pracují se stejným čtecím snímkem zdrojových záznamů SQLite. Ceny se čtou z nahraného Oracle TSV. Chybná cena zastaví celou dávku.
 - Výstup je uložený vedle TSV v soukromém adresáři příslušného uploadu. Stávající souborový zámek brání souběžnému generování a publikace celého adresáře zpřístupní XLSX i případný ZIP najednou. Opakované požadavky se stejnou verzí skupin a stejným sourcingem znovu použijí dokončenou dávku.
 - Zobrazení výsledků i stažení vždy vyžaduje oprávnění k modulu, platný upload aktuálního vlastníka a odpovídající verzi skupin. Změna skupin zneplatní předchozí odkazy. Expirace, odstranění a výměna uploadu odstraní i jeho výstupy a pracovní soubory.
-- Generování probíhá v jednom požadavku. Při nastavení časových limitů aplikačního serveru a reverzní proxy počítejte s velikostí dávky. Úložiště musí mít volné místo na pracovní XLSX, finální soubory a ZIP. Stávající příkaz `cleanup-uploads` uklízí expirované dávky.
+- Generování probíhá v jednom požadavku. Na cílovém hardwaru změřte největší běžný TSV, počet souběžných skupin, paměť a dobu exportu. Podle toho nastavte limit těla požadavku, časové limity aplikačního serveru i proxy a kapacitu pracovní složky. Počítejte s místem na pracovní XLSX, finální soubory a ZIP. Intervalu úklidu a TTL přizpůsobte reálnou délku zpracování a stahování. Stávající příkaz `cleanup-uploads` uklízí expirované dávky při pravidelném spouštění plánovačem portálu.
 
 ## Katalog sourcingu a audit
 
@@ -118,13 +153,24 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 
 ## Co musí potvrdit správce portálu
 
-- Místo registrace Blueprintu, finální URL prefix a zařazení do navigace TPS.
-- Zdroj ověřené identity a stabilní auditní identifikátor uživatele.
-- Skutečný název oprávnění pro přístup k modulu a způsob vyhodnocování politiky.
-- Skutečnou šablonu portálu, názvy jejích bloků, způsob předání motivu a případná omezení načítání lokálního CSS.
-- Kompatibilitu portálového prostředí s Pythonem a Flaskem, cestu mimo adresář nasazení, práva účtu služby a režim zálohování SQLite.
+- Místo registrace, importní název modulu, URL prefix včetně případného prefixu proxy a položku navigace TPS.
+- Zdroj ověřené identity, formát stabilního auditního identifikátoru, skutečná oprávnění pro přístup a editaci, chování při odebrání role a vlastníka přidělování oprávnění.
+- Portálovou ochranu CSRF včetně názvu pole, vydání tokenu a jeho ověřování vůči relaci ve všech workerech. Dále šablonu, její bloky, motiv, CSP a pravidla pro servírování statických souborů stejného původu.
+- Cílové verze Pythonu, SQLite a Flasku, typ WSGI serveru, počet procesů a vláken, limity uploadu a časové limity serveru i proxy. Potvrdit měřením povolenou velikost TSV, dávky a souběh na cílovém systému.
+- Oddělené cesty databáze, uploadů, případných dočasných souborů WSGI/proxy a záloh pro produkci a testy. Potvrdit typ svazku, zámky mezi procesy, atomické operace, volné místo, vlastníka, přístupová práva a vyloučení z veřejného servírování.
+- Účet provozu a plánovače, interval a monitoring úklidu, TTL, retenční pravidla, četnost a umístění záloh. Potvrdit vlastníka obnovy, termín zkoušky obnovy a schvalování návratu k předchozí verzi.
+- Schválený release postup, testovací prostředí, výchozí schéma databáze a importní zdroj, provozní kontakty a způsob ověření po aktualizaci. Před nasazením potvrdit zacházení s firemními soubory v logování, zálohách a repozitáři.
 
-Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní konfigurace portálu nebyla k dispozici.
+Adaptéry a šablona byly ověřeny se syntetickou Flask aplikací. Interní konfigurace portálu nebyla k dispozici. Automatickou simulaci lze zopakovat příkazem `python -m pytest -q -s tests/test_portal_integration.py`. Pokrývá oddělené relace, CSRF hostitele, vlastníka uploadu, souběh exportu a změn sourcingu, úklid při stahování a obnovu ze snímku SQLite. Menší ruční test v prohlížeči lze spustit po nastavení syntetické databáze v2 a soukromé složky pro uploady:
+
+```powershell
+$env:BOM_SPLIT_DATABASE_PATH = 'D:\ExampleQA\synthetic.sqlite3'
+$env:BOM_SPLIT_UPLOAD_DIR = 'D:\ExampleQA\uploads'
+$env:PYTHONPATH = Join-Path (Get-Location) 'tests'
+python -m flask --app portal_simulation:create_browser_app run --host 127.0.0.1 --port 5002
+```
+
+Simulace je dostupná na `http://127.0.0.1:5002/tps/tools/oracle-bom/`. Pro ruční práci poskytuje syntetickou identitu s právem editace pouze na loopbacku.
 
 ## Potvrzená pravidla budoucích revizí BOM
 

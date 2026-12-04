@@ -6,8 +6,8 @@ from typing import Callable
 
 from flask import Blueprint, abort, current_app, g, render_template, request
 
-from app.core.database import DatabaseSchemaError, ItemDatabase
-from app.core.sourcing_editor import SourcingEditor
+from ..core.database import DatabaseSchemaError, ItemDatabase
+from ..core.sourcing_editor import SourcingEditor
 from .sourcing_routes import register_sourcing_routes
 from .sourcing_validation import sourcing_database_is_writable
 from .upload_routes import register_upload_routes
@@ -39,6 +39,8 @@ def get_sourcing_database(*, writable: bool = False) -> ItemDatabase:
 
     try:
         path = Path(value).resolve(strict=True)
+        if current_app.static_folder and path.is_relative_to(Path(current_app.static_folder).resolve()):
+            raise SourcingConfigurationError("Store the sourcing database outside public static directories.")
         if path.is_relative_to(_PROJECT_ROOT) or path.is_relative_to(Path(deployment).resolve()):
             raise SourcingConfigurationError("Store the sourcing database outside the deployment directory.")
         if not path.is_file():

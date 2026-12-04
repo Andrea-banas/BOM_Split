@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from time import time
 from zipfile import ZipFile
 
-from app.core.bom_export import assembly_group_output_name
-from app.core.combined_export import export_bom_with_cost
+from ..core.bom_export import assembly_group_output_name
+from ..core.combined_export import export_bom_with_cost
 
 from .assembly_groups import GroupDraft
 from .sourcing_validation import SourcingReport

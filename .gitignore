@@ -18,12 +18,23 @@ passwords.local.*
 passwords.txt
 
 # SQLite a doprovodné soubory
-*.db
-*.sqlite
-*.sqlite3
-*.db-*
-*.sqlite-*
-*.sqlite3-*
+*.[dD][bB]
+*.[sS][qQ][lL][iI][tT][eE]
+*.[sS][qQ][lL][iI][tT][eE]3
+*.[dD][bB]-*
+*.[sS][qQ][lL][iI][tT][eE]-*
+*.[sS][qQ][lL][iI][tT][eE]3-*
+
+# Firemní vstupy a výstupy BOM. Testovací data se generují dočasně.
+/app/database/
+/output/
+*.[tT][sS][vV]
+*.[cC][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[xX][lL][sS][mM]
+*.[xX][lL][sS][bB]
+*.[zZ][iI][pP]
 
 # Systémové a dočasné soubory
 .DS_Store
