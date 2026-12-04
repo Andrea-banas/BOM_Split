@@ -41,6 +41,16 @@ Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku 
 
 Záložka **Audit history** zobrazuje změny z katalogu i kroku **Sourcing Validation**. Každé auditní události zobrazí změněná pole s původní a novou hodnotou. Historii lze filtrovat podle Item, autora, akce a rozsahu dat v UTC.
 
+## Validace vstupů BOM Revision v Pythonu
+
+```python
+from app.core.revision_input import validate_revision_inputs
+
+result = validate_revision_inputs("current.tsv", ["BOM_Sourcing_Split_ROOT_rev.A00.xlsx"])
+```
+
+Platný `result.batch` obsahuje původní kořeny v pořadí sešitu, následující revize, výstupní názvy, seznam historických listů a ponechané historické výskyty s množstvím a dostupnou cenou jako `Decimal`. Při chybě zůstane `result.batch` prázdný a `result.issues` obsahuje důvod a dostupný kontext pro opravu vstupu. Volitelný `existing_output_names` přijímá názvy už existující v cílové složce. Podporované profily a omezení popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
+
 ## Společný export BOM Split + COST
 
 V adresáři projektu spusťte v PowerShellu následující příkaz s vlastními vstupy a kořeny. Kořeny jedné skupiny oddělte čárkou. Pro více skupin oddělte skupiny novým řádkem v hodnotě `--groups`.

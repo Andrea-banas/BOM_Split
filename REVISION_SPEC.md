@@ -81,6 +81,14 @@ Navržené zpracování:
 - Způsob zápisu detailního Extended Quantity u více ponechaných výskytů a pořadí výsledných událostí se ověří v etapě porovnání a reportování. Doporučené pořadí je vstup, Assembly a první výskyt Item. Žádné automatické toleranční zaokrouhlení není schválené.
 - Přenos formátů a vzorců mezi sešity musí být ověřen v etapě 4.04. Samotné zachování textu vzorce ještě nezaručuje stejný výsledek po aktualizaci základních listů.
 
+## Podpora vstupů v etapě 4.02
+
+- `validate_revision_inputs()` přijímá jeden Oracle TSV a posloupnost názvů nebo cest k předchozím sešitům. Používá stávající parser TSV a rozsahy kořenů. Validační výsledek obsahuje buď celý vstupní snímek, nebo strukturované chyby. SQLite, výstupní sešity a Flask karta patří k následným etapám této funkcionality.
+- Podporovaný sešit má osm základních listů, kanonický název `BOM_Sourcing_Split_<základ>_rev.A00.xlsx` s odpovídající revizí a může obsahovat listy `Revision_<písmeno><NN>`. `Sourcing` může mít A–F nebo A–H s cenami. Ve dvojici `BOMs` a `BOMs_Split` se připouštějí původní nebo stávajícím exportem jednoznačně pojmenovaná duplicitní a prázdná záhlaví. Očekávají se sloupce `Revision` a `Item Seq`. Neznámé aliasy, jiné přípony názvu včetně dřívější varianty `_COST` a nejednoznačně přiřazené řádky se odmítnou.
+- Množství se převezme z jednoznačně odpovídajícího `BOMs` podle původního zápisu. Historický sourcing se hledá v listu `Sourcing` podle přesného klíče `(normalizovaný Item, Description, Type)`. Historická cena má přednostně hodnotu ze sloupce `Unit Cost` v listu `Sourcing`. Pokud tam chybí a původní `BOMs` ji obsahuje u potvrzeného výskytu, lze převzít původní hodnotu z něj. Jinak zůstane `None`. Vzorec `Total cost` a vzorce v historických revizních listech se pro validaci nevyhodnocují.
+- Validátor nepřipisuje současnou Oracle Revision položce před aplikací aktuálního splitu. Budoucí srovnávací etapa musí ověřit jednoznačnost Oracle Revision i na nových ponechaných výskytech.
+- Výchozí limity v `RevisionInputLimits` jsou 25 MiB pro TSV, 64 MiB pro XLSX, 256 MiB pro rozbalený XLSX, 2 048 částí archivu a 2 500 000 buněk na čtený list. Generované názvy a budoucí revizní list se kontrolují před další etapou. Při zadaném `existing_output_names` se ověřuje i kolize se soubory v cílovém umístění.
+
 ## Testovací scénáře
 
 - Jeden vstup i dávka tří sešitů, nezávisle `A00 → A01`, `C00 → C01`, `C09 → C10`. Ověřit hranici 98 a 99 a odmítnutí celé dávky při chybě jediného sešitu.
