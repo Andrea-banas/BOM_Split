@@ -1,0 +1,62 @@
+"""Společný export BOM Split a COST pro web i příkazovou řádku."""
+
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Iterable
+
+from .bom_export import BomExportResult, export_bom_workbooks
+from .bom_selection import AssemblyGroup
+from .cost_export import export_cost_workbook
+from .sourcing_lookup import SourcingRecord
+
+
+def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExportResult, ...]:
+    results = tuple(
+        BomExportResult(output / f"{entry.path.stem.removesuffix('_COST')}.xlsx", entry.precision_warnings)
+        for entry in staged
+    )
+    for result in results:
+        if result.path.exists() or result.path.is_symlink():
+            raise FileExistsError(f"Výstupní soubor již existuje: {result.path}")
+
+    output.mkdir(exist_ok=True)
+    published: list[tuple[Path, os.stat_result]] = []
+    try:
+        for entry, result in zip(staged, results, strict=True):
+            staged_stat = entry.path.stat()
+            # Zveřejni hotový sešit atomicky a odmítni i cíl vytvořený mezi kontrolou a zápisem.
+            if os.name == "nt":
+                os.rename(entry.path, result.path)
+            else:
+                os.link(entry.path, result.path)
+            published.append((result.path, staged_stat))
+    except OSError as publish_error:
+        for path, staged_stat in reversed(published):
+            try:
+                current = path.lstat()
+                # Stejná cesta může od zveřejnění patřit jinému souboru.
+                if (current.st_dev, current.st_ino) == (staged_stat.st_dev, staged_stat.st_ino):
+                    path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as cleanup_error:
+                publish_error.add_note(f"Úklid {path}: {cleanup_error}")
+        raise
+    return results
+
+
+def export_bom_with_cost(
+    tsv: Path, groups: str | tuple[AssemblyGroup, ...], records: Iterable[SourcingRecord], output: Path,
+) -> tuple[BomExportResult, ...]:
+    """Připraví a ocení celou dávku před zveřejněním finálních souborů."""
+    output = output.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Pracovní složka je na stejném svazku jako finální výstup.
+    with TemporaryDirectory(prefix=".bom-split-cost-", dir=output.parent, ignore_cleanup_errors=True) as temp:
+        splits = export_bom_workbooks(tsv, groups, records, temp, summarize_sourcing_errors=True)
+        staged = []
+        for split in splits:
+            cost = export_cost_workbook(split.path, tsv)
+            staged.append(BomExportResult(cost.path, split.precision_warnings + cost.precision_warnings))
+        return _publish(tuple(staged), output)

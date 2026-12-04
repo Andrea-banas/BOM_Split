@@ -394,6 +394,7 @@
 }
 
 .bom-split .bom-split__group-toolbar > button,
+.bom-split .bom-split__group-toolbar > .bom-split__action--primary,
 .bom-split .bom-split__upload-form .bom-split__actions > button[type="submit"] {
   margin-inline-start: auto;
 }
@@ -522,4 +523,27 @@
 
 .bom-split [data-sourcing-validation] [hidden] {
   display: none;
+}
+
+.bom-split .bom-split__export-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.bom-split .bom-split__export-progress progress {
+  width: 7rem;
+  accent-color: var(--bom-split-accent, var(--_bom-accent));
+}
+
+.bom-split .bom-split__export-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+}
+
+.bom-split .bom-split__export-card {
+  overflow-wrap: anywhere;
 }

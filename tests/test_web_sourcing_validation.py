@@ -95,9 +95,11 @@ def test_complete_sourcing_revalidates_before_continue(workflow, tmp_path):
     assert 'data-sourcing-passed role="status">' in response.text
     assert edit(client, groups, "confirm", 3).location == url
     assert f'href="{groups}">Back to Groups</a>' in response.text
-    assert "Excel export is not available yet." in submit(client, url, "continue").text
+    result = submit(client, url, "continue")
+    assert result.status_code == 303
+    assert "Export completed" in client.get(result.location, headers=OWNER).text
     assert db.path.read_bytes() == before
-    assert not list(tmp_path.rglob("*.xlsx"))
+    assert len(list(tmp_path.rglob("*.xlsx"))) == 2
 
     db.update(ItemData("COMPONENT"))
     assert submit(client, url, "continue").status_code == 409

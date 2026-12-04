@@ -31,7 +31,7 @@
       <div><dt>Missing</dt><dd>{{ report.missing }}</dd></div>
       <div><dt>Invalid sourcing</dt><dd>{{ report.invalid }}</dd></div>
     </dl>
-    <p role="status" data-sourcing-status>{% if continued %}Sourcing validated. Excel export is not available yet.{% endif %}</p>
+    <p role="status" data-sourcing-status></p>
     <section class="bom-split__notice bom-split__validation-passed" data-sourcing-passed role="status"{% if not passed %} hidden{% endif %}>
       <svg class="bom-split__icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor">
         <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
@@ -170,11 +170,16 @@
       <p data-sourcing-empty role="status" hidden>No matching rows.</p>
     </section>
     {% endif %}
+    <div class="bom-split__notice bom-split__export-progress" data-export-progress role="status" hidden>
+      <progress aria-label="Generating workbooks"></progress>
+      <span>Generating Excel workbooks…</span>
+    </div>
     <form method="post" class="bom-split__group-toolbar" data-sourcing-toolbar>
       {{ form_fields() }}
+      <input type="hidden" name="action" value="continue">
       <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">Back to Groups</a>
-      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="continue"
-              {% if not passed or continued %}disabled{% endif %}>Continue</button>
+      <button type="submit" class="bom-split__action bom-split__action--primary"
+              {% if not passed %}disabled{% endif %}>Continue</button>
     </form>
   </div>
 </section>

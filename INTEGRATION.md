@@ -99,9 +99,16 @@ Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migra
 - **Continue to validation** vyžaduje neexpirovaný upload ověřeného vlastníka a potvrzené skupiny. Data se čtou z existující databáze SQLite v2. Názvy kategorií a materiálový typ ověřují stejná pravidla jako export. Počty zahrnují unikátní normalizované Item napříč skupinami. Podrobnosti zachovávají všechny dotčené skupiny, kořeny a původní řádky TSV.
 - Validace se řídí stejným pořadím jako export. Nejprve odfiltruje dokumentaci a HSBT, pak ověří sourcing položek potřebných pro hierarchický split včetně pravidel Assemble Secheron a Noble parts.
 - Pro editaci musí `has_sourcing_edit_permission(actor)` výslovně vrátit `True`. Bez adaptéru zůstává stránka pro čtení. Jména oprávnění v příkladu registrace jsou syntetická. Zápis i audit proběhnou v jedné transakci a používají ověřeného autora portálu, aktuální verzi skupin a verzi konkrétního sourcingového záznamu. Souběžná změna vrací HTTP 409.
-- Po opravě se znovu načte aktuální SQLite a zkontrolují se všechny potvrzené skupiny. Akce **Continue** znovu ověří data na serveru. Chybějící nebo neplatný sourcing ji zablokuje. Tento krok žádný XLSX nevytváří.
+- Po opravě se znovu načte aktuální SQLite a zkontrolují se všechny potvrzené skupiny. Akce **Continue** ověří data na serveru těsně před exportem. Pokud je sourcing neúplný, ponechá uživatele ve Validation s aktuální diagnostikou.
 - Potvrzení bezchybného výsledku v prohlížeči vyžaduje aktuální stav z validace na serveru. Při nevyřešeném konfliktu nebo nepotvrzeném zápisu zůstane otevřená tabulka s rozepsanými hodnotami a **Continue** je zablokované.
 - Při založení položky s více variantami Description a Type musí uživatel vybrat dvojici z konkrétního řádku Oracle TSV. Server ověří výběr proti aktuální diagnostice. Při opravě existující položky se Description a Type v databázi zachovají.
+
+## Webový export a stahování
+
+- Export používá stejnou funkci jako CLI. Validace a export pracují se stejným čtecím snímkem zdrojových záznamů SQLite. Ceny se čtou z nahraného Oracle TSV. Chybná cena zastaví celou dávku.
+- Výstup je uložený vedle TSV v soukromém adresáři příslušného uploadu. Stávající souborový zámek brání souběžnému generování a publikace celého adresáře zpřístupní XLSX i případný ZIP najednou. Opakované požadavky se stejnou verzí skupin a stejným sourcingem znovu použijí dokončenou dávku.
+- Zobrazení výsledků i stažení vždy vyžaduje oprávnění k modulu, platný upload aktuálního vlastníka a odpovídající verzi skupin. Změna skupin zneplatní předchozí odkazy. Expirace, odstranění a výměna uploadu odstraní i jeho výstupy a pracovní soubory.
+- Generování probíhá v jednom požadavku. Při nastavení časových limitů aplikačního serveru a reverzní proxy počítejte s velikostí dávky. Úložiště musí mít volné místo na pracovní XLSX, finální soubory a ZIP. Stávající příkaz `cleanup-uploads` uklízí expirované dávky.
 
 ## Co musí potvrdit správce portálu
 

@@ -263,7 +263,7 @@ def _save_workbook(
 
 def export_bom_workbooks(
     tsv_path: str | Path,
-    groups_text: str,
+    groups_text: str | tuple[AssemblyGroup, ...],
     sourcing_records: Iterable[SourcingRecord],
     output_directory: str | Path,
     *,
@@ -272,7 +272,8 @@ def export_bom_workbooks(
 ) -> tuple[BomExportResult, ...]:
     """Ověří všechny skupiny a uloží jeden XLSX pro každý řádek zadání."""
     bom = import_bom(tsv_path)
-    groups = select_assembly_groups(bom, parse_assembly_groups(groups_text))
+    requested = parse_assembly_groups(groups_text) if isinstance(groups_text, str) else groups_text
+    groups = select_assembly_groups(bom, requested)
     records = tuple(sourcing_records)
     directory = Path(output_directory)
     names: set[str] = set()

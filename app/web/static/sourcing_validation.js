@@ -1,5 +1,27 @@
 const validation = document.querySelector("[data-sourcing-validation]");
 const issues = validation?.querySelector("[data-sourcing-issues]");
+const toolbar = validation?.querySelector("[data-sourcing-toolbar]");
+const continueButton = toolbar?.querySelector("button");
+if (continueButton) {
+  const progress = validation.querySelector("[data-export-progress]");
+  let generating = false;
+  toolbar.addEventListener("submit", (event) => {
+    if (generating || continueButton.disabled) {
+      event.preventDefault();
+      return;
+    }
+    generating = true;
+    continueButton.disabled = true;
+    progress.hidden = false;
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && generating) {
+      generating = false;
+      continueButton.disabled = false;
+      progress.hidden = true;
+    }
+  });
+}
 if (issues) {
   const search = issues.querySelector("[data-sourcing-search]");
   const filter = issues.querySelector("[data-sourcing-filter]");
@@ -7,8 +29,6 @@ if (issues) {
   const empty = issues.querySelector("[data-sourcing-empty]");
   const rows = issues.querySelector("[data-sourcing-rows]");
   const feedback = validation.querySelector("[data-sourcing-error]");
-  const toolbar = validation.querySelector("[data-sourcing-toolbar]");
-  const continueButton = toolbar.querySelector("button");
   const passed = validation.querySelector("[data-sourcing-passed]");
   let busy = false;
 
