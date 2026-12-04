@@ -184,6 +184,15 @@ class UploadStore:
         with self.open_upload(actor, upload_id) as opened:
             return opened is not None and self._delete(opened[0])
 
+    def retire_replaced_upload(self, directory: Path) -> None:
+        # Volající drží zámek původního uploadu. Přejmenování odpojí i jeho skupiny.
+        retired = directory.rename(directory.with_name(f".pending-{directory.name}"))
+        try:
+            self._delete(retired)
+        except OSError:
+            # Neúspěšný fyzický úklid zopakuje stávající cleanup-uploads.
+            pass
+
     @staticmethod
     def _delete(directory: Path) -> bool:
         try:

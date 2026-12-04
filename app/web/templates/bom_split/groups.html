@@ -32,11 +32,14 @@
       <ol class="bom-split__steps" aria-label="BOM Split progress">
         <li>Upload</li><li aria-current="step">Groups</li><li>Validation</li><li>Export</li>
       </ol>
-      <p>{{ receipt.filename }} · {{ roots | length }} root assemblies</p>
+      <div class="bom-split__card-top">
+        <p>{{ receipt.filename }} · {{ receipt.total_rows }} BOM rows · {{ receipt.roots | length }} root assemblies</p>
+        <a class="bom-split__action" href="{{ url_for('.replace_upload', upload_id=upload_id) }}">Change file</a>
+      </div>
     </header>
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
-    {% if draft.confirmed %}<p class="bom-split__notice" role="status">Groups confirmed. Next step: sourcing validation (not available yet).</p>{% endif %}
     {% set ambiguous = receipt.ambiguous_roots %}
+    {% if ambiguous %}<p class="bom-split__notice" role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected.</p>{% endif %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id) %}
     <div class="bom-split__group-layout" data-assembly-board>
       <section class="bom-split__card bom-split__drop-target" aria-labelledby="available-assemblies" data-destination="">
@@ -95,7 +98,7 @@
     </div>
     <form method="post" action="{{ action_url }}" class="bom-split__group-toolbar">
       {{ form_fields() }}
-      <a class="bom-split__action" href="{{ url_for('.upload_receipt', upload_id=upload_id) }}">Back</a>
+      <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
       <details class="bom-split__output-preview">
         <summary><strong>Expected output:</strong> {{ output_count }} {{ "XLSX file" if output_count == 1 else "XLSX files" }}</summary>
         <ul>
@@ -105,7 +108,7 @@
           {% if not memberships %}<li>No groups selected.</li>{% endif %}
         </ul>
       </details>
-      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm">Confirm groups</button>
+      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm">Continue to validation</button>
     </form>
   </div>
 </section>

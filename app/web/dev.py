@@ -14,6 +14,7 @@ def create_app() -> Flask:
     app.secret_key = token_bytes(32)
     app.config["BOM_SPLIT_DATABASE_PATH"] = os.environ.get("BOM_SPLIT_DATABASE_PATH")
     app.config["BOM_SPLIT_UPLOAD_DIR"] = os.environ.get("BOM_SPLIT_UPLOAD_DIR")
+    app.config["BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT"] = os.environ.get("BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT") == "1"
 
     def local_identity() -> str | None:
         if request.remote_addr in ("127.0.0.1", "::1"):
@@ -32,6 +33,9 @@ def create_app() -> Flask:
     app.register_blueprint(create_blueprint(
         resolve_identity=local_identity,
         has_permission=lambda actor: actor == "local-developer",
+        has_sourcing_edit_permission=lambda actor: (
+            actor == "local-developer" and app.config["BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT"]
+        ),
         issue_csrf_token=local_csrf_token,
         validate_csrf_token=validate_local_csrf,
     ))

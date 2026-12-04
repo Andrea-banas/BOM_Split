@@ -29,9 +29,11 @@ $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
 New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 ```
 
-Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření souboru zvolte **Continue**. Krok **Groups** začíná se třemi skupinami. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
+Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření TSV se otevře přímo krok **Groups** se třemi skupinami. **Change file** umožní nahradit TSV. Původní skupiny se odstraní až po úspěšné validaci nového souboru. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
 
-Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Confirm groups** uloží neprázdné skupiny a vyžaduje alespoň jednu. Další zpracování je zatím dostupné přes CLI. Integraci s portálem, CSRF, limity a úklid souborů popisuje [INTEGRATION.md](INTEGRATION.md).
+Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Continue to validation** ověří a uloží neprázdné skupiny a rovnou otevře validaci sourcingu.
+
+Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel ukládá změny po řádcích. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Po potvrzené bezchybné validaci se tabulka a filtry skryjí a zobrazí se **Validation passed**. Pokud zbývá konflikt nebo nepotvrzený zápis, tabulka ponechá rozepsané hodnoty k vyřešení. Excel se zatím vytváří přes CLI. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
 
 ## Společný export BOM Split + COST
 

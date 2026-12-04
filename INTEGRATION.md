@@ -14,10 +14,11 @@ python -m venv .venv
 
 Otevřete `http://127.0.0.1:5000/bom-split/`. Lokální továrna poskytuje syntetickou vývojovou identitu pouze pro loopback. Tento režim je určený pro lokální práci a testování.
 
-Volitelně před spuštěním nastavte absolutní cestu k existující testovací databázi v2:
+Pro místní ověření kroku Validation nastavte před spuštěním absolutní cestu k existující testovací databázi v2. Volitelný druhý řádek povolí opravy v lokálním náhledu. Použijte ho pouze s testovací databází.
 
 ```powershell
 $env:BOM_SPLIT_DATABASE_PATH = 'D:\ExampleData\BOMSplit\sourcing-test.sqlite3'
+$env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 ```
 
 Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
@@ -42,6 +43,7 @@ portal_app.register_blueprint(create_blueprint(
     url_prefix="/tps/bom-split",
     resolve_identity=lambda: example_identity_service.current_user_id(),
     has_permission=lambda actor: example_policy.allows(actor, "bom_split.view"),
+    has_sourcing_edit_permission=lambda actor: example_policy.allows(actor, "bom_split.sourcing.edit"),
     issue_csrf_token=lambda: example_csrf.issue_token(),
     validate_csrf_token=lambda token: example_csrf.is_valid(token),
 ))
@@ -70,7 +72,7 @@ Styly jsou omezené na namespace `.bom-split`. Modul respektuje `data-theme="lig
 - `BOM_SPLIT_UPLOAD_MAX_BYTES` omezuje samotný TSV, výchozí hodnota je 25 MiB. Modul omezuje také velikost požadavku před načtením multipart formuláře. Pokud je limit portálu nebo proxy přísnější, uplatní se i ten.
 - `BOM_SPLIT_UPLOAD_TTL_SECONDS` udává životnost potvrzeného uploadu od uložení, výchozí hodnota je 3 600 sekund. Při otevření expirovaného uploadu se soubor odstraní. Pro úklid souborů, ke kterým se uživatel nevrátí, naplánujte pod účtem služby pravidelný běh příkazu níže se stejnou Flask konfigurací.
 - `issue_csrf_token()` vrací token svázaný s aktuální relací. `validate_csrf_token(token)` vrací `True` po jeho ověření proti téže relaci. Modul používá formulářové pole `csrf_token` a vyžaduje oba adaptéry. Pokud portál validuje token i globálně, připojte adaptéry k téže ochraně a zachovejte její nastavení. Lokální náhled má vlastní vývojovou relaci.
-- Potvrzení a odstranění uploadu vyžaduje ověřenou identitu vlastníka. URL předává kroku Groups serverem vygenerované ID. Původní jméno se zobrazuje v souhrnu. Uložený soubor má pevný interní název a původní bajty.
+- Po validaci upload přesměruje do Groups se serverem vygenerovaným ID. V záhlaví Groups je původní jméno. Uložený soubor má pevný interní název a původní bajty. Při výměně server ověří vlastníka a verzi skupin. Původní upload včetně skupin vyřadí až po úspěšné validaci nového TSV.
 - Upload ověřuje také hlavičky `Description` ve sloupci C a `Type` ve sloupci E. Pokud normalizovaný Item označuje více kořenů s `Level = 1`, souhrn označí všechny jeho výskyty jako **Ambiguous**. Upload pokračuje, pokud existuje alespoň jeden jednoznačný kořen. Krok Groups výběr nejednoznačného Item odmítne.
 - Příkaz úklidu odstraňuje i osiřelé adresáře `.pending-<UUID>`. Běžící upload drží zámek operačního systému od vytvoření do zveřejnění nebo odstranění adresáře. Ukončením procesu se zámek uvolní. Úložiště musí podporovat souborové zámky mezi procesy. Případné adresáře se starším formátem jména `.pending-*` bez UUID správce uklidí až po zastavení všech procesů starého sestavení, protože tato sestavení zámek nepoužívají.
 
@@ -82,7 +84,7 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 
 ## Seskupování sestav
 
-- **Continue** v souhrnu uploadu otevře **Groups**. Krok vyžaduje stejného vlastníka a platný upload. Všechny změny používají stávající ochranu CSRF. **Back** vrátí uživatele do souhrnu se zachovaným výběrem.
+- **Continue to validation** ověří skupiny, uloží jejich výběr a rovnou otevře Validation. Krok vyžaduje stejného vlastníka a platný upload. Všechny změny používají stávající ochranu CSRF. Návrat přes **Back to Groups** zachová výběr.
 - Nový výběr začíná se třemi prázdnými skupinami. Přetažení i klávesnicové ovládání používají stejné POST operace serveru. Server ověřuje výběr stávajícím jádrem BOM. Kořen může být ve více skupinách, v každé nejvýše jednou. Potvrzení prázdné skupiny vynechá a vyžaduje alespoň jednu neprázdnou skupinu s platným názvem výstupu. Názvy se nesmí vzájemně překrývat podle pravidel Excel exportu.
 - Rozpracované i potvrzené skupiny se ukládají atomicky do `groups.json` vedle příslušného souboru TSV. Změny i úklid používají stejný souborový zámek. Formulář se starší verzí stavu dostane odpověď HTTP 409. Odstranění nebo expirace uploadu odstraní také skupiny a návrat mezi kroky životnost uploadu neprodlužuje.
 
@@ -91,6 +93,15 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 `BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující SQLite databázi v2 na trvalém zapisovatelném úložišti. Uložte ji mimo adresář s aplikací a mimo kořen nasazení. `BOM_SPLIT_DEPLOYMENT_ROOT` může vymezit společný kořen všech verzí portálu. Výchozí hranicí je `portal_app.root_path`.
 
 Načtení stránky pouze ověří schéma v režimu čtení. Vytvoření a migraci databáze provádí správce samostatně podle [README](README.md). Databázový soubor i rodičovská složka musí umožnit zápis budoucímu procesu portálu. Složka musí přežít výměnu nasazené verze a mít nastavené zálohování. Chybná konfigurace se zobrazí jako obecná diagnostika bez cesty, obsahu databáze nebo výpisu výjimky.
+
+## Validace sourcingu
+
+- **Continue to validation** vyžaduje neexpirovaný upload ověřeného vlastníka a potvrzené skupiny. Data se čtou z existující databáze SQLite v2. Názvy kategorií a materiálový typ ověřují stejná pravidla jako export. Počty zahrnují unikátní normalizované Item napříč skupinami. Podrobnosti zachovávají všechny dotčené skupiny, kořeny a původní řádky TSV.
+- Validace se řídí stejným pořadím jako export. Nejprve odfiltruje dokumentaci a HSBT, pak ověří sourcing položek potřebných pro hierarchický split včetně pravidel Assemble Secheron a Noble parts.
+- Pro editaci musí `has_sourcing_edit_permission(actor)` výslovně vrátit `True`. Bez adaptéru zůstává stránka pro čtení. Jména oprávnění v příkladu registrace jsou syntetická. Zápis i audit proběhnou v jedné transakci a používají ověřeného autora portálu, aktuální verzi skupin a verzi konkrétního sourcingového záznamu. Souběžná změna vrací HTTP 409.
+- Po opravě se znovu načte aktuální SQLite a zkontrolují se všechny potvrzené skupiny. Akce **Continue** znovu ověří data na serveru. Chybějící nebo neplatný sourcing ji zablokuje. Tento krok žádný XLSX nevytváří.
+- Potvrzení bezchybného výsledku v prohlížeči vyžaduje aktuální stav z validace na serveru. Při nevyřešeném konfliktu nebo nepotvrzeném zápisu zůstane otevřená tabulka s rozepsanými hodnotami a **Continue** je zablokované.
+- Při založení položky s více variantami Description a Type musí uživatel vybrat dvojici z konkrétního řádku Oracle TSV. Server ověří výběr proti aktuální diagnostice. Při opravě existující položky se Description a Type v databázi zachovají.
 
 ## Co musí potvrdit správce portálu
 

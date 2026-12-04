@@ -1,6 +1,5 @@
 """Blueprint pro připojení BOM Splitu do existujícího Flask portálu."""
 
-import os
 import sqlite3
 from pathlib import Path
 from typing import Callable
@@ -9,6 +8,7 @@ from flask import Blueprint, abort, current_app, g, render_template
 
 from app.core.database import DatabaseSchemaError, ItemDatabase
 from app.core.sourcing_editor import SourcingEditor
+from .sourcing_validation import sourcing_database_is_writable
 from .upload_routes import register_upload_routes
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +26,7 @@ def current_actor() -> str:
     return actor
 
 
-def get_sourcing_editor() -> SourcingEditor:
+def get_sourcing_database(*, writable: bool = False) -> ItemDatabase:
     """Otevře existující sourcingovou databázi, bez inicializace nebo migrace."""
     current_actor()
     value = current_app.config.get("BOM_SPLIT_DATABASE_PATH")
@@ -40,7 +40,9 @@ def get_sourcing_editor() -> SourcingEditor:
         path = Path(value).resolve(strict=True)
         if path.is_relative_to(_PROJECT_ROOT) or path.is_relative_to(Path(deployment).resolve()):
             raise SourcingConfigurationError("Store the sourcing database outside the deployment directory.")
-        if not path.is_file() or not os.access(path, os.W_OK) or not os.access(path.parent, os.W_OK):
+        if not path.is_file():
+            raise SourcingConfigurationError("The sourcing database is unavailable. Contact your administrator.")
+        if writable and not sourcing_database_is_writable(path):
             raise SourcingConfigurationError("The sourcing database must be on writable storage.")
         database = ItemDatabase(path)
         database.check_schema()
@@ -50,7 +52,11 @@ def get_sourcing_editor() -> SourcingEditor:
         raise
     except (OSError, sqlite3.Error, ValueError, RuntimeError):
         raise SourcingConfigurationError("The sourcing database is unavailable. Contact your administrator.") from None
-    return SourcingEditor(database)
+    return database
+
+
+def get_sourcing_editor() -> SourcingEditor:
+    return SourcingEditor(get_sourcing_database(writable=True))
 
 
 def create_blueprint(
@@ -58,6 +64,7 @@ def create_blueprint(
     url_prefix: str = "/bom-split",
     resolve_identity: Callable[[], str | None] | None = None,
     has_permission: Callable[[str], bool] | None = None,
+    has_sourcing_edit_permission: Callable[[str], bool] | None = None,
     issue_csrf_token: Callable[[], str] | None = None,
     validate_csrf_token: Callable[[str], bool] | None = None,
 ) -> Blueprint:
@@ -95,5 +102,8 @@ def create_blueprint(
             database_notice=database_notice,
         )
 
-    register_upload_routes(blueprint, current_actor, issue_csrf_token, validate_csrf_token)
+    register_upload_routes(
+        blueprint, current_actor, issue_csrf_token, validate_csrf_token,
+        get_sourcing_database, has_sourcing_edit_permission,
+    )
     return blueprint

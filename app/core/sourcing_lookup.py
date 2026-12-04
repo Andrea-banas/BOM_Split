@@ -7,7 +7,7 @@ from .bom_import import BomRow
 from .hsbt_filtering import HsbtFilteringResult
 from .item_normalization import normalize_item
 
-_ALLOWED_SOURCING = frozenset(
+ALLOWED_SOURCING = frozenset(
     {
         "Buy America",
         "Assemble America",
@@ -114,7 +114,7 @@ def _sourcing_field_issues(sourcing: str | None, material_type: str | None) -> t
         errors.append(SourcingIssueReason("invalid_sourcing_type", "Sourcing musí být text."))
     elif sourcing is None or not sourcing.strip():
         errors.append(SourcingIssueReason("missing_sourcing", "chybí Sourcing."))
-    elif sourcing not in _ALLOWED_SOURCING:
+    elif sourcing not in ALLOWED_SOURCING:
         errors.append(SourcingIssueReason("unsupported_sourcing", f"nepovolený Sourcing {sourcing!r}."))
     if material_type is not None and not isinstance(material_type, str):
         errors.append(SourcingIssueReason("invalid_material_type", "Material type musí být text."))

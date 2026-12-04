@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 from .item_normalization import normalize_item
-from .sourcing_lookup import SourcingRecord, _ALLOWED_SOURCING
+from .sourcing_lookup import ALLOWED_SOURCING, SourcingRecord
 
 _SCHEMA_VERSION = 2
 _APPLICATION_ID = 0x424F4D53
@@ -72,6 +72,13 @@ class StoredItem:
     created_at: str
     updated_at: str
 
+    def to_sourcing_record(self) -> SourcingRecord:
+        data = self.data
+        return SourcingRecord(
+            data.item, data.description or "", data.type or "", data.sourcing, data.material_type,
+            data.special_alert or "",
+        )
+
 
 class ItemVersionConflict(ValueError):
     """Položka byla změněna po načtení upravované verze."""
@@ -131,7 +138,7 @@ def _encode(data: ItemData) -> dict[str, str | None]:
         if field != "item":
             values[field] = _optional_text(values[field])
     sourcing = values["sourcing"]
-    if sourcing is not None and sourcing not in _ALLOWED_SOURCING:
+    if sourcing is not None and sourcing not in ALLOWED_SOURCING:
         raise ValueError(f"Nepovolená hodnota Sourcing: {sourcing!r}.")
     return values
 
@@ -291,21 +298,19 @@ class ItemDatabase:
 
     def read_sourcing_records(self) -> tuple[SourcingRecord, ...]:
         """Přečte sourcing v2 v jedné transakci bez inicializace nebo migrace."""
+        return tuple(item.to_sourcing_record() for item in self.read_sourcing_items())
+
+    def read_sourcing_items(self) -> tuple[StoredItem, ...]:
+        """Přečte sourcing i verze záznamů ve stejném snímku databáze."""
         with self._connection() as db:
             db.execute("BEGIN")
             _validate_schema(db, _SCHEMA_VERSION)
-            rows = db.execute(
-                "SELECT item_key, item, description, type, sourcing, material_type, special_alert "
-                "FROM items ORDER BY item_key"
-            )
-            records: list[SourcingRecord] = []
+            rows = db.execute("SELECT * FROM items ORDER BY item_key")
+            records: list[StoredItem] = []
             for row in rows:
                 if not isinstance(row["item"], str) or normalize_item(row["item"]) != row["item_key"]:
                     raise DatabaseSchemaError(f"Položka {row['item_key']!r} má neplatný normalizovaný klíč.")
-                records.append(SourcingRecord(
-                    row["item"], row["description"] or "", row["type"] or "", row["sourcing"],
-                    row["material_type"], row["special_alert"] or "",
-                ))
+                records.append(_as_stored(row))
             return tuple(records)
 
     def insert(self, data: ItemData, *, actor: str | None = None, source: str | None = None) -> StoredItem:
