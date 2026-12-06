@@ -98,6 +98,8 @@ Navržené zpracování:
 - Historické vzorce mohou používat statické odkazy A1 na stejný list nebo na přenášené historické listy, běžné operátory a ověřené funkce `ABS`, `AND`, `AVERAGE`, `COUNT`, `COUNTA`, `IF`, `MAX`, `MIN`, `NOT`, `OR`, `ROUND`, `SUM`. Odkaz na obnovený základní list, externí odkaz, dynamický nebo sdílený vzorec, neověřený objekt, závislost na nekompatibilním motivu, paletě či datovém systému nebo nepodporované nastavení výpočtu zastaví dávku. Mezi nepodporované historické objekty patří tabulky, komentáře, grafy, podmíněné formátování, ověřování dat a vlastní pojmenované styly. Externí souborové vztahy a neověřené aktivní prvky se odmítají v celém vstupním sešitu.
 - Po úspěchu se zveřejní jediným atomickým přejmenováním nový adresář dávky, který obsahuje všechny aktualizované sešity a společný report. Rodič musí existovat a být vhodný pro soukromé soubory. Cíl má být na podporovaném souborovém systému Windows nebo Linuxu s `renameat2(RENAME_NOREPLACE)`. Kolize zanechá existující adresář beze změny. Flask postup používá stejnou atomickou publikaci ve svém soukromém úložišti.
 
+Historické `Unnamed_48` a exportní `Blank_48` jsou podporovaná záhlaví sloupce AV v listu `BOMs_Split`, pokud má odpovídající původní sloupec v `BOMs` prázdné záhlaví. Na dalších pozicích nebo pro skutečně pojmenovaný zdrojový sloupec platí běžná kontrola záhlaví.
+
 ## Flask postup 4.06–4.07
 
 Karta **BOM Revision** používá Blueprint, identitu, oprávnění a CSRF hostitelského portálu. Jeden formulář přijímá aktuální TSV a dřívější XLSX. Modul z nich rozpozná kořeny a zobrazí přechod revizí. Sourcingové opravy používají společnou tabulku a `SourcingEditor`. Autor a zdroj změny jsou součástí auditu. Na export bez úprav sourcingu stačí přístup k modulu.

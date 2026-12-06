@@ -130,7 +130,22 @@
           <tr id="{{ detail_id }}" class="bom-split__sourcing-detail" hidden>
             <td colspan="8">
               <p><strong>Reason</strong></p>
-              <ul>{% for reason in diagnostic.reasons %}<li>{{ labels.get(reason.code, reason.message) }}</li>{% endfor %}</ul>
+              <ul>{% for reason in diagnostic.reasons %}
+                <li>{{ labels.get(reason.code, "The sourcing record is invalid.") }}
+                  {% if reason.code == "missing_record" %}
+                    Expected: a sourcing record for this Item. Add one with an allowed Sourcing and a Material type.
+                  {% elif reason.code in ("missing_sourcing", "unsupported_sourcing", "invalid_sourcing_type") %}
+                    Found: {{ (stored.sourcing or "(blank)") if stored else "(blank)" }}.
+                    Expected: {{ choices|join(", ") }}. Choose an allowed Sourcing and save.
+                  {% elif reason.code in ("missing_material_type", "invalid_material_type") %}
+                    Found: {{ (stored.material_type or "(blank)") if stored else "(blank)" }}.
+                    Expected: a non-empty Material type. Enter it and save.
+                  {% elif reason.code == "duplicate_record" %}
+                    Expected: one record for this Item. Ask the database administrator to resolve the duplicate.
+                  {% else %}
+                    Check the indicated Item in Oracle and export the BOM again.
+                  {% endif %}
+                </li>{% endfor %}</ul>
               {% if stored and stored.sourcing and stored.sourcing not in choices %}<p>Current sourcing: {{ stored.sourcing }}</p>{% endif %}
               {% if differs %}
               <p>Description or Type differs between Oracle occurrences.</p>
@@ -151,7 +166,7 @@
                 <li>{% if revision_workflow %}{{ revision_batch.workbooks[occurrence_group.group.line_number - 1].path.name }}{% else %}Group {{ occurrence_group.group.line_number }}{% endif %}
                   <ul>
                   {% for occurrence in occurrence_group.occurrences %}
-                    <li>{{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}
+                    <li>{{ revision_files[0].name if revision_workflow else receipt.filename }} · Assembly {{ occurrence.root_item }} · TSV row {{ occurrence.tsv_line_number }}
                       {% if differs %}<div>
                         Description: <span data-sourcing-label>{{ occurrence.description }}</span> ·
                         Type: <span data-sourcing-label>{{ occurrence.type }}</span>

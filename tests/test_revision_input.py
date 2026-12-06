@@ -346,3 +346,29 @@ def test_download_copy_and_original_have_same_canonical_output_and_collide(tmp_p
     validation = validate_revision_inputs(oracle, [original, duplicate])
     assert validation.batch is None
     assert [(issue.code, issue.workbook) for issue in validation.issues] == [("output_collision", duplicate.name)]
+
+@pytest.mark.parametrize("heading", ["Blank_48", "Unnamed_48"])
+def test_accepts_legacy_placeholder_only_for_original_empty_av(tmp_path, heading):
+    headers = (*HEADERS[:19], *(f"Column {index}" for index in range(19, 47)), "")
+    rows = tuple((*row, *("" for _ in range(27))) for row in simple_rows())
+    oracle = make_tsv(tmp_path, rows, headers=headers)
+    split = (*_split_headers(headers)[:47], heading)
+    previous = make_workbook(tmp_path, "legacy", "A00", rows, raw_headers=headers, split_headers=split)
+    before = previous.read_bytes()
+    validation = validate_revision_inputs(oracle, [previous])
+    assert validation.is_valid, validation.issues
+    assert previous.read_bytes() == before
+
+
+@pytest.mark.parametrize(("original", "position", "expected"), [("Owner", 47, "Owner"), ("", 46, "Column 46")])
+def test_placeholder_does_not_hide_a_named_or_misplaced_column(tmp_path, original, position, expected):
+    headers = (*HEADERS[:19], *(f"Column {index}" for index in range(19, 47)), original)
+    rows = tuple((*row, *("" for _ in range(27))) for row in simple_rows())
+    oracle = make_tsv(tmp_path, rows, headers=headers)
+    split = list(_split_headers(headers))
+    split[position] = "Unnamed_48"
+    previous = make_workbook(tmp_path, "incompatible", "A00", rows, raw_headers=headers, split_headers=tuple(split))
+    [issue] = validate_revision_inputs(oracle, [previous]).issues
+    assert (issue.sheet, issue.cell, issue.found, issue.expected) == (
+        "BOMs_Split", "AV1" if position == 47 else "AU1", "Unnamed_48", expected,
+    )

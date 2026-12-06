@@ -374,3 +374,18 @@ def test_bom_home_navigation_uses_prefixed_dashboard_across_workflows(tmp_path):
         assert 'aria-label="BOM Split navigation"' in page.text
         assert f'src="{PREFIX}/bom-split-assets/workflow_navigation.js"' in page.text
     assert "Back to Groups" in editor.get(new_validation).text and "Continue" in editor.get(new_validation).text
+
+def test_revision_header_diagnostic_displays_cell_values_and_action(revision_fixture):
+    portal, fixture = revision_fixture
+    editor = user(portal, EDITOR)
+    past = fixture.history[0]
+    with closing(load_workbook(past)) as book:
+        book["BOMs_Split"]["C1"] = "Wrong <heading>"
+        book.save(past)
+    validation, _, _ = _upload(editor, fixture, history=(past,))
+    response = editor.get(validation)
+    assert response.status_code == 422
+    for part in (past.name, "BOMs_Split", "C1", "Wrong &lt;heading&gt;", "Description",
+                 "does not match the corresponding column", "Upload the original BOM Split workbook"):
+        assert part in response.text
+    assert str(fixture.uploads) not in response.text and "Wrong <heading>" not in response.text

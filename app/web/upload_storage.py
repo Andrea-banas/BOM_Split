@@ -22,6 +22,7 @@ else:
 from ..core.bom_import import BomImportError, import_bom
 from ..core.cost_lookup import UnitCostLookupError, find_unit_cost_column
 from ..core.item_normalization import normalize_item
+from .diagnostics import input_error
 
 
 class UploadError(ValueError):
@@ -183,10 +184,13 @@ class UploadStore(UploadDirectoryStore[UploadReceipt]):
                 while chunk := stream.read(64 * 1024):
                     size += len(chunk)
                     if size > self.max_bytes:
-                        raise UploadTooLarge("The file exceeds the upload size limit.")
+                        raise UploadTooLarge(input_error("The file exceeds the upload size limit.", file=filename,
+                            found=f"At least {size} bytes", expected=f"At most {self.max_bytes} bytes",
+                            remedy="Export a smaller Oracle TSV and upload it again."))
                     target.write(chunk)
             if not size:
-                raise UploadError("The TSV is empty.")
+                raise UploadError(input_error("The TSV is empty.", file=filename, found="0 bytes",
+                                              expected="An Oracle header and BOM rows", remedy="Export the BOM again from Oracle."))
             receipt = self._validate(source, filename, size)
             (staging / "receipt.json").write_text(json.dumps(asdict(receipt)), encoding="utf-8")
             # Potvrzení lze otevřít až po uložení a kontrole celého souboru.
@@ -198,10 +202,11 @@ class UploadStore(UploadDirectoryStore[UploadReceipt]):
         try:
             bom = import_bom(source)
         except BomImportError as error:
-            raise UploadError(
-                f"Invalid Oracle TSV at line {error.line_number}. "
-                "Check the UTF-8/UTF-16 encoding, required columns, Level and quantities."
-            ) from None
+            raise UploadError(input_error(
+                f"Invalid Oracle TSV at line {error.line_number}. {error.reason}", file=filename, cell=error.cell,
+                row=error.line_number, assembly=error.assembly, item=error.item, found=error.found,
+                expected=error.expected, remedy="Check the indicated row in Oracle and export the TSV again.",
+            )) from None
         required_headers = (
             (0, "Level"), (1, "Item"), (2, "Description"), (4, "Type"),
             (14, "Quantity"), (17, "Extended Quantity"),
@@ -209,16 +214,28 @@ class UploadStore(UploadDirectoryStore[UploadReceipt]):
         for column, name in required_headers:
             if bom.headers[column].strip() != name:
                 letter = chr(ord("A") + column)
-                raise UploadError(f"The TSV must have the {name} header in column {letter}.")
+                raise UploadError(input_error(
+                    f"The TSV must have the {name} header in column {letter}.", file=filename, cell=f"{letter}1",
+                    found=bom.headers[column], expected=name, remedy="Export the BOM with its original column order.",
+                ))
         try:
             find_unit_cost_column(bom.headers)
         except UnitCostLookupError:
-            raise UploadError("The TSV must have exactly one Unit Cost column, separate from Item.") from None
+            raise UploadError(input_error(
+                "The TSV must have exactly one Unit Cost column, separate from Item.", file=filename, row=1,
+                found=sum(name.strip() == "Unit Cost" for name in bom.headers), expected="One Unit Cost heading outside B1",
+                remedy="Include Unit Cost exactly once in the Oracle export.",
+            )) from None
         roots = tuple(normalize_item(row.item) for row in bom.rows if row.level == 1)
         if not roots:
-            raise UploadError("The TSV must contain at least one Level 1 root assembly.")
+            raise UploadError(input_error("The TSV must contain at least one Level 1 root assembly.", file=filename,
+                                          found=0, expected="At least one Level 1 row",
+                                          remedy="Export the BOM with its root assemblies included."))
         if "" in roots:
-            raise UploadError("Each Level 1 root assembly must have an Item.")
+            root = next(row for row in bom.rows if row.level == 1 and not normalize_item(row.item))
+            raise UploadError(input_error("Each Level 1 root assembly must have an Item.", file=filename,
+                                          cell=f"B{root.line_number}", found=root.item, expected="A root Item",
+                                          remedy="Correct the missing root Item in Oracle and export again."))
         receipt = UploadReceipt(filename, size, len(bom.rows), roots, time() + self.ttl_seconds)
         if receipt.ambiguous_roots == set(roots):
             raise UploadError("All Level 1 root Items are ambiguous after normalization. Provide a TSV with a unique root.")

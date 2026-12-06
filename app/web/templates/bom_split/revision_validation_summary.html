@@ -24,16 +24,21 @@
   <h2 id="revision-issues-heading">Revision issues</h2>
   <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Revision issues">
     <table class="bom-split__sourcing-table bom-split__revision-table">
-      <thead><tr><th scope="col">Workbook or TSV</th><th scope="col">Assembly</th><th scope="col">Item</th><th scope="col">Reason</th></tr></thead>
+      <thead><tr><th scope="col">Workbook or TSV</th><th scope="col">Assembly</th><th scope="col">Item</th><th scope="col">Found</th><th scope="col">Expected</th><th scope="col">Reason and next step</th></tr></thead>
       <tbody>
       {% for issue in revision_issues %}
         <tr>
           <td>{{ issue.workbook or issue.source or "—" }}
-            {% if issue.sheet or issue.row %}<small>{{ issue.sheet or "Oracle TSV" }}{% if issue.row %} · row {{ issue.row }}{% endif %}</small>{% endif %}
+            {% if issue.source and issue.workbook %}<small>{{ issue.source }}</small>{% endif %}
+            {% if issue.sheet or issue.row or issue.cell %}<small>{{ issue.sheet or "Oracle TSV" }}{% if issue.cell %} · {{ issue.cell }}{% endif %}{% if issue.row %} · row {{ issue.row }}{% endif %}</small>{% endif %}
           </td>
           <td class="bom-split__sourcing-item">{{ issue.assembly or "—" }}</td>
           <td class="bom-split__sourcing-item">{{ issue.item or "—" }}</td>
-          <td>{{ revision_messages.get(issue.code, "The revision input could not be processed.") }}</td>
+          <td>{{ (issue.found|string|truncate(240, true) or "(blank)") if issue.found is not none else "—" }}</td>
+          <td>{{ issue.expected|string|truncate(240, true) if issue.expected is not none else "—" }}</td>
+          <td>{{ issue.user_reason or revision_messages.get(issue.code, "The revision input could not be processed.") }}
+            <small>{{ issue.remedy or revision_remedies.get(issue.code, "Check the indicated source and retry. Contact the portal administrator if the problem persists.") }}</small>
+          </td>
         </tr>
       {% endfor %}
       </tbody>

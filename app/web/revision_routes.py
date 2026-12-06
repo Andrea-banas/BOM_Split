@@ -12,6 +12,7 @@ from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.revision_input import RevisionBatchInput, RevisionIssue, validate_revision_inputs
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
+from .diagnostics import sourcing_form_error
 from .revision_storage import REPORT_NAME, ZIP_NAME, generate_revision, published_revision
 from .sourcing_validation import (
     MetadataSelectionError, SourcingReport, SourcingStateConflict, build_sourcing_report, repair_sourcing,
@@ -70,6 +71,24 @@ _ISSUE_MESSAGES = {
     "output_check": "The generated workbook failed the final structure check.",
     "workbook_export": "The workbook could not be generated. Check the historical workbook and Oracle prices.",
     "batch_export": "The revision batch could not be prepared.",
+}
+
+
+_ISSUE_REMEDIES = {
+    "invalid_filename": "Choose a previously exported BOM_Sourcing_Split_<name>_rev.A00.xlsx workbook.",
+    "invalid_tsv": "Export a fresh tab-separated Oracle file with the required columns.",
+    "invalid_xlsx": "Open the workbook in Excel to check it, then use an intact original export.",
+    "missing_sheet": "Use a previous BOM Split export with all eight base sheets.",
+    "ambiguous_occurrence": "Use the original export with unchanged BOMs and BOMs_Split rows.",
+    "unmatched_occurrence": "Use the original export with unchanged BOMs and BOMs_Split rows.",
+    "ambiguous_revision": "Check the Oracle Revision for every occurrence of this Item under this root, then export again.",
+    "output_collision": "Keep one previous copy for each expected output workbook and start the batch again.",
+    "sheet_collision": "Choose the original workbook for the stated revision.",
+    "revision_limit": "Ask the BOM owner for a supported starting revision.",
+    "unsafe_archive": "Upload a fresh, unencrypted workbook from the approved export process.",
+    "unsafe_workbook": "Use an original workbook without external links or active content.",
+    "unsupported_history": "Use an original workbook whose history does not depend on unsupported objects or rebuilt sheets.",
+    "publication_failed": "Retry the batch. If publication still fails, contact the portal administrator.",
 }
 
 
@@ -191,7 +210,11 @@ def register_revision_routes(
                                 error, status = "Sourcing changed. Review the current values before saving.", 409
                                 report = build_sourcing_report(batch.oracle, groups, database)
                             except SourcingEditValidationError:
-                                error, status = "Choose an allowed sourcing value and enter a material type.", 400
+                                error, status = sourcing_form_error(
+                                    request.form.get("item", ""), request.form.get("sourcing", ""),
+                                    request.form.get("material_type", ""),
+                                    filename=receipt.files[0].name,
+                                ), 400
                             except MetadataSelectionError as failure:
                                 error, status = str(failure), 400
                             except sqlite3.Error as failure:
@@ -237,7 +260,7 @@ def register_revision_routes(
             outcome = outcome or "rejected"
         html, status = render(
             "sourcing_validation", status=status, revision_workflow=True, revision_batch=batch,
-            revision_issues=issues, revision_messages=_ISSUE_MESSAGES,
+            revision_issues=issues, revision_messages=_ISSUE_MESSAGES, revision_remedies=_ISSUE_REMEDIES,
             revision_files=receipt.files, csrf_token=token, upload_id=upload_id, receipt=receipt,
             report=report, resolved=resolved, saved_key=saved_key, version=str(upload_id),
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING), error=error,

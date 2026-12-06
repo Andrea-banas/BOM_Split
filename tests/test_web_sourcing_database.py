@@ -203,3 +203,15 @@ def test_paginates_and_measures_search_of_twenty_thousand_synthetic_items(workfl
     print(f"20,000 synthetic items: partial + two filters {elapsed['partial']:.1f} ms; exact {elapsed['exact']:.1f} ms")
     audit = open_page(client, AUDIT, actor="benchmark", page="2")
     assert audit.status_code == 200 and "20000 events found" in audit.text and "Page 2 of 400" in audit.text
+
+def test_sourcing_and_audit_errors_identify_the_invalid_values(workflow):
+    app_for, db = workflow
+    client = app_for().test_client()
+    edit = save(client, ADD, item="DEMO", sourcing="<unknown>", material_type="")
+    assert edit.status_code == 400
+    assert "Item: DEMO" in edit.text and "Found: &lt;unknown&gt;" in edit.text
+    assert "Buy America" in edit.text and "Enter the material type and save again" in edit.text
+    assert db.get("DEMO") is None
+    rejected = open_page(client, AUDIT, from_date="2026-03-01", to_date="2026-01-01")
+    assert rejected.status_code == 400
+    assert "2026-03-01 to 2026-01-01" in rejected.text and "Swap the dates" in rejected.text

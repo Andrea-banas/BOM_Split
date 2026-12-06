@@ -18,8 +18,15 @@ _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)
 class BomImportError(ValueError):
     """Chyba obsahu exportu s fyzickým číslem řádku."""
 
-    def __init__(self, line_number: int, message: str) -> None:
+    def __init__(
+        self, line_number: int, message: str, *, reason: str = "The TSV row cannot be parsed.",
+        cell: str | None = None, found: str | int | None = None, expected: str | int | None = None,
+    ) -> None:
         self.line_number = line_number
+        self.reason, self.cell = reason, cell
+        self.found, self.expected = found, expected
+        self.assembly: str | None = None
+        self.item: str | None = None
         super().__init__(f"Řádek {line_number}: {message}")
 
 
@@ -55,7 +62,8 @@ def _decode(data: bytes) -> str:
     except UnicodeDecodeError as error:
         prefix = data[:error.start].decode(encoding, errors="ignore")
         line_number = len(re.findall(r"\r\n|\r|\n", prefix)) + 1
-        raise BomImportError(line_number, "Soubor obsahuje neplatný zápis UTF-8 nebo UTF-16.") from error
+        raise BomImportError(line_number, "Soubor obsahuje neplatný zápis UTF-8 nebo UTF-16.",
+                             reason="The file contains invalid characters for its encoding.", expected="UTF-8 or UTF-16") from error
 
 
 class _RecordReader(Protocol):
@@ -73,7 +81,9 @@ def _read_record(reader: _RecordReader) -> tuple[int, tuple[str, ...]] | None:
     except StopIteration:
         return None
     except csv.Error as error:
-        raise BomImportError(line_number, f"Neplatný formát TSV ({error}).") from error
+        raise BomImportError(line_number, f"Neplatný formát TSV ({error}).",
+                             reason="The TSV field syntax is invalid.", found=str(error),
+                             expected="Tab-separated fields with balanced quotes") from error
 
 
 def _parse_level(value: str, line_number: int) -> int:
@@ -81,20 +91,25 @@ def _parse_level(value: str, line_number: int) -> int:
         if re.fullmatch(r"[0-9]+", value.strip()):
             return int(value)
     except ValueError as error:
-        raise BomImportError(line_number, "Level (A) je příliš dlouhý.") from error
-    raise BomImportError(line_number, f"Level (A) musí být nezáporné celé číslo, zadáno {value!r}.")
+        raise BomImportError(line_number, "Level (A) je příliš dlouhý.", reason="Level has too many digits.",
+                             cell=f"A{line_number}", found=value, expected="A non-negative integer") from error
+    raise BomImportError(line_number, f"Level (A) musí být nezáporné celé číslo, zadáno {value!r}.",
+                         reason="Level is invalid.", cell=f"A{line_number}", found=value, expected="A non-negative integer")
 
 
 def _parse_quantity(value: str, column: str, line_number: int) -> Decimal:
     number = value.strip()
-    if not number:
-        raise BomImportError(line_number, f"Chybí {column}.")
     if _DECIMAL.fullmatch(number):
         try:
             return Decimal(number)
-        except InvalidOperation as error:
-            raise BomImportError(line_number, f"Neplatná hodnota pro {column}: {value!r}.") from error
-    raise BomImportError(line_number, f"Neplatná hodnota pro {column}: {value!r}.")
+        except InvalidOperation:
+            pass
+    cell_column = {"Quantity (O)": "O", "Extended Quantity (R)": "R"}.get(column)
+    message = f"Neplatná hodnota pro {column}: {value!r}." if number else f"Chybí {column}."
+    raise BomImportError(
+        line_number, message, reason=f"{column} is missing or is not a finite decimal.", found=value,
+        expected="A finite decimal number", cell=f"{cell_column}{line_number}" if cell_column else None,
+    )
 
 
 def import_bom(path: str | Path) -> BomImport:
@@ -104,29 +119,36 @@ def import_bom(path: str | Path) -> BomImport:
         reader = csv.reader(stream, delimiter="\t", strict=True)
         header_record = _read_record(reader)
         if header_record is None:
-            raise BomImportError(1, "Chybí hlavička a požadované sloupce A až R.")
+            raise BomImportError(1, "Chybí hlavička a požadované sloupce A až R.",
+                                 reason="The TSV header is missing.", found=0, expected="At least 18 columns (A–R)")
         header_line, headers = header_record
         if len(headers) < _MIN_COLUMNS:
             raise BomImportError(
                 header_line,
                 f"Chybí požadované sloupce. Nalezeno {len(headers)}, očekává se alespoň {_MIN_COLUMNS} (A až R).",
+                reason="The header is missing required columns.", found=len(headers), expected="At least 18 columns (A–R)",
             )
         duplicates = tuple(name for name, count in Counter(headers).items() if count > 1)
 
         rows: list[BomRow] = []
+        assembly = None
         while (record := _read_record(reader)) is not None:
             line_number, values = record
             if len(values) != len(headers):
                 raise BomImportError(
                     line_number,
                     f"Nesprávný počet sloupců. Nalezeno {len(values)}, očekává se {len(headers)} podle hlavičky.",
+                    reason="The row has a different number of fields than the header.", found=len(values), expected=len(headers),
                 )
-            rows.append(BomRow(
-                line_number=line_number,
-                values=values,
-                level=_parse_level(values[_LEVEL], line_number),
-                item=values[_ITEM],
-                quantity=_parse_quantity(values[_QUANTITY], "Quantity (O)", line_number),
-                extended_quantity=_parse_quantity(values[_EXTENDED_QUANTITY], "Extended Quantity (R)", line_number),
-            ))
+            try:
+                level = _parse_level(values[_LEVEL], line_number)
+                if level <= 1:
+                    assembly = values[_ITEM] if level == 1 else None
+                quantity = _parse_quantity(values[_QUANTITY], "Quantity (O)", line_number)
+                extended = _parse_quantity(values[_EXTENDED_QUANTITY], "Extended Quantity (R)", line_number)
+            except BomImportError as error:
+                error.item = values[_ITEM] or None
+                error.assembly = assembly
+                raise
+            rows.append(BomRow(line_number, values, level, values[_ITEM], quantity, extended))
     return BomImport(headers=headers, duplicate_headers=duplicates, rows=tuple(rows))

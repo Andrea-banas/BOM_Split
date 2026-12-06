@@ -13,8 +13,9 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from ..core.bom_export import BomExportCellError
 from ..core.bom_import import import_bom
-from ..core.cost_export import CostExportError
+from ..core.cost_export import CostDataError, CostExportError
 from ..core.cost_lookup import UnitCostValidationError
 from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.item_normalization import normalize_item
@@ -22,6 +23,7 @@ from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValid
 from ..core.sourcing_lookup import ALLOWED_SOURCING
 from ..core.revision_xlsx import RevisionInputLimits
 
+from .diagnostics import input_error, sourcing_form_error
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
 from .sourcing_validation import (
@@ -46,11 +48,17 @@ _PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | _REVISION_ENDPOINTS | {
 }
 
 
-def _price_error(error: UnitCostValidationError) -> str:
-    conflicts = [f"Conflicting Unit Cost for {entry.item}: {', '.join(str(price.price) for price in entry.candidates)}."
-                 for entry in error.conflicts]
-    invalid = [f"Invalid Unit Cost for {entry.item} at Oracle TSV row {entry.line_number}: {entry.value!r}."
-               for entry in error.invalid_prices]
+def _price_error(error: UnitCostValidationError, filename: str) -> str:
+    conflicts = [input_error(
+        "Conflicting Unit Cost values.", file=filename, item=entry.item,
+        found=", ".join(f"{price.price} ({', '.join(price.locations)})" for price in entry.candidates), expected="One distinct Unit Cost",
+        remedy="Check all Unit Cost entries for this Item in Oracle and export consistent prices.",
+    ) for entry in error.conflicts]
+    invalid = [input_error(
+        "Invalid Unit Cost.", file=filename, row=entry.line_number, item=entry.item, cell=entry.cell,
+        found=entry.value, expected="A finite decimal price or an empty cell",
+        remedy="Correct the Unit Cost in Oracle, or leave it blank if no price exists.",
+    ) for entry in error.invalid_prices]
     return " ".join(conflicts + invalid)
 
 
@@ -277,7 +285,7 @@ def register_upload_routes(
                                 request.form.get("source", ""), request.form.getlist("item"),
                             )
                         except GroupEditError as failure:
-                            error, status = str(failure), 400
+                            error, status = f"{receipt.filename}: {failure}", 400
                         else:
                             if not (draft.confirmed and updated.confirmed and updated.groups == draft.groups):
                                 updated.write(directory)
@@ -359,7 +367,11 @@ def register_upload_routes(
                             error, status = "Sourcing changed. Review the current values before saving.", 409
                             report = build_sourcing_report(bom, groups, database)
                         except SourcingEditValidationError:
-                            error, status = "Choose an allowed sourcing value and enter a material type.", 400
+                            error, status = sourcing_form_error(
+                                    request.form.get("item", ""), request.form.get("sourcing", ""),
+                                    request.form.get("material_type", ""),
+                                    filename=receipt.filename,
+                                ), 400
                         except MetadataSelectionError as failure:
                             error, status = str(failure), 400
                         except sqlite3.Error as failure:
@@ -382,7 +394,19 @@ def register_upload_routes(
                             try:
                                 batch = generate_export(directory, draft, report, receipt.expires_at)
                             except UnitCostValidationError as failure:
-                                error, status = _price_error(failure), 422
+                                error, status = _price_error(failure, receipt.filename), 422
+                            except BomExportCellError as failure:
+                                error, status = input_error(
+                                    failure.user_reason, file=receipt.filename, sheet=failure.sheet, cell=failure.cell,
+                                    found=failure.found, expected=failure.expected,
+                                    remedy="Check the field in the current Oracle export and correct it in Oracle.",
+                                ), 422
+                            except CostDataError as failure:
+                                error, status = input_error(
+                                    failure.reason, file=receipt.filename if failure.source else None, sheet=failure.sheet,
+                                    cell=failure.cell, row=failure.row, item=failure.item, found=failure.found,
+                                    expected=failure.expected, remedy=failure.remedy,
+                                ), 422
                             except CostExportError:
                                 error, status = "The workbooks could not be priced. Check the Unit Cost values, currency and price units in the Oracle TSV.", 422
                             except ExportExpired:

@@ -9,7 +9,9 @@ from tempfile import TemporaryDirectory
 from typing import Iterable
 
 from openpyxl import Workbook
+from openpyxl.cell import Cell
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .bom_aggregation import AggregatedItem, BomAggregationResult, aggregate_bom
@@ -32,6 +34,13 @@ _MIN_COLUMN_WIDTHS = {"Item": 18, "Description": 24, "Material type": 16, "Sourc
 
 class BomExportError(ValueError):
     """Výstupní sešit nelze bezpečně vytvořit."""
+
+
+class BomExportCellError(BomExportError):
+    def __init__(self, message: str, cell: Cell, found: str | int | Decimal, expected: str, user_reason: str) -> None:
+        super().__init__(f"{cell.parent.title}!{cell.coordinate}: {message}")
+        self.sheet, self.cell = cell.parent.title, cell.coordinate
+        self.found, self.expected, self.user_reason = found, expected, user_reason
 
 
 @dataclass(frozen=True)
@@ -172,15 +181,22 @@ def _append_row(
             try:
                 stored = excel_numeric_value(value)
             except OverflowError as error:
-                raise BomExportError(f"{sheet.title}!{cell.coordinate}: {error}") from error
+                raise BomExportCellError(str(error), cell, value, "A number within the Excel numeric range",
+                                         "The number cannot be written to Excel.") from error
             if stored != value:
                 warnings.append(ExcelPrecisionWarning(sheet.title, cell.coordinate, value))
             numeric.write(cell, stored)
             cell.number_format = number_format(stored)
         elif value is not None:
             if len(value) > 32767:
-                raise BomExportError(f"{sheet.title}!{cell.coordinate}: text je delší než kapacita buňky XLSX.")
-            cell.value = value
+                raise BomExportCellError("Text je delší než kapacita buňky XLSX.", cell, len(value),
+                                         "Up to 32,767 characters", "The text exceeds Excel's cell length limit.")
+            try:
+                cell.value = value
+            except IllegalCharacterError as error:
+                raise BomExportCellError("Text obsahuje nepovolený znak.", cell, repr(value),
+                                         "Text without unsupported control characters",
+                                         "The text contains a character that Excel cannot store.") from error
             # Text z Oracle včetně Item nebo hodnot začínajících '=' zůstane textem.
             cell.data_type = "s"
 

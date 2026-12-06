@@ -18,6 +18,7 @@ from werkzeug.datastructures import FileStorage
 from ..core.revision_export import _publish_directory, export_bom_revision
 from ..core.revision_input import RevisionIssue
 from ..core.revision_xlsx import RevisionInputLimits
+from .diagnostics import input_error
 from .upload_storage import UploadBusy, UploadDirectoryStore, UploadError, UploadTooLarge
 from .workbook_exports import ExportExpired
 
@@ -82,7 +83,9 @@ def _read_file(stream: BinaryIO, limit: int, target: BinaryIO | None = None) -> 
     while chunk := stream.read(64 * 1024):
         size += len(chunk)
         if size > limit:
-            raise UploadTooLarge("A file or the batch exceeds the upload size limit.")
+            raise UploadTooLarge(input_error("A file or the batch exceeds the upload size limit.",
+                                            found=f"At least {size} bytes", expected=f"At most {limit} bytes for this file",
+                                            remedy="Choose fewer or smaller files and upload them again."))
         digest.update(chunk)
         if target is not None:
             target.write(chunk)
@@ -102,11 +105,16 @@ class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
 
     def save_batch(self, actor: str, attempt: UUID, oracle: FileStorage, history: list[FileStorage]) -> UUID:
         if not 1 <= len(history) <= self.max_workbooks:
-            raise UploadError(f"Choose between 1 and {self.max_workbooks} previous workbooks.")
+            raise UploadError(input_error("Invalid number of previous workbooks.", found=len(history),
+                                          expected=f"1 to {self.max_workbooks}",
+                                          remedy="Select the previous workbooks in the XLSX upload area."))
         for index, file in enumerate((oracle, *history)):
             suffix = ".tsv" if index == 0 else ".xlsx"
             if not _safe_filename(file.filename or "", suffix):
-                raise UploadError(f"Choose a {suffix} file with a safe file name.")
+                name = PureWindowsPath(file.filename or "").name
+                raise UploadError(input_error(f"Choose a {suffix} file with a safe file name.", found=name,
+                                              expected=f"A plain filename ending in {suffix}",
+                                              remedy="Select a local Oracle TSV or original BOM Split workbook."))
 
         owner = self._owner_directory(actor)
         owner.mkdir(mode=0o700, exist_ok=True)
@@ -147,9 +155,14 @@ class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
                     folder.mkdir(mode=0o700)
                     limit = self.limits.tsv_bytes if index == 0 else self.limits.xlsx_bytes
                     with (folder / name).open("xb") as target:
-                        size, checksum = _read_file(file.stream, min(limit, remaining), target)
+                        try:
+                            size, checksum = _read_file(file.stream, min(limit, remaining), target)
+                        except UploadTooLarge as error:
+                            raise UploadTooLarge(f"{name}: {error}") from None
                     if not size:
-                        raise UploadError(f"The file '{name}' is empty.")
+                        raise UploadError(input_error(f"The file '{name}' is empty.", found="0 bytes",
+                                                      expected="An exported file containing BOM data",
+                                                      remedy="Use the original export or export the BOM again."))
                     remaining -= size
                     receipts.append(RevisionFile(name, size, checksum))
                 receipt = RevisionReceipt(tuple(receipts), time() + self.ttl_seconds)
@@ -199,7 +212,10 @@ class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
                 except BadZipFile:
                     pass
                 if expanded > self.max_unpacked:
-                    raise UploadTooLarge("The workbooks exceed the combined expanded-size limit.")
+                    raise UploadTooLarge(input_error("The workbooks exceed the combined expanded-size limit.",
+                                                     file=entry.name, found=f"{expanded} bytes so far",
+                                                     expected=f"At most {self.max_unpacked} bytes in total",
+                                                     remedy="Split the workbooks into smaller revision batches."))
             paths.append(path)
         return tuple(paths)
 

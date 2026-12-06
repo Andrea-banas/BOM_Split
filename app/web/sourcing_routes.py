@@ -12,6 +12,7 @@ from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditor, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
 
+from .diagnostics import input_error, sourcing_form_error
 from .sourcing_validation import sourcing_database_is_writable
 
 SOURCING_ENDPOINTS = frozenset({"sourcing_catalog", "sourcing_audit", "sourcing_add", "sourcing_edit"})
@@ -25,7 +26,8 @@ _SOURCE = "BOM Split sourcing database"
 def _page_number() -> int:
     value = request.args.get("page", "1")
     if not value.isascii() or not value.isdecimal() or len(value) > 9 or int(value) < 1:
-        abort(400, description="Choose a valid page number.")
+        abort(400, description=input_error("The page number is invalid.", found=value,
+                                          expected="A positive integer with up to 9 digits", remedy="Choose a page number from the catalog."))
     return int(value)
 
 
@@ -74,10 +76,15 @@ def register_sourcing_routes(
         args = {name: request.args.get(name, default) for name, default in (
             ("q", ""), ("match", "partial"), ("sourcing", ""), ("material", ""), ("sort", "item"), ("direction", "asc"),
         )}
-        if (args["match"] not in {"partial", "exact"} or args["direction"] not in {"asc", "desc"}
-                or args["sort"] not in ITEM_SORT_COLUMNS
-                or (args["sourcing"] and args["sourcing"] not in ALLOWED_SOURCING)):
-            return page("sourcing_catalog", status=400, args=args, error="Choose valid filters and sorting options.")
+        allowed = {"match": ("partial", "exact"), "direction": ("asc", "desc"),
+                   "sort": tuple(ITEM_SORT_COLUMNS), "sourcing": ("", *choices)}
+        for parameter, values in allowed.items():
+            if args[parameter] not in values:
+                return page("sourcing_catalog", status=400, args=args, error=input_error(
+                    f"The {parameter} filter is invalid.", found=args[parameter],
+                    expected=", ".join(value or "(blank)" for value in values),
+                    remedy="Select a value from the filter controls and search again.",
+                ))
         try:
             database = get_database()
             results = database.item_page(
@@ -94,12 +101,26 @@ def register_sourcing_routes(
     def sourcing_audit() -> tuple[str, int]:
         number = _page_number()
         args = {name: request.args.get(name, "") for name in ("item", "actor", "action", "from_date", "to_date")}
-        try:
-            since, until = _filter_date(args["from_date"]), _filter_date(args["to_date"])
-            if (since and until and since > until) or args["action"] not in {"", "insert", "update"}:
-                raise ValueError
-        except ValueError:
-            return page("sourcing_audit", status=400, args=args, error="Choose a valid action and date range.")
+        dates = []
+        for field in ("from_date", "to_date"):
+            try:
+                dates.append(_filter_date(args[field]))
+            except ValueError:
+                return page("sourcing_audit", status=400, args=args, error=input_error(
+                    f"The {'From' if field == 'from_date' else 'To'} date is invalid.", found=args[field],
+                    expected="An ISO date (YYYY-MM-DD) or blank", remedy="Choose a valid date from the filter.",
+                ))
+        since, until = dates
+        if since and until and since > until:
+            return page("sourcing_audit", status=400, args=args, error=input_error(
+                "The audit dates are reversed.", found=f"{since} to {until}",
+                expected="From date on or before To date", remedy="Swap the dates or choose a new date range.",
+            ))
+        if args["action"] not in {"", "insert", "update"}:
+            return page("sourcing_audit", status=400, args=args, error=input_error(
+                "The audit action is invalid.", found=args["action"], expected="All actions, Add or Update",
+                remedy="Choose an action from the filter controls.",
+            ))
         try:
             results = get_database().audit_page(
                 item=args["item"].strip(), actor=args["actor"].strip(), operation=args["action"],
@@ -149,7 +170,10 @@ def register_sourcing_routes(
             )
             version = request.form.get("version", "")
             if adding and not normalize_item(draft.item):
-                error, status = "Enter a valid Item.", 400
+                error, status = input_error(
+                    "Enter a valid Item.", found=draft.item, expected="An Item with at least one identifier character",
+                    remedy="Enter the complete Oracle Item number.",
+                ), 400
             else:
                 try:
                     if adding:
@@ -159,13 +183,16 @@ def register_sourcing_routes(
                             key, sourcing=sourcing, material_type=material,
                             expected_updated_at=version, actor=actor, source=_SOURCE,
                         )
-                except DuplicateSourcingItemError:
-                    error, status = "This Item already exists.", 409
+                except DuplicateSourcingItemError as failure:
+                    error, status = input_error(
+                        "This Item already exists.", item=failure.item_key, found=draft.item,
+                        expected="An unused Item key", remedy="Open the existing item in the Database tab and edit it.",
+                    ), 409
                 except ItemVersionConflict as failure:
                     current, conflict = failure.current.data, True
                     error, status = "This Item changed while you were editing. Reload the current values before saving.", 409
                 except SourcingEditValidationError:
-                    error, status = "Choose an allowed sourcing value and enter a material type using the current form.", 400
+                    error, status = sourcing_form_error(draft.item, sourcing, material), 400
                 except sqlite3.Error as failure:
                     if getattr(failure, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
                         abort(403, description="The sourcing database is read-only.")

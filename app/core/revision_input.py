@@ -3,7 +3,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -11,6 +11,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 from zlib import error as ZlibError
 
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
 from .bom_export import _split_headers
@@ -41,6 +42,11 @@ class RevisionIssue:
     assembly: str | None = None
     item: str | None = None
     source: str | None = None
+    cell: str | None = None
+    found: object | None = None
+    expected: object | None = None
+    remedy: str | None = None
+    user_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,9 +102,14 @@ class RevisionInputResult:
 
 class _InvalidInput(ValueError):
     def __init__(self, code: str, reason: str, *, sheet: str | None = None, row: int | None = None,
-                 assembly: str | None = None, item: str | None = None) -> None:
+                 assembly: str | None = None, item: str | None = None, cell: str | None = None,
+                 found: object | None = None, expected: object | None = None,
+                 remedy: str | None = None, user_reason: str | None = None) -> None:
         super().__init__(reason)
-        self.issue = RevisionIssue(code, reason, sheet=sheet, row=row, assembly=assembly, item=item)
+        self.issue = RevisionIssue(
+            code, reason, sheet=sheet, row=row, assembly=assembly, item=item, cell=cell,
+            found=found, expected=expected, remedy=remedy, user_reason=user_reason,
+        )
 
 
 @dataclass(frozen=True)
@@ -131,15 +142,26 @@ def _named_column(headers: tuple[str, ...], title: str, sheet: str | None, *, op
         return matches[0]
     if not matches and optional:
         return None
-    raise _InvalidInput("invalid_column", f"Očekává se právě jeden sloupec {title}.", sheet=sheet, row=1)
+    cells = ", ".join(f"{get_column_letter(index + 1)}1" if index < 16384 else f"column {index + 1}" for index in matches)
+    raise _InvalidInput(
+        "invalid_column", f"Očekává se právě jeden sloupec {title}.", sheet=sheet, row=1, cell=cells or None,
+        found=cells or "(missing)", expected=f"Exactly one {title} heading",
+        user_reason=f"The {title} heading is {'duplicated' if matches else 'missing'}.",
+        remedy=f"Re-export the source with exactly one {title} column.",
+    )
 
 
 def _bom_columns(headers: tuple[str, ...], sheet: str | None) -> _Columns:
     normalized = tuple(name.strip().casefold() for name in headers)
-    required = {0: "level", 1: "item", 2: "description", 4: "type", 14: "quantity", 17: "extended quantity"}
-    if any(len(headers) <= column or normalized[column] != title for column, title in required.items()):
-        raise _InvalidInput("invalid_column", "List nebo TSV nemá očekávané sloupce A, B, C, E, O a R.",
-                            sheet=sheet, row=1)
+    required = {0: "Level", 1: "Item", 2: "Description", 4: "Type", 14: "Quantity", 17: "Extended Quantity"}
+    for column, title in required.items():
+        if len(headers) <= column or normalized[column] != title.casefold():
+            raise _InvalidInput(
+                "invalid_column", f"Chybí sloupec {title} na požadované pozici.", sheet=sheet, row=1,
+                cell=f"{get_column_letter(column + 1)}1", found=headers[column] if column < len(headers) else "",
+                expected=title, user_reason=f"The {title} heading is missing or in the wrong column.",
+                remedy="Use the original export with its columns in their original positions.",
+            )
     revision = _named_column(headers, "Revision", sheet)
     item_seq = _named_column(headers, "Item Seq", sheet)
     assert revision is not None and item_seq is not None
@@ -150,7 +172,31 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _number(value: object, title: str, sheet: str, row: int, item: str, *, optional: bool = False) -> Decimal | None:
+def _check_split_headers(original: tuple[str, ...], split: tuple[str, ...]) -> None:
+    generated = _split_headers(original)
+    profiles = [original, generated]
+    # Historický alias platí pouze pro fyzický sloupec AV s prázdným zdrojovým záhlavím.
+    if len(original) >= 48 and not original[47].strip() and generated[47] == "Blank_48" and not any(
+        name.casefold() == "unnamed_48" for name in (*generated[:47], *generated[48:])
+    ):
+        profiles += [(*profile[:47], "Unnamed_48", *profile[48:]) for profile in (original, generated)]
+    if split in profiles:
+        return
+    closest = min(profiles, key=lambda profile: sum(a != b for a, b in zip(split, profile, strict=True)))
+    column = next(index for index, (actual, expected) in enumerate(zip(split, closest, strict=True))
+                  if actual != expected)
+    alternatives = tuple(dict.fromkeys(profile[column] for profile in profiles
+                        if profile[:column] == closest[:column] and profile[column + 1:] == closest[column + 1:]))
+    raise _InvalidInput(
+        "invalid_header", "Záhlaví BOMs_Split neodpovídá původním sloupcům BOMs.", sheet="BOMs_Split", row=1,
+        cell=f"{get_column_letter(column + 1)}1", found=split[column],
+        expected=" or ".join(value or "(blank)" for value in alternatives),
+        user_reason="The heading in BOMs_Split does not match the corresponding column in BOMs.",
+        remedy="Upload the original BOM Split workbook. Keep the two sheets and their column order intact.",
+    )
+
+
+def _number(value: object, title: str, sheet: str, row: int, item: str, *, column: int, optional: bool = False) -> Decimal | None:
     text = _text(value)
     if optional and not text.strip():
         return None
@@ -158,15 +204,21 @@ def _number(value: object, title: str, sheet: str, row: int, item: str, *, optio
         return _parse_quantity(text, title, row)
     except BomImportError:
         raise _InvalidInput("invalid_value", f"Neplatná nebo chybějící hodnota {title}.", sheet=sheet, row=row,
-                            item=item) from None
+                            item=item, cell=f"{get_column_letter(column)}{row}", found=text,
+                            expected="A finite decimal number", user_reason=f"{title} is missing or invalid.",
+                            remedy=f"Use a workbook with a valid {title} value in this cell.") from None
 
 
 def _header(rows: Iterator[XlsxRow], sheet: str) -> tuple[str, ...]:
     first = next(rows, None)
-    if first is None or first.formula_columns or not any(first.values):
-        raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1)
-    if any(value is not None and not isinstance(value, str) for value in first.values):
-        raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1)
+    if first is None or not any(first.values):
+        raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
+                            found="", expected="A text header row", remedy="Use the original exported sheet with its header.")
+    for column, value in enumerate(first.values):
+        if column in first.formula_columns or (value is not None and not isinstance(value, str)):
+            raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
+                                cell=f"{get_column_letter(column + 1)}1", found=value, expected="A text heading",
+                                remedy="Use the original exported heading instead of a formula or a number.")
     return tuple(map(_text, first.values))
 
 
@@ -177,8 +229,11 @@ def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str) -> tuple[_
             continue
         key = normalize_item(row.item_text)
         if row.formula_columns:
+            column = min(row.formula_columns)
             raise _InvalidInput("formula_in_data", "Revizní vstupní data musí obsahovat konstanty.",
-                                sheet=sheet, row=row.number, item=key or None)
+                                sheet=sheet, row=row.number, item=key or None,
+                                cell=f"{get_column_letter(column + 1)}{row.number}", found=row.values[column],
+                                expected="A fixed value", remedy="Use the original exported values in the BOM data sheets.")
         values = row.values + (None,) * (width - len(row.values))
         try:
             raw_level = values[0]
@@ -188,11 +243,13 @@ def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str) -> tuple[_
             level = _parse_level(level_text, row.number)
         except BomImportError:
             raise _InvalidInput("invalid_level", "Historická hodnota Level není nezáporné celé číslo.",
-                                sheet=sheet, row=row.number, item=key or None) from None
+                                sheet=sheet, row=row.number, item=key or None, cell=f"A{row.number}", found=raw_level,
+                                expected="A non-negative integer", remedy="Use the original Oracle Level from the exported BOM.") from None
         if not key.strip() or not isinstance(values[1], (str, Decimal)):
-            raise _InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number)
-        quantity = _number(values[14], "Quantity", sheet, row.number, key)
-        extended = _number(values[17], "Extended Quantity", sheet, row.number, key)
+            raise _InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number, cell=f"B{row.number}",
+                                found=row.item_text, expected="A valid Item", remedy="Restore the original Item from the prior export.")
+        quantity = _number(values[14], "Quantity", sheet, row.number, key, column=15)
+        extended = _number(values[17], "Extended Quantity", sheet, row.number, key, column=18)
         assert quantity is not None and extended is not None
         signature: list[object] = list(map(_text, values))
         signature[0], signature[1], signature[14], signature[17] = level, key, quantity, extended
@@ -267,7 +324,9 @@ def _match_rows(
             raise _InvalidInput("ambiguous_occurrence",
                                 f"Ponechaný výskyt má více přiřazení k BOMs (např. řádky {left_row.row.number} "
                                 f"a {right_row.row.number}).", sheet="BOMs_Split", row=row.row.number,
-                                assembly=left_root if left_root == right_root else None, item=row.item_key)
+                                assembly=left_root if left_root == right_root else None, item=row.item_key,
+                                found=f"BOMs rows {left_row.row.number} and {right_row.row.number}",
+                                expected="One matching occurrence in BOMs")
     return tuple(earliest)
 
 
@@ -280,11 +339,20 @@ def _assembly(row: _HistoryRow, parents: dict[int, tuple[str, ...]]) -> str | No
 
 def _read_sourcing(rows: Iterator[XlsxRow]) -> dict[tuple[str, str, str], _Sourcing]:
     sheet = "Sourcing"
-    headers = tuple(value.strip().casefold() for value in _header(rows, sheet))
-    fixed = ("item", "description", "type", "total", "material type", "sourcing")
-    if headers[:6] != fixed or headers[6:] not in ((), ("unit cost", "total cost")):
-        raise _InvalidInput("invalid_header", "List Sourcing musí mít podporované záhlaví A–F nebo A–H.",
-                            sheet=sheet, row=1)
+    raw_headers = _header(rows, sheet)
+    headers = tuple(value.strip().casefold() for value in raw_headers)
+    fixed = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
+    columns = fixed if len(headers) == 6 else (*fixed, "Unit Cost", "Total Cost")
+    for index in range(max(len(headers), len(columns))):
+        expected = columns[index] if index < len(columns) else ""
+        actual = raw_headers[index] if index < len(headers) else ""
+        if actual.strip().casefold() != expected.casefold() or index >= len(columns):
+            raise _InvalidInput(
+                "invalid_header", "List Sourcing musí mít podporované záhlaví A–F nebo A–H.",
+                sheet=sheet, row=1, cell=f"{get_column_letter(index + 1)}1", found=actual, expected=expected or "(no extra column)",
+                user_reason="The Sourcing column does not match the previous export format.",
+                remedy="Use the original Sourcing sheet with columns A–F, or A–H including both cost columns.",
+            )
     by_item = {}
     for row in rows:
         if all(value in (None, "") for value in row.values):
@@ -297,7 +365,7 @@ def _read_sourcing(rows: Iterator[XlsxRow]) -> dict[tuple[str, str, str], _Sourc
         if key in by_item:
             raise _InvalidInput("ambiguous_sourcing", "Historický list Sourcing opakuje kombinaci Item, Description a Type.",
                                 sheet=sheet, row=row.number, item=item)
-        cost = _number(row.values[6], "Unit Cost", sheet, row.number, item, optional=True) if len(headers) == 8 else None
+        cost = _number(row.values[6], "Unit Cost", sheet, row.number, item, column=7, optional=True) if len(headers) == 8 else None
         by_item[key] = _Sourcing(_text(row.values[5]) or None, _text(row.values[4]) or None, cost)
     return by_item
 
@@ -305,10 +373,12 @@ def _read_sourcing(rows: Iterator[XlsxRow]) -> dict[tuple[str, str, str], _Sourc
 def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
     match = _NAME.fullmatch(path.name)
     if match is None or _UNSAFE_NAME.search(path.name) or len(path.name.encode("utf-8")) > 240:
-        raise _InvalidInput("invalid_filename", "Očekává se bezpečný název BOM_Sourcing_Split_<základ>_rev.A00.xlsx.")
+        raise _InvalidInput("invalid_filename", "Očekává se bezpečný název BOM_Sourcing_Split_<základ>_rev.A00.xlsx.",
+                            found=path.name, expected="BOM_Sourcing_Split_<name>_rev.A00.xlsx")
     base, letter, digits, extension = match.groups()
     if digits == "99":
-        raise _InvalidInput("revision_limit", "Vstup s revizí 99 nelze zvýšit.")
+        raise _InvalidInput("revision_limit", "Vstup s revizí 99 nelze zvýšit.", found=f"{letter}{digits}",
+                            expected="A revision between 00 and 98")
     revision = f"{letter}{digits}"
     next_revision = f"{letter}{int(digits) + 1:02d}"
     output_name = f"{base}{next_revision}{extension}"
@@ -328,9 +398,7 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         original_headers += ("",) * (width - len(original_headers))
         split_headers += ("",) * (width - len(split_headers))
         columns = _bom_columns(original_headers, "BOMs")
-        if split_headers not in (original_headers, _split_headers(original_headers)):
-            raise _InvalidInput("invalid_header", "Záhlaví BOMs_Split neodpovídá původním sloupcům BOMs.",
-                                sheet="BOMs_Split", row=1)
+        _check_split_headers(original_headers, split_headers)
         original = _historical_rows(raw_rows, width, "BOMs")
         retained = _historical_rows(split_rows, width, "BOMs_Split")
         roots, parents = _root_membership(original)
@@ -349,13 +417,16 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         description, item_type = _text(values[2]), _text(values[4])
         oracle_revision = _text(values[columns.revision]) or None
         key = assembly, old.item_key
-        if revision_by_item.setdefault(key, oracle_revision) != oracle_revision:
+        first_revision = revision_by_item.setdefault(key, oracle_revision)
+        if first_revision != oracle_revision:
             raise _InvalidInput("ambiguous_revision", "Stejný Item má v jedné Assembly různé historické Oracle Revision.",
-                                sheet="BOMs_Split", row=kept.row.number, assembly=assembly, item=old.item_key)
+                                sheet="BOMs_Split", row=kept.row.number, assembly=assembly, item=old.item_key,
+                                cell=f"{get_column_letter(columns.revision + 1)}{kept.row.number}",
+                                found=oracle_revision or "", expected=first_revision or "(blank)")
         metadata = sourcing.get((old.item_key, description, item_type), _Sourcing(None, None, None))
         unit_cost = metadata.unit_cost
         if unit_cost is None and columns.unit_cost is not None:
-            unit_cost = _number(values[columns.unit_cost], "Unit Cost", "BOMs", old.row.number, old.item_key, optional=True)
+            unit_cost = _number(values[columns.unit_cost], "Unit Cost", "BOMs", old.row.number, old.item_key, column=columns.unit_cost + 1, optional=True)
         occurrences.append(HistoricalOccurrence(
             assembly, old.row.item_text, old.item_key, description, oracle_revision, item_type,
             _text(values[columns.item_seq]) or None, old.quantity, old.extended_quantity,
@@ -372,7 +443,17 @@ def _read_oracle(path: Path, limits: RevisionInputLimits) -> BomImport:
         raise _InvalidInput("tsv_limit", "Oracle TSV překračuje povolenou velikost souboru.")
     bom = import_bom(path)
     _bom_columns(bom.headers, None)
-    find_unit_cost_column(bom.headers)
+    try:
+        find_unit_cost_column(bom.headers)
+    except UnitCostLookupError:
+        cells = ", ".join((f"{get_column_letter(index + 1)}1" if index < 16384 else f"column {index + 1}")
+                          for index, name in enumerate(bom.headers) if name.strip() == "Unit Cost")
+        raise _InvalidInput(
+            "invalid_tsv", "Oracle TSV nemá jednoznačný sloupec Unit Cost.", row=1, cell=cells or None,
+            found=cells or "(missing)", expected="Exactly one Unit Cost heading outside B1",
+            user_reason="The Unit Cost heading is missing, duplicated or occupies the Item column.",
+            remedy="Include Unit Cost exactly once in the Oracle export.",
+        ) from None
     if not bom.rows:
         raise _InvalidInput("empty_tsv", "Oracle TSV neobsahuje datové řádky.")
     return bom
@@ -394,10 +475,14 @@ def validate_revision_inputs(
     try:
         oracle = _read_oracle(oracle_path, limits)
     except _InvalidInput as error:
-        issues.append(RevisionIssue(error.issue.code, str(error), row=error.issue.row, source=oracle_path.name))
+        issues.append(replace(error.issue, source=oracle_path.name))
     except BomImportError as error:
-        issues.append(RevisionIssue("invalid_tsv", str(error), row=error.line_number, source=oracle_path.name))
-    except (OSError, UnitCostLookupError):
+        issues.append(RevisionIssue(
+            "invalid_tsv", str(error), row=error.line_number, source=oracle_path.name, cell=error.cell,
+            found=error.found, expected=error.expected, assembly=error.assembly, item=error.item,
+            user_reason=error.reason, remedy="Check the indicated row in Oracle and export the TSV again.",
+        ))
+    except OSError:
         issues.append(RevisionIssue("invalid_tsv", "Oracle TSV nelze načíst nebo nemá jednoznačný sloupec Unit Cost.",
                                     source=oracle_path.name))
 
@@ -405,11 +490,12 @@ def validate_revision_inputs(
         try:
             workbooks.append(_read_previous(path, limits))
         except _InvalidInput as error:
-            issue = error.issue
-            issues.append(RevisionIssue(issue.code, issue.reason, path.name, issue.sheet, issue.row,
-                                        issue.assembly, issue.item))
+            issues.append(replace(error.issue, workbook=path.name))
         except RevisionXlsxError as error:
-            issues.append(RevisionIssue(error.code, str(error), path.name, error.sheet, error.row))
+            issues.append(RevisionIssue(
+                error.code, str(error), path.name, error.sheet, error.row, cell=error.cell,
+                found=error.found, expected=error.expected, user_reason=error.user_reason, remedy=error.remedy,
+            ))
         except (OSError, BadZipFile, InvalidFileException, ParseError, ZlibError, KeyError, ValueError,
                 TypeError, IndexError, ArithmeticError, RuntimeError):
             issues.append(RevisionIssue("invalid_xlsx", "XLSX je poškozený, nečitelný nebo má nepodporovanou strukturu.",
@@ -423,7 +509,7 @@ def validate_revision_inputs(
         key = workbook.output_name.casefold()
         if key in used:
             issues.append(RevisionIssue("output_collision", f"Kolize názvu výstupu {workbook.output_name}.",
-                                        workbook.path.name))
+                                        workbook.path.name, found=workbook.output_name, expected="A unique output filename"))
         used.add(key)
         if ranges is not None:
             for root in workbook.roots:
@@ -434,7 +520,10 @@ def validate_revision_inputs(
                     assert oracle is not None
                     first_row = oracle.rows[matches[0].start].line_number if matches else None
                     issues.append(RevisionIssue(code, reason, workbook.path.name, row=first_row,
-                                                assembly=root, item=root, source=oracle_path.name))
+                                                assembly=root, item=root, source=oracle_path.name,
+                                                cell=f"B{first_row}" if first_row is not None else None,
+                                                found=len(matches), expected="Exactly one Level 1 occurrence",
+                                                remedy="Export this root exactly once in the current Oracle TSV."))
     if issues:
         return RevisionInputResult(None, tuple(issues))
     assert oracle is not None
