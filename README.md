@@ -14,9 +14,9 @@ python -m venv .venv
 
 Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 
-## Flask náhled
+## Lokální Flask náhled
 
-Úvodní stránku modulu lze ověřit lokálně ve Flasku 3.1.x. Z adresáře projektu spusťte:
+Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci použijte registraci Blueprintu, provozní nastavení a postup zálohy i obnovy v [INTEGRATION.md](INTEGRATION.md). Z adresáře projektu spusťte:
 
 ```powershell
 .\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
@@ -28,6 +28,8 @@ Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře na
 $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
 New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 ```
+
+Tlačítko **Home** v levém horním rohu podstránek vrací na úvodní stránku modulu. Při opuštění neuloženého formuláře prohlížeč zobrazí upozornění.
 
 Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření TSV se otevře přímo krok **Groups** se třemi skupinami. **Change file** umožní nahradit TSV. Původní skupiny se odstraní až po úspěšné validaci nového souboru. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
 
@@ -45,7 +47,7 @@ Záložka **Audit history** zobrazuje změny z katalogu i z validace sourcingu p
 
 V kartě **BOM Revision** vyberte právě jeden aktuální Oracle TSV a jeden nebo více předchozích sešitů `BOM_Sourcing_Split`. Po **Continue** modul ověří vstupy a automaticky zobrazí kořeny a původní i očekávanou revizi každého sešitu. **Details** u sourcingové chyby zobrazí dotčený sešit, kořen a řádky TSV. Oprávněný uživatel může položku uložit přímo z tabulky. Zápis se audituje a modul znovu ověří celou dávku.
 
-**Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Počet změn zahrnuje i samotné změny revize položky Oracle. Při změně na prázdnou revizi zůstane buňka Revision v dotčeném řádku prázdná. Stránka výsledků na takové změny upozorní. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
+**Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Přípona z opakovaného stažení, například ` (2)` před `.xlsx`, se do nového názvu nepřenese. Počet změn zahrnuje i samotné změny revize položky Oracle. Při změně na prázdnou revizi zůstane buňka Revision v dotčeném řádku prázdná. Stránka výsledků na takové změny upozorní. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
 
 Pro reprodukci syntetické dávky spusťte z kořene projektu tyto příkazy. Generátor v nové složce vedle repozitáře vytvoří vstupy, SQLite s jedním chybějícím sourcingem a `EXPECTED.txt`. Port 5000 musí být volný.
 

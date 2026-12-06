@@ -121,6 +121,10 @@ Web při startu databázi nezakládá ani nemigruje. Pro editaci potřebuje úč
 python -m scripts.import_sourcing_db 'D:\ExampleInput\sourcing.xlsx' 'D:\ExampleData\BOMSplit\sourcing.sqlite3' --author 'verified-operator-id'
 ```
 
+### Kontrola před vydáním
+
+Na čistém checkoutu instalujte závislosti do nového virtuálního prostředí z `requirements.txt` a spusťte `python -m pip check` a `python -m pytest -q`. Běhové prostředí portálu ověřte proti stejným omezením verzí. Na cílovém serveru prověřte atomické přejmenování adresáře, zámky mezi nezávislými WSGI procesy, limit uploadu na proxy a úklid při stahování. Flask vývojový server patří do lokálního náhledu. Pro provoz použijte spravovaný WSGI server stávajícího portálu.
+
 ### Záloha, ověření obnovy a aktualizace
 
 1. Zálohujte do nového souboru v neveřejném úložišti podle politiky portálu. Příkaz používá SQLite Backup API, takže zahrne potvrzené transakce dostupné v žurnálu WAL. Ověří SQLite v2 a integritu a odmítne existující cíl. Nespouštějte prosté kopírování samotného živého souboru databáze.

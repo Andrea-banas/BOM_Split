@@ -377,3 +377,59 @@ def test_history_rejects_style_flags_that_would_be_lost_during_round_trip(tmp_pa
     result = export_bom_revision(make_tsv(tmp_path, rows), [previous], _database(tmp_path, rows).path, tmp_path / "blocked")
     assert [issue.code for issue in result.issues] == ["unsupported_history"]
     assert not (tmp_path / "blocked").exists()
+
+
+def test_successive_downloaded_revisions_keep_full_history_and_update_cost(tmp_path):
+    original_rows = (bom_row(1, "00001", extended="1"), bom_row(2, "00002", extended="2", cost="1.25"))
+    original = make_workbook(tmp_path, "Series", "A00", original_rows)
+    independent = make_workbook(tmp_path, "Independent", "C14", original_rows)
+    database = _database(tmp_path, original_rows)
+    with closing(load_workbook(original)) as book:
+        history = book.create_sheet("Revision_A00")
+        history.append(("Item", "Quantity"))
+        history.append(("00002", 2))
+        history["B3"] = "=SUM(B2:B2)"
+        history["B2"].number_format = "0.00"
+        history["B2"].font = Font(bold=True, color="FF008000")
+        history.auto_filter.ref = "A1:B2"
+        history.freeze_panes = "A2"
+        book.save(original)
+
+    current = (original, independent)
+    previous_snapshot = {}
+    for step, (quantity, price, changes) in enumerate((("3", "2.5", 1), ("3", "7.125", 0), ("4", "0", 1)), 1):
+        staged_inputs = []
+        for book in current:
+            downloaded = tmp_path / f"{book.stem} ({step}).xlsx"
+            downloaded.write_bytes(book.read_bytes())
+            staged_inputs.append(downloaded)
+        rows = (original_rows[0], bom_row(2, "00002", extended=quantity, cost=price))
+        oracle = make_tsv(tmp_path, rows)
+        result = export_bom_revision(oracle, staged_inputs, database.path, tmp_path / f"result-{step}")
+        assert result.issues == ()
+        series, other = result.workbooks
+        assert series.path.name == f"BOM_Sourcing_Split_Series_rev.A{step:02d}.xlsx"
+        assert other.path.name == f"BOM_Sourcing_Split_Independent_rev.C{14 + step}.xlsx"
+        assert len(series.events) == len(other.events) == changes
+        with closing(load_workbook(series.path)) as book:
+            assert book.sheetnames == [*BASE, *(f"Revision_A{i:02d}" for i in range(step + 1))]
+            assert book["Sourcing"]["G3"].value == float(price)
+            assert book["Sourcing"]["H3"].value == '=IF(G3="","",G3*D3)'
+            if not changes:
+                assert book["Revision_A02"]["A2"].value == "No changes detected"
+        snapshots = {}
+        for workbook in result.workbooks:
+            with closing(load_workbook(workbook.path)) as book:
+                for sheet in book.worksheets[8:]:
+                    key = workbook.path.stem.rsplit("_rev.", 1)[0], sheet.title
+                    snapshot = (
+                        tuple(tuple((c.value, c.data_type, c.number_format, copy(c.font), copy(c.fill))
+                                    for c in row) for row in sheet.rows),
+                        sheet.freeze_panes, sheet.auto_filter.ref,
+                    )
+                    if key in previous_snapshot:
+                        assert snapshot == previous_snapshot[key]
+                    snapshots[key] = snapshot
+        assert previous_snapshot.keys() <= snapshots.keys()
+        previous_snapshot = snapshots
+        current = (series.path, other.path)

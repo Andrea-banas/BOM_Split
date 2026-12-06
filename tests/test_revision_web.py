@@ -12,9 +12,9 @@ from openpyxl import load_workbook
 
 from app.core.database import ItemData
 from app.web import revision_routes, revision_storage, upload_storage
-from portal_simulation import DENIED, EDITOR, PREFIX, READER, SECOND_EDITOR, create_portal
+from portal_simulation import DENIED, EDITOR, PREFIX, READER, SECOND_EDITOR, create_portal, synthetic_tsv
 from revision_web_fixtures import MISSING, build_revision_fixture
-from test_portal_integration import csrf, user
+from test_portal_integration import confirmed, create_xlsx, csrf, user
 from test_revision_input import bom_row, make_tsv, make_workbook
 
 UPLOAD = f"{PREFIX}/revision/upload"
@@ -326,3 +326,51 @@ def test_invalid_existing_sourcing_is_repaired_with_optimistic_version_and_keeps
         "Existing catalog description", "Existing type", "Synthetic metal",
     )
     assert fixture.database.history(MISSING)[-1].actor == EDITOR
+
+def test_browser_download_suffix_survives_upload_and_publishes_canonical_name(revision_fixture):
+    portal, fixture = revision_fixture
+    _fill_missing(fixture)
+    editor = user(portal, EDITOR)
+    original = fixture.history[0]
+    download = original.with_name(f"{original.stem} (2).xlsx")
+    download.write_bytes(original.read_bytes())
+    validation, token, _ = _upload(editor, fixture, history=(download,))
+    assert download.name in editor.get(validation).text
+    result = _post(editor, validation, token)
+    assert result.status_code == 303
+    with ZipFile(io.BytesIO(editor.get(f"{result.location}/zip", buffered=True).data)) as archive:
+        assert archive.namelist() == ["BOM_Sourcing_Split_Demo_1_rev.A01.xlsx", "Revision_Report.xlsx"]
+
+def test_bom_home_navigation_uses_prefixed_dashboard_across_workflows(tmp_path):
+    fixture = build_revision_fixture(tmp_path / "fixture")
+    _fill_missing(fixture)
+    portal = create_portal(fixture.database.path, fixture.uploads)
+    editor = user(portal, EDITOR)
+    marker = f'href="{PREFIX}/" data-bom-home'
+    landing = editor.get(f"{PREFIX}/")
+    assert marker not in landing.text
+    for heading in ("New BOM Split", "BOM Revision", "Sourcing Database"):
+        assert heading in landing.text
+
+    assert marker in editor.get(f"{PREFIX}/new/upload").text
+    token = csrf(editor.get(f"{PREFIX}/new/upload"))
+    fixture.database.insert(ItemData("00001", sourcing="Buy America", material_type="Synthetic"), actor="fixture")
+    fixture.database.insert(ItemData("00002", sourcing="Buy America", material_type="Synthetic"), actor="fixture")
+    new_validation = confirmed(editor, synthetic_tsv(), token)
+    new_result = create_xlsx(editor, new_validation, token)
+    assert new_result.status_code == 303
+    revision, revision_token, _ = _upload(editor, fixture, history=fixture.history[:1])
+    assert marker in editor.get(revision).text
+    revision_result = _post(editor, revision, revision_token)
+    assert revision_result.status_code == 303
+    pages = (
+        new_validation.replace("/validation", "/groups"), new_validation, new_result.location,
+        UPLOAD, revision_result.location,
+        f"{PREFIX}/sourcing", f"{PREFIX}/sourcing/add", f"{PREFIX}/sourcing/audit",
+    )
+    for address in pages:
+        page = editor.get(address)
+        assert page.status_code == 200 and page.text.count(marker) == 1
+        assert 'aria-label="BOM Split navigation"' in page.text
+        assert f'src="{PREFIX}/bom-split-assets/workflow_navigation.js"' in page.text
+    assert "Back to Groups" in editor.get(new_validation).text and "Continue" in editor.get(new_validation).text

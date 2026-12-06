@@ -1,9 +1,5 @@
-{% extends parent_template %}
+{% extends "bom_split/workflow_base.html" %}
 {% block title %}Sourcing Database · BOM Split{% endblock %}
-{% block head %}
-  {{ super() }}
-  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
-{% endblock %}
 {% macro pagination(result, endpoint, args) %}
   {% if result.pages > 1 %}
   <nav class="bom-split__catalog-pagination" aria-label="Pagination">
@@ -17,7 +13,7 @@
   </nav>
   {% endif %}
 {% endmacro %}
-{% block content %}
+{% block bom_split_content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
   <div class="bom-split__layout bom-split__groups-layout">
     <header class="bom-split__catalog-header">

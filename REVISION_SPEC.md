@@ -8,7 +8,7 @@ Tento dokument nahrazuje předchozí specifikaci revizí. Zahrnuje rozhodnutí p
 
 **Výstup dávky.** Pro každý vstup vznikne aktualizovaný `BOM_Sourcing_Split` se zvýšenou vlastní revizí. Dávka má jeden společný `Revision_Report.xlsx`. Tři vstupy tedy dávají tři oceněné kusovníky a jeden společný report. Při chybě kteréhokoliv vstupu se celá dávka zastaví a nezveřejní se žádný dílčí výsledek. Původní sešity a TSV se nepřepisují.
 
-**Revize souboru.** Zachová se základ původního názvu i písmeno revize. Zvýší se pouze dvoumístná číselná část revizní přípony. Příklady jsou `A00 → A01`, `A01 → A02`, `C00 → C01`, `C09 → C10` a `A98 → A99`. Vstup s revizí `99` se odmítne a písmeno se automaticky nemění. Kolize plánovaných výstupů zastaví celou dávku.
+**Revize souboru.** Zachová se základ původního názvu i písmeno revize. Zvýší se pouze dvoumístná číselná část revizní přípony. Příklady jsou `A00 → A01`, `A01 → A02`, `C00 → C01`, `C09 → C10` a `A98 → A99`. Vstup s revizí `99` se odmítne a písmeno se automaticky nemění. U vstupů se přijímá i přípona opakovaného stažení před `.xlsx`, například `rev.C01 (15).xlsx`. Výstup ji nepřebírá. Kolize plánovaných výstupů zastaví celou dávku.
 
 **Podklad porovnání.** Porovnávají se pouze položky ponechané po existujících pravidlech BOM Split. Každý kořen se vyhodnocuje samostatně v rámci svého vstupního sešitu. Stejný Item ve dvou sestavách tvoří dvě nezávislá porovnání. Stejné výsledné množství za celý sešit může stále znamenat změnu v jednotlivých sestavách.
 

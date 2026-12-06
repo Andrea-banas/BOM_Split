@@ -689,3 +689,28 @@
 .bom-split .bom-split__revision-table small {
   display: block;
 }
+
+.bom-split-preview > .bom-split-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.bom-split-preview > .bom-split-page > section.bom-split {
+  flex: 1;
+}
+
+.bom-split.bom-split__home-nav {
+  padding: 0.6rem clamp(1rem, 3vw, 2rem) 0;
+}
+
+.bom-split .bom-split__home-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bom-split .bom-split__home-link svg {
+  width: 1rem;
+  height: 1rem;
+}

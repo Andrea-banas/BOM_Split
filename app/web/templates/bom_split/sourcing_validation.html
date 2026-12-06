@@ -1,15 +1,14 @@
-{% extends parent_template %}
+{% extends "bom_split/workflow_base.html" %}
 {% block title %}{{ "BOM Revision" if revision_workflow else "New BOM Split" }} · Sourcing validation{% endblock %}
 {% block head %}
   {{ super() }}
-  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
   <script type="module" src="{{ url_for('.static', filename='sourcing_validation.js') }}"></script>
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ version }}">
 {% endmacro %}
-{% block content %}
+{% block bom_split_content %}
 {% set passed = report is not none and not report.problems %}
 {% set ready = passed and not revision_issues %}
 {% set validation_endpoint = '.revision_validation' if revision_workflow else '.sourcing_validation' %}

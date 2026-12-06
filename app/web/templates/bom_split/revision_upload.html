@@ -1,11 +1,10 @@
-{% extends parent_template %}
+{% extends "bom_split/workflow_base.html" %}
 {% block title %}BOM Revision · Upload{% endblock %}
 {% block head %}
   {{ super() }}
-  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
   <script type="module" src="{{ url_for('.static', filename='revision_upload.js') }}"></script>
 {% endblock %}
-{% block content %}
+{% block bom_split_content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
   <div class="bom-split__layout bom-split__groups-layout">
     <header class="bom-split__header">

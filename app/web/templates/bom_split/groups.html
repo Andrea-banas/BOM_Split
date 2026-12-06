@@ -1,8 +1,7 @@
-{% extends parent_template %}
+{% extends "bom_split/workflow_base.html" %}
 {% block title %}New BOM Split · Groups{% endblock %}
 {% block head %}
   {{ super() }}
-  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
   <script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>
 {% endblock %}
 {% macro form_fields() %}
@@ -24,7 +23,7 @@
     {% endif %}
     {% if ambiguous %}<span class="bom-split__status">Ambiguous</span></div>{% else %}</button>{% endif %}
 {% endmacro %}
-{% block content %}
+{% block bom_split_content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
   <div class="bom-split__layout bom-split__groups-layout">
     <header class="bom-split__header">

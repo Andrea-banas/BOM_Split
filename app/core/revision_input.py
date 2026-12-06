@@ -25,7 +25,7 @@ _BASE_SHEETS = frozenset({
     "Buy America", "Assembly in America", "Noble part", "Buy Secheron USA", "Assemble + Buy Secheron",
     "Sourcing", "BOMs", "BOMs_Split",
 })
-_NAME = re.compile(r"(BOM_Sourcing_Split_.+_rev\.)([A-Z])([0-9]{2})(\.xlsx)", re.IGNORECASE | re.ASCII)
+_NAME = re.compile(r"(BOM_Sourcing_Split_.+_rev\.)([A-Z])([0-9]{2})(?: \([1-9][0-9]*\))?(\.xlsx)", re.IGNORECASE | re.ASCII)
 _REVISION_SHEET = re.compile(r"Revision_[A-Z][0-9]{2}", re.IGNORECASE | re.ASCII)
 _UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _REPORT_NAME = "Revision_Report.xlsx"
