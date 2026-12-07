@@ -99,12 +99,12 @@ def build_sourcing_report(
 def repair_sourcing(
     database: ItemDatabase, report: SourcingReport, item: str, expected_version: str | None,
     sourcing: str, material_type: str, actor: str, metadata_line: str | None = None,
+    *, source: str = "BOM Split sourcing validation",
 ) -> StoredItem:
     problem = report.problems.get(item)
     if problem is None or problem.version != expected_version:
         raise SourcingStateConflict("Sourcing changed. Review the current values before saving.")
     editor = SourcingEditor(database)
-    source = "BOM Split sourcing validation"
     if problem.missing:
         choices = problem.metadata_choices
         occurrence = choices[0] if len(choices) == 1 and not metadata_line else next(

@@ -1,14 +1,16 @@
 """Stav webového výběru a převod na existující skupiny BOM."""
 
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Sequence
 
 from ..core.bom_export import BomExportError, assembly_group_output_name
 from ..core.bom_import import BomImport
-from ..core.bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
+from ..core.bom_selection import AssemblyGroup, BomSelectionError, _index_root_ranges, select_assembly_groups
 from ..core.item_normalization import normalize_item
+from .diagnostics import input_error
 
 
 class GroupEditError(ValueError):
@@ -62,9 +64,19 @@ def _validate_selection(bom: BomImport, groups: tuple[AssemblyGroup, ...]) -> No
     try:
         select_assembly_groups(bom, groups)
     except BomSelectionError:
-        raise GroupEditError(
-            "Choose existing, unambiguous Level 1 items. Each item can appear only once in a group."
-        ) from None
+        ranges = _index_root_ranges(bom)
+        for group in groups:
+            for key in map(normalize_item, group.root_items):
+                spans = ranges.get(key, [])
+                if len(spans) != 1:
+                    lines = [bom.rows[span.start].line_number for span in spans]
+                    found = "TSV rows " + ", ".join(map(str, lines)) if lines else "No Level 1 occurrence"
+                    raise GroupEditError(input_error(
+                        f"Group {group.line_number} contains a missing or ambiguous assembly.",
+                        assembly=key, item=key, found=found, expected="Exactly one Level 1 occurrence",
+                        remedy="Choose an unambiguous assembly or re-export the selected Item as a unique root.",
+                    )) from None
+        raise
 
 
 def edit_groups(
@@ -92,7 +104,13 @@ def edit_groups(
             try:
                 target_group = AssemblyGroup(target_index + 1, combined)
             except BomSelectionError:
-                raise GroupEditError("Each item can appear only once in a group, and Item cannot be empty.") from None
+                counts = Counter(combined)
+                duplicate = next((item for item, count in counts.items() if not item or count > 1), "")
+                raise GroupEditError(input_error(
+                    f"Group {target_index + 1} has a missing or duplicate Item.", item=duplicate,
+                    found=counts[duplicate] if duplicate else "", expected="One occurrence of each non-empty Item",
+                    remedy="Select another assembly or remove the existing assignment first.",
+                )) from None
             _validate_selection(bom, (target_group,))
             groups[target_index] = combined
     elif action == "confirm":

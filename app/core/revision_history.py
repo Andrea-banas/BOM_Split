@@ -151,7 +151,13 @@ def _history_xml(
         if kind == "f":
             if element not in coordinates or element.attrib or not _safe_formula(element.text or "", names):
                 coordinate = coordinates.get(element) or "v listu"
-                raise unsupported(f"Nelze bezpečně zachovat význam historického vzorce {coordinate}.")
+                raise RevisionXlsxError(
+                    "unsupported_history", f"Nelze bezpečně zachovat význam historického vzorce {coordinate}.",
+                    sheet=sheet, cell=coordinates.get(element), found=f"={element.text or ''}",
+                    expected="A static A1 formula using only preserved historical sheets",
+                    user_reason="This historical formula cannot be safely preserved.",
+                    remedy="Use an original export with a self-contained formula or fixed historical values.",
+                )
         if kind == "sortCondition" and "dxfId" in element.attrib:
             raise unsupported("Historický filtr nebo řazení odkazuje na nepřenesený podmíněný styl.")
         attribute = {"c": "s", "row": "s", "col": "style"}.get(kind)

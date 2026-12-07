@@ -13,37 +13,52 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from ..core.bom_export import BomExportCellError
 from ..core.bom_import import import_bom
-from ..core.cost_export import CostExportError
+from ..core.cost_export import CostDataError, CostExportError
 from ..core.cost_lookup import UnitCostValidationError
 from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
+from ..core.revision_xlsx import RevisionInputLimits
 
+from .diagnostics import input_error, sourcing_form_error
 from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
 from .sourcing_validation import (
     MetadataSelectionError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
     sourcing_database_is_writable,
 )
+from .revision_storage import MAX_BATCH_BYTES, MAX_BATCH_UNPACKED, MAX_WORKBOOKS, RevisionStore
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
 from .workbook_exports import ZIP_NAME, ExportExpired, generate_export, published_workbooks
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 _MULTIPART_OVERHEAD = 64 * 1024
-_PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | {
+_REVISION_NAMESPACE = ".revisions"
+_REVISION_ENDPOINTS = {
+    "revision_upload", "revision_validation", "revision_cancel", "revision_results", "revision_download",
+    "revision_download_report", "revision_download_zip",
+}
+_PRIVATE_ENDPOINTS = SOURCING_ENDPOINTS | _REVISION_ENDPOINTS | {
     "upload", "replace_upload", "upload_receipt", "remove_upload", "assembly_groups", "sourcing_validation",
     "export_results", "download_workbook", "download_zip",
 }
 
 
-def _price_error(error: UnitCostValidationError) -> str:
-    conflicts = [f"Conflicting Unit Cost for {entry.item}: {', '.join(str(price.price) for price in entry.candidates)}."
-                 for entry in error.conflicts]
-    invalid = [f"Invalid Unit Cost for {entry.item} at Oracle TSV row {entry.line_number}: {entry.value!r}."
-               for entry in error.invalid_prices]
+def _price_error(error: UnitCostValidationError, filename: str) -> str:
+    conflicts = [input_error(
+        "Conflicting Unit Cost values.", file=filename, item=entry.item,
+        found=", ".join(f"{price.price} ({', '.join(price.locations)})" for price in entry.candidates), expected="One distinct Unit Cost",
+        remedy="Check all Unit Cost entries for this Item in Oracle and export consistent prices.",
+    ) for entry in error.conflicts]
+    invalid = [input_error(
+        "Invalid Unit Cost.", file=filename, row=entry.line_number, item=entry.item, cell=entry.cell,
+        found=entry.value, expected="A finite decimal price or an empty cell",
+        remedy="Correct the Unit Cost in Oracle, or leave it blank if no price exists.",
+    ) for entry in error.invalid_prices]
     return " ".join(conflicts + invalid)
 
 
@@ -74,6 +89,32 @@ def _store() -> UploadStore:
     )
 
 
+def _revision_store(base: UploadStore | None = None) -> RevisionStore:
+    base = base or _store()
+    directory = base.directory / _REVISION_NAMESPACE
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.resolve() != directory or not directory.is_dir():
+        raise UploadError("Private revision storage is unavailable.")
+    return RevisionStore(
+        directory, base.ttl_seconds,
+        RevisionInputLimits(tsv_bytes=base.max_bytes,
+                            xlsx_bytes=_positive_int("BOM_SPLIT_REVISION_XLSX_MAX_BYTES", 64 * 1024**2)),
+        max_workbooks=_positive_int("BOM_SPLIT_REVISION_MAX_WORKBOOKS", MAX_WORKBOOKS),
+        max_bytes=_positive_int("BOM_SPLIT_REVISION_MAX_BYTES", MAX_BATCH_BYTES),
+        max_unpacked=_positive_int("BOM_SPLIT_REVISION_UNPACKED_MAX_BYTES", MAX_BATCH_UNPACKED),
+    )
+
+
+def stream_download(path: Path, mimetype: str, lease: ExitStack) -> Response:
+    stream = lease.enter_context(path.open("rb"))
+    response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
+    response.content_length = fstat(stream.fileno()).st_size
+    # WSGI při dokončení nebo přerušení streamu zavře soubor i zámek uploadu.
+    response.direct_passthrough = False
+    response.call_on_close(lease.pop_all().close)
+    return response
+
+
 def register_upload_routes(
     blueprint: Blueprint,
     current_actor: Callable[[], str],
@@ -101,12 +142,19 @@ def register_upload_routes(
             return
         configured = current_app.config.get("BOM_SPLIT_UPLOAD_MAX_BYTES", _DEFAULT_MAX_BYTES)
         limit = (configured if type(configured) is int and configured > 0 else _DEFAULT_MAX_BYTES) + _MULTIPART_OVERHEAD
-        if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation"}:
+        max_parts = 8
+        if name == "revision_upload":
+            try:
+                limit = _positive_int("BOM_SPLIT_REVISION_MAX_BYTES", MAX_BATCH_BYTES) + _MULTIPART_OVERHEAD
+                max_parts = _positive_int("BOM_SPLIT_REVISION_MAX_WORKBOOKS", MAX_WORKBOOKS) + 3
+            except UploadError as error:
+                abort(503, description=str(error))
+        if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation", "revision_validation", "revision_cancel"}:
             limit = _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
-        request.max_form_parts = 8 if parts_limit is None else min(parts_limit, 8)
+        request.max_form_parts = max_parts if parts_limit is None else min(parts_limit, max_parts)
 
     @blueprint.after_request
     def private_upload_response(response: Response) -> Response:
@@ -120,6 +168,14 @@ def register_upload_routes(
         name = (request.endpoint or "").rpartition(".")[2]
         if name in SOURCING_ENDPOINTS:
             return "The sourcing request is too large.", 413
+        if name == "revision_upload":
+            return render_template(
+                "bom_split/revision_upload.html",
+                parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
+                error="The revision upload exceeds the request limit. Choose fewer or smaller files.",
+            ), 413
+        if name in _REVISION_ENDPOINTS:
+            return "The revision request is too large.", 413
         if name in {"assembly_groups", "sourcing_validation"}:
             return page(error="The workflow request is too large.", status=413)
         return page(error="The upload exceeds the request limit. Choose a single TSV within the size limit.", status=413)
@@ -229,7 +285,7 @@ def register_upload_routes(
                                 request.form.get("source", ""), request.form.getlist("item"),
                             )
                         except GroupEditError as failure:
-                            error, status = str(failure), 400
+                            error, status = f"{receipt.filename}: {failure}", 400
                         else:
                             if not (draft.confirmed and updated.confirmed and updated.groups == draft.groups):
                                 updated.write(directory)
@@ -311,7 +367,11 @@ def register_upload_routes(
                             error, status = "Sourcing changed. Review the current values before saving.", 409
                             report = build_sourcing_report(bom, groups, database)
                         except SourcingEditValidationError:
-                            error, status = "Choose an allowed sourcing value and enter a material type.", 400
+                            error, status = sourcing_form_error(
+                                    request.form.get("item", ""), request.form.get("sourcing", ""),
+                                    request.form.get("material_type", ""),
+                                    filename=receipt.filename,
+                                ), 400
                         except MetadataSelectionError as failure:
                             error, status = str(failure), 400
                         except sqlite3.Error as failure:
@@ -334,7 +394,19 @@ def register_upload_routes(
                             try:
                                 batch = generate_export(directory, draft, report, receipt.expires_at)
                             except UnitCostValidationError as failure:
-                                error, status = _price_error(failure), 422
+                                error, status = _price_error(failure, receipt.filename), 422
+                            except BomExportCellError as failure:
+                                error, status = input_error(
+                                    failure.user_reason, file=receipt.filename, sheet=failure.sheet, cell=failure.cell,
+                                    found=failure.found, expected=failure.expected,
+                                    remedy="Check the field in the current Oracle export and correct it in Oracle.",
+                                ), 422
+                            except CostDataError as failure:
+                                error, status = input_error(
+                                    failure.reason, file=receipt.filename if failure.source else None, sheet=failure.sheet,
+                                    cell=failure.cell, row=failure.row, item=failure.item, found=failure.found,
+                                    expected=failure.expected, remedy=failure.remedy,
+                                ), 422
                             except CostExportError:
                                 error, status = "The workbooks could not be priced. Check the Unit Cost values, currency and price units in the Oracle TSV.", 422
                             except ExportExpired:
@@ -395,14 +467,7 @@ def register_upload_routes(
                         abort(404)
                     path = files[number - 1]
                     mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                stream = lease.enter_context(path.open("rb"))
-                size = fstat(stream.fileno()).st_size
-                response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
-                response.content_length = size
-                # WSGI zavře soubor i zámek po dokončení nebo přerušení streamu. Úklid mezitím nepoběží.
-                response.direct_passthrough = False
-                response.call_on_close(lease.pop_all().close)
-                return response
+                return stream_download(path, mimetype, lease)
         except UploadBusy as failure:
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
@@ -412,7 +477,10 @@ def register_upload_routes(
     def cleanup_uploads() -> None:
         """Odstraní expirované a osiřelé Oracle TSV ze soukromého úložiště."""
         try:
-            removed = _store().cleanup()
+            store = _store()
+            removed = store.cleanup()
+            if (store.directory / _REVISION_NAMESPACE).exists():
+                removed += _revision_store(store).cleanup()
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise click.ClickException("Upload cleanup failed. Check the private storage configuration.") from None
         click.echo(f"Expired or orphaned uploads removed: {removed}")

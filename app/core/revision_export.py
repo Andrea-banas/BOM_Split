@@ -19,10 +19,10 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from .bom_aggregation import BomAggregationError, quantity_precision
 from .bom_export import (
-    BomExportError, BomExportSourcingError, ExcelPrecisionWarning, _save_workbook, prepare_bom_groups,
+    BomExportCellError, BomExportError, BomExportSourcingError, ExcelPrecisionWarning, _save_workbook, prepare_bom_groups,
 )
 from .bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
-from .cost_export import CostExportError, export_cost_workbook
+from .cost_export import CostDataError, CostExportError, export_cost_workbook
 from .cost_lookup import UnitCostLookupError, UnitCostValidationError
 from .database import DatabaseSchemaError, ItemDatabase
 from .excel_numeric_xml import ExcelNumericValues
@@ -164,11 +164,16 @@ def _price_issues(error: UnitCostValidationError, book: str) -> tuple[RevisionIs
                 for candidate in conflict.candidates
             ),
             book, item=conflict.item,
+            found=", ".join(f"{entry.price} ({', '.join(entry.locations)})" for entry in conflict.candidates),
+            expected="One distinct Unit Cost",
+            remedy="Check the different Unit Cost entries for this Item in Oracle and export consistent prices.",
         ) for conflict in error.conflicts
     )
     invalid = (
         RevisionIssue("invalid_price", f"Neplatná Unit Cost {issue.value!r}.",
-                      book, row=issue.line_number, item=issue.item, source=issue.source.name)
+                      book, row=issue.line_number, item=issue.item, source=issue.source.name, cell=issue.cell, found=issue.value,
+                      expected="A finite decimal price or an empty cell",
+                      remedy="Correct the Unit Cost in Oracle, or leave it blank if no price exists.")
         for issue in error.invalid_prices
     )
     return (*conflicts, *invalid)
@@ -242,7 +247,22 @@ def _render_batch(
         except UnitCostValidationError as error:
             issues.extend(_price_issues(error, previous.path.name))
         except RevisionXlsxError as error:
-            issues.append(RevisionIssue(error.code, str(error), previous.path.name, error.sheet, error.row))
+            issues.append(RevisionIssue(
+                error.code, str(error), previous.path.name, error.sheet, error.row, cell=error.cell,
+                found=error.found, expected=error.expected, user_reason=error.user_reason, remedy=error.remedy,
+            ))
+        except BomExportCellError as error:
+            issues.append(RevisionIssue(
+                "workbook_export", str(error), previous.path.name, sheet=error.sheet, cell=error.cell,
+                found=error.found, expected=error.expected, user_reason=error.user_reason,
+                remedy="Check the field in the current Oracle export and correct it in Oracle.",
+            ))
+        except CostDataError as error:
+            issues.append(RevisionIssue(
+                "workbook_export", str(error), previous.path.name, sheet=error.sheet, row=error.row,
+                item=error.item, source=error.source, cell=error.cell, found=error.found,
+                expected=error.expected, user_reason=error.reason, remedy=error.remedy,
+            ))
         except (BomExportError, CostExportError, UnitCostLookupError) as error:
             issues.append(RevisionIssue("workbook_export", str(error), previous.path.name))
         except (OSError, ParseError, BadZipFile, InvalidFileException, ValueError, KeyError, TypeError, IndexError,

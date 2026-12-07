@@ -14,20 +14,22 @@ python -m venv .venv
 
 Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 
-## Flask náhled
+## Lokální Flask náhled
 
-Úvodní stránku modulu lze ověřit lokálně ve Flasku 3.1.x. Z adresáře projektu spusťte:
+Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci použijte registraci Blueprintu, provozní nastavení a postup zálohy i obnovy v [INTEGRATION.md](INTEGRATION.md). Z adresáře projektu spusťte:
 
 ```powershell
 .\.venv\Scripts\python.exe -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
 ```
 
-Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** je zatím neaktivní. Požadavky na plánované zpracování popisuje [REVISION_SPEC.md](REVISION_SPEC.md). Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
+Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** otevře revizní dávku podle [REVISION_SPEC.md](REVISION_SPEC.md). Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
 
 ```powershell
 $env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
 New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 ```
+
+Tlačítko **Home** v levém horním rohu podstránek vrací na úvodní stránku modulu. Při opuštění neuloženého formuláře prohlížeč zobrazí upozornění.
 
 Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření TSV se otevře přímo krok **Groups** se třemi skupinami. **Change file** umožní nahradit TSV. Původní skupiny se odstraní až po úspěšné validaci nového souboru. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
 
@@ -39,7 +41,24 @@ Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku 
 
 **Sourcing Database** otevře katalog SQLite v2. V záložce **Database** lze hledat Item nebo Description, zvolit přesnou či částečnou shodu, filtrovat podle sourcingu a materiálového typu a řadit kliknutím na záhlaví. Výsledky se načítají po 50 položkách. Uživatel s oprávněním může založit položku nebo upravit její sourcing a materiálový typ. Při souběžné editaci formulář zachová rozepsané hodnoty, zobrazí aktuální stav a před dalším uložením vyžádá načtení aktuální verze.
 
-Záložka **Audit history** zobrazuje změny z katalogu i kroku **Sourcing Validation**. Každé auditní události zobrazí změněná pole s původní a novou hodnotou. Historii lze filtrovat podle Item, autora, akce a rozsahu dat v UTC.
+Záložka **Audit history** zobrazuje změny z katalogu i z validace sourcingu při exportu nového kusovníku a při revizi. Každé auditní události zobrazí změněná pole s původní a novou hodnotou. Historii lze filtrovat podle Item, autora, akce a rozsahu dat v UTC.
+
+## BOM Revision ve Flasku
+
+V kartě **BOM Revision** vyberte právě jeden aktuální Oracle TSV a jeden nebo více předchozích sešitů `BOM_Sourcing_Split`. Po **Continue** modul ověří vstupy a automaticky zobrazí kořeny a původní i očekávanou revizi každého sešitu. **Details** u sourcingové chyby zobrazí dotčený sešit, kořen a řádky TSV. Oprávněný uživatel může položku uložit přímo z tabulky. Zápis se audituje a modul znovu ověří celou dávku.
+
+**Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Přípona z opakovaného stažení, například ` (2)` před `.xlsx`, se do nového názvu nepřenese. Počet změn zahrnuje i samotné změny revize položky Oracle. Při změně na prázdnou revizi zůstane buňka Revision v dotčeném řádku prázdná. Stránka výsledků na takové změny upozorní. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
+
+Pro reprodukci syntetické dávky spusťte z kořene projektu tyto příkazy. Generátor v nové složce vedle repozitáře vytvoří vstupy, SQLite s jedním chybějícím sourcingem a `EXPECTED.txt`. Port 5000 musí být volný.
+
+```powershell
+$qaDir = Join-Path (Split-Path (Get-Location) -Parent) ("BOM_Split_Revision_QA_" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+.\.venv\Scripts\python.exe -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); from revision_web_fixtures import build_revision_fixture; build_revision_fixture(Path(sys.argv[1]))" $qaDir
+$env:BOM_SPLIT_DATABASE_PATH = Join-Path $qaDir 'synthetic.sqlite3'
+$env:BOM_SPLIT_UPLOAD_DIR = Join-Path $qaDir 'uploads'
+$env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
+.\.venv\Scripts\python.exe -B -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
+```
 
 ## Validace vstupů BOM Revision v Pythonu
 

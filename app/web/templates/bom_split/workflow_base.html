@@ -1,0 +1,18 @@
+{% extends parent_template %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('.static', filename='bom_split.css') }}">
+  <script type="module" src="{{ url_for('.static', filename='workflow_navigation.js') }}"></script>
+{% endblock %}
+{% block content %}
+<div class="bom-split-page" data-bom-workflow-page>
+  <nav class="bom-split bom-split__home-nav" aria-label="BOM Split navigation">
+    <a class="bom-split__action bom-split__home-link" href="{{ url_for('.index') }}" data-bom-home>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6"/></svg>
+      Home
+    </a>
+  </nav>
+  {% block bom_split_content %}{% endblock %}
+</div>
+{% endblock %}

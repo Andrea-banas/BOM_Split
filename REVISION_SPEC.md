@@ -8,7 +8,7 @@ Tento dokument nahrazuje předchozí specifikaci revizí. Zahrnuje rozhodnutí p
 
 **Výstup dávky.** Pro každý vstup vznikne aktualizovaný `BOM_Sourcing_Split` se zvýšenou vlastní revizí. Dávka má jeden společný `Revision_Report.xlsx`. Tři vstupy tedy dávají tři oceněné kusovníky a jeden společný report. Při chybě kteréhokoliv vstupu se celá dávka zastaví a nezveřejní se žádný dílčí výsledek. Původní sešity a TSV se nepřepisují.
 
-**Revize souboru.** Zachová se základ původního názvu i písmeno revize. Zvýší se pouze dvoumístná číselná část revizní přípony. Příklady jsou `A00 → A01`, `A01 → A02`, `C00 → C01`, `C09 → C10` a `A98 → A99`. Vstup s revizí `99` se odmítne a písmeno se automaticky nemění. Kolize plánovaných výstupů zastaví celou dávku.
+**Revize souboru.** Zachová se základ původního názvu i písmeno revize. Zvýší se pouze dvoumístná číselná část revizní přípony. Příklady jsou `A00 → A01`, `A01 → A02`, `C00 → C01`, `C09 → C10` a `A98 → A99`. Vstup s revizí `99` se odmítne a písmeno se automaticky nemění. U vstupů se přijímá i přípona opakovaného stažení před `.xlsx`, například `rev.C01 (15).xlsx`. Výstup ji nepřebírá. Kolize plánovaných výstupů zastaví celou dávku.
 
 **Podklad porovnání.** Porovnávají se pouze položky ponechané po existujících pravidlech BOM Split. Každý kořen se vyhodnocuje samostatně v rámci svého vstupního sešitu. Stejný Item ve dvou sestavách tvoří dvě nezávislá porovnání. Stejné výsledné množství za celý sešit může stále znamenat změnu v jednotlivých sestavách.
 
@@ -96,7 +96,17 @@ Navržené zpracování:
 - Detailní Extended Quantity odpovídá součtu strany použité pro metadata. Pokud jsou u historických výskytů položky rozdílné ceny nebo rozdílný sourcing, příslušná souhrnná buňka zůstává prázdná.
 - Přenos podporované historie pracuje přímo s XML listů. Zachovává numerické zápisy, uložené výsledky vzorců, text, styly buněk, řádků a sloupců, rozměry, filtry, zamrazení, sloučené buňky i základní nastavení tisku. Kontrolují se i řídké rozsahy deklarované v XML například u sloučení buněk. Sdílené texty se přenášejí jako text buňky.
 - Historické vzorce mohou používat statické odkazy A1 na stejný list nebo na přenášené historické listy, běžné operátory a ověřené funkce `ABS`, `AND`, `AVERAGE`, `COUNT`, `COUNTA`, `IF`, `MAX`, `MIN`, `NOT`, `OR`, `ROUND`, `SUM`. Odkaz na obnovený základní list, externí odkaz, dynamický nebo sdílený vzorec, neověřený objekt, závislost na nekompatibilním motivu, paletě či datovém systému nebo nepodporované nastavení výpočtu zastaví dávku. Mezi nepodporované historické objekty patří tabulky, komentáře, grafy, podmíněné formátování, ověřování dat a vlastní pojmenované styly. Externí souborové vztahy a neověřené aktivní prvky se odmítají v celém vstupním sešitu.
-- Po úspěchu se zveřejní jediným atomickým přejmenováním nový adresář dávky, který obsahuje všechny aktualizované sešity a společný report. Rodič musí existovat a být vhodný pro soukromé soubory. Cíl má být na podporovaném souborovém systému Windows nebo Linuxu s `renameat2(RENAME_NOREPLACE)`. Kolize zanechá existující adresář beze změny. Výstup pro Flask a produkční publikace patří do samostatné etapy.
+- Po úspěchu se zveřejní jediným atomickým přejmenováním nový adresář dávky, který obsahuje všechny aktualizované sešity a společný report. Rodič musí existovat a být vhodný pro soukromé soubory. Cíl má být na podporovaném souborovém systému Windows nebo Linuxu s `renameat2(RENAME_NOREPLACE)`. Kolize zanechá existující adresář beze změny. Flask postup používá stejnou atomickou publikaci ve svém soukromém úložišti.
+
+Historické `Unnamed_48` a exportní `Blank_48` jsou podporovaná záhlaví sloupce AV v listu `BOMs_Split`, pokud má odpovídající původní sloupec v `BOMs` prázdné záhlaví. Na dalších pozicích nebo pro skutečně pojmenovaný zdrojový sloupec platí běžná kontrola záhlaví.
+
+## Flask postup 4.06–4.07
+
+Karta **BOM Revision** používá Blueprint, identitu, oprávnění a CSRF hostitelského portálu. Jeden formulář přijímá aktuální TSV a dřívější XLSX. Modul z nich rozpozná kořeny a zobrazí přechod revizí. Sourcingové opravy používají společnou tabulku a `SourcingEditor`. Autor a zdroj změny jsou součástí auditu. Na export bez úprav sourcingu stačí přístup k modulu.
+
+Export zpracuje konzistentní snímek SQLite a zveřejní dávku jen jako celek. Podle počtu událostí zobrazí souhrn, jednotlivé XLSX, společný report a ZIP se všemi sešity. Odkazy jsou vázané na vlastníka a expiraci uploadu. Stejný požadavek při probíhajícím exportu druhou dávku nespustí. Pozdější opakování vrátí již zveřejněnou dávku. Hodnoty Oracle Revision, které byly vymazány, mají v Excelu prázdnou buňku s předepsaným stylem. Webový souhrn ukáže jejich počet, protože samotná buňka nemá text ke zvýraznění.
+
+Výchozí limity a podmínky úložiště jsou v [INTEGRATION.md](INTEGRATION.md). Produkční schválení vyžaduje ověřit limity, zámky, publikaci a provozní časové limity na konkrétním portálu a cílovém souborovém systému.
 
 ## Testovací scénáře
 

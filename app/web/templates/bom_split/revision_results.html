@@ -1,0 +1,42 @@
+{% extends "bom_split/workflow_base.html" %}
+{% block title %}BOM Revision · Download{% endblock %}
+{% block bom_split_content %}
+<section class="bom-split" aria-labelledby="bom-split-title">
+  <div class="bom-split__layout bom-split__groups-layout">
+    <header class="bom-split__header">
+      <h1 id="bom-split-title">Revision completed</h1>
+      <ol class="bom-split__steps" aria-label="BOM Revision progress">
+        <li>Upload</li><li>Validation</li><li aria-current="step">Download</li>
+      </ol>
+      <p>{{ publication.workbooks | length }} updated {{ "workbook" if publication.workbooks | length == 1 else "workbooks" }} ·
+        {{ publication.changes }} {{ "change" if publication.changes == 1 else "changes" }}</p>
+    </header>
+    <section class="bom-split__card" aria-labelledby="revision-workbooks">
+      <h2 id="revision-workbooks">Updated workbooks</h2>
+      <ul class="bom-split__revision-files">
+        {% for book in publication.workbooks %}
+        <li><span><strong>{{ book.name }}</strong> · {{ book.changes }} {{ "change" if book.changes == 1 else "changes" }}</span>
+          <a class="bom-split__action" href="{{ url_for('.revision_download', upload_id=upload_id, number=loop.index) }}"
+             aria-label="Download {{ book.name }}">Download XLSX</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section class="bom-split__card" aria-labelledby="revision-report">
+      <h2 id="revision-report">Combined report</h2>
+      <p>Revision_Report.xlsx</p>
+      {% if publication.cleared_revisions %}
+      <p>{{ publication.cleared_revisions }} Oracle Revision {{ "value was" if publication.cleared_revisions == 1 else "values were" }} cleared. The Revision cell is blank for these rows.</p>
+      {% endif %}
+      <div class="bom-split__actions">
+        <a class="bom-split__action" href="{{ url_for('.revision_download_report', upload_id=upload_id) }}">Download report</a>
+        <a class="bom-split__action bom-split__action--primary"
+           href="{{ url_for('.revision_download_zip', upload_id=upload_id) }}">Download all as ZIP</a>
+      </div>
+    </section>
+    <nav class="bom-split__group-toolbar" aria-label="Revision actions">
+      <a class="bom-split__action" href="{{ url_for('.index') }}">Back to BOM Split</a>
+      <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.revision_upload') }}">New revision</a>
+    </nav>
+  </div>
+</section>
+{% endblock %}

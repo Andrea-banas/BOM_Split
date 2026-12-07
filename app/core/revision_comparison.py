@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from typing import Literal, Mapping
 
+from openpyxl.utils import get_column_letter
+
 from .bom_aggregation import quantity_context
 from .bom_export import PreparedBomGroup
 from .item_normalization import normalize_item
@@ -106,6 +108,8 @@ def compare_revision(
                 "ambiguous_revision",
                 f"Stejný Item má různé Oracle Revision na řádcích {occurrences[0].source_row} a {row.line_number}.",
                 previous.path.name, row=row.line_number, assembly=root, item=key, source=source_name,
+                cell=f"{get_column_letter(columns.revision + 1)}{row.line_number}",
+                found=revision or "", expected=occurrences[0].oracle_revision or "(blank)",
             ))
         occurrences.append(RevisionOccurrence(
             root, row.item, key, tuple(parent[1] for parent in ancestors),

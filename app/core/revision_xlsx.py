@@ -41,11 +41,15 @@ class RevisionInputLimits:
 
 
 class RevisionXlsxError(ValueError):
-    def __init__(self, code: str, reason: str, *, sheet: str | None = None, row: int | None = None) -> None:
+    def __init__(self, code: str, reason: str, *, sheet: str | None = None, row: int | None = None,
+                 cell: str | None = None, found: object | None = None, expected: object | None = None,
+                 user_reason: str | None = None, remedy: str | None = None) -> None:
         super().__init__(reason)
         self.code = code
         self.sheet = sheet
         self.row = row
+        self.cell, self.found, self.expected = cell, found, expected
+        self.user_reason, self.remedy = user_reason, remedy
 
 
 def _check_archive(archive: ZipFile, limits: RevisionInputLimits) -> None:
@@ -116,11 +120,14 @@ def _read_grid(archive: ZipFile, member: str, limits: RevisionInputLimits, sheet
                 address = cell.get("r", "")
                 if not _ADDRESS.fullmatch(address):
                     raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou souřadnici buňky.",
-                                            sheet=sheet, row=row_number)
+                                            sheet=sheet, row=row_number, found=address, expected=f"An Excel address on row {row_number}",
+                                            user_reason="A worksheet cell has an invalid address.")
                 actual_row, column = coordinate_to_tuple(address)
                 if actual_row != row_number or not previous_column < column <= 16_384:
                     raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje duplicitní nebo neplatnou souřadnici buňky.",
-                                            sheet=sheet, row=row_number)
+                                            sheet=sheet, row=row_number, cell=address,
+                                            expected="One correctly ordered cell per column on this row",
+                                            user_reason="The worksheet has a duplicate or misplaced cell.")
                 previous_column = column
                 col_limit = max(col_limit, column)
                 if cell.get("t", "n") == "n" and cell.find(f"{_MAIN}f") is None:
@@ -128,7 +135,9 @@ def _read_grid(archive: ZipFile, member: str, limits: RevisionInputLimits, sheet
                     if value:
                         if not _NUMBER.fullmatch(value):
                             raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou numerickou buňku.",
-                                                    sheet=sheet, row=row_number)
+                                                    sheet=sheet, row=row_number, cell=address, found=value,
+                                                    expected="A finite decimal number",
+                                                    user_reason="The worksheet stores invalid numeric data in this cell.")
                         numbers[address] = value
             row.clear()
             if row_limit * max(1, col_limit) > limits.sheet_cells:

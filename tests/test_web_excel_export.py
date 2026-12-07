@@ -106,7 +106,9 @@ def test_cost_conflict_in_last_group_blocks_entire_batch(workflow, tmp_path):
     _, validation, version = prepare(client, priced_tsv(conflict=True), (("0007",), ("0004",), ("0005",)))
     response = submit(client, validation, "continue", group_version=version)
     assert response.status_code == 422
-    assert "Conflicting Unit Cost for 0005: 0.55973, 1.25." in response.text
+    for part in ("synthetic.tsv", "Item: 0005", "0.55973 (S5)", "1.25 (S6)",
+                 "One distinct Unit Cost", "export consistent prices"):
+        assert part in response.text
     assert "Export completed" not in response.text and str(tmp_path) not in response.text
     assert not list(tmp_path.rglob("*.xlsx")) and not list(tmp_path.rglob(".export-*"))
 

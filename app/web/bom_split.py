@@ -8,6 +8,7 @@ from flask import Blueprint, abort, current_app, g, render_template, request
 
 from ..core.database import DatabaseSchemaError, ItemDatabase
 from ..core.sourcing_editor import SourcingEditor
+from .revision_routes import register_revision_routes
 from .sourcing_routes import register_sourcing_routes
 from .sourcing_validation import sourcing_database_is_writable
 from .upload_routes import register_upload_routes
@@ -142,5 +143,8 @@ def create_blueprint(
     register_sourcing_routes(
         blueprint, current_actor, get_csrf_token, check_csrf, get_sourcing_database, can_edit_sourcing,
         csrf_available=issue_csrf_token is not None and validate_csrf_token is not None,
+    )
+    register_revision_routes(
+        blueprint, current_actor, get_csrf_token, check_csrf, get_sourcing_database, can_edit_sourcing,
     )
     return blueprint

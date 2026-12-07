@@ -37,6 +37,9 @@ passwords.txt
 *.[zZ][iI][pP]
 
 # Systémové a dočasné soubory
+*.log
+.coverage
+htmlcov/
 .DS_Store
 Thumbs.db
 Desktop.ini

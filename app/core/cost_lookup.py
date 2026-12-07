@@ -1,12 +1,14 @@
 """Načtení jednotkových cen požadovaných položek z Oracle TSV."""
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from types import MappingProxyType
 from typing import Container, Iterable, Iterator, Mapping
+
+from openpyxl.utils import get_column_letter
 
 from .bom_import import BomImportError, _decode, _parse_quantity, _read_record
 from .item_normalization import normalize_item
@@ -20,6 +22,7 @@ class UnitCostLookupError(ValueError):
 class UnitCostCandidate:
     price: Decimal
     sources: tuple[Path, ...]
+    locations: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,7 @@ class InvalidUnitCost:
     source: Path
     line_number: int
     value: str
+    cell: str | None = field(default=None, compare=False)
 
 
 class UnitCostValidationError(UnitCostLookupError):
@@ -84,20 +88,21 @@ def find_unit_cost_column(headers: tuple[str, ...]) -> int:
     return columns[0]
 
 
-def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[str, int, str]]:
+def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[str, int, str, str]]:
     try:
         with StringIO(_decode(path.read_bytes()), newline="") as stream:
             reader = csv.reader(stream, delimiter="\t", strict=True)
             header_record = _read_record(reader)
             headers = header_record[1] if header_record is not None else ()
             column = find_unit_cost_column(headers)
+            label = get_column_letter(column + 1) if column < 16384 else f"column {column + 1}, row "
             while (record := _read_record(reader)) is not None:
                 line_number, cells = record
                 if len(cells) < 2:
                     continue
                 item = normalize_item(cells[1])
                 if item in requested and column < len(cells):
-                    yield item, line_number, cells[column]
+                    yield item, line_number, cells[column], f"{label}{line_number}"
     except (BomImportError, UnitCostLookupError) as error:
         raise UnitCostLookupError(f"{path.name}: {error}") from error
 
@@ -106,7 +111,7 @@ def lookup_unit_costs(
     tsv_paths: str | Path | Iterable[str | Path], requested_items: Iterable[str]
 ) -> UnitCostLookupResult:
     """Vrátí ceny podle normalizovaných Item a odmítne neplatné nebo konfliktní vstupy."""
-    candidates: dict[str, dict[Decimal, dict[Path, None]]] = {
+    candidates: dict[str, dict[Decimal, dict[Path, str]]] = {
         normalize_item(item): {} for item in requested_items
     }
     if not candidates:
@@ -116,19 +121,19 @@ def lookup_unit_costs(
     invalid: list[InvalidUnitCost] = []
     for source in paths:
         path = Path(source)
-        for item, line_number, value in _read_cost_cells(path, candidates):
+        for item, line_number, value, cell in _read_cost_cells(path, candidates):
             if not value.strip():
                 continue
             try:
                 price = _parse_quantity(value, "Unit Cost", line_number)
             except BomImportError:
-                invalid.append(InvalidUnitCost(item, path, line_number, value))
+                invalid.append(InvalidUnitCost(item, path, line_number, value, cell))
                 continue
             # Decimal sjednotí číselně shodné ceny, například 0 a 0.000.
-            candidates[item].setdefault(price, {})[path] = None
+            candidates[item].setdefault(price, {}).setdefault(path, cell)
 
     conflicts = tuple(
-        UnitCostConflict(item, tuple(UnitCostCandidate(price, tuple(sources)) for price, sources in prices.items()))
+        UnitCostConflict(item, tuple(UnitCostCandidate(price, tuple(sources), tuple(sources.values())) for price, sources in prices.items()))
         for item, prices in candidates.items() if len(prices) > 1
     )
     if conflicts:

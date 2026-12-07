@@ -99,8 +99,8 @@ def test_upload_opens_groups_directly_and_keeps_source_bytes(portal, tmp_path, e
     (b"", "The TSV is empty"),
     (b"secret\xff", "Invalid Oracle TSV at line 1"),
     (b"not a TSV", "Invalid Oracle TSV at line 1"),
-    (oracle_tsv(level="secret"), "Invalid Oracle TSV at line 2"),
-    (oracle_tsv(quantity="secret"), "Invalid Oracle TSV at line 2"),
+    (oracle_tsv(level="invalid-level"), "Invalid Oracle TSV at line 2"),
+    (oracle_tsv(quantity="invalid-quantity"), "Invalid Oracle TSV at line 2"),
     (oracle_tsv(level="2"), "at least one Level 1 root assembly"),
     (oracle_tsv(header_edit=(2, "")), "Description header in column C"),
     (oracle_tsv(header_edit=(4, "Item Type")), "Type header in column E"),
@@ -474,3 +474,10 @@ def test_groups_require_owner_csrf_and_live_upload(portal, tmp_path, monkeypatch
     assert client.get(groups, headers=owner).status_code == 404
     assert edit(client, groups, "new", 1).status_code == 404
     assert not list(tmp_path.glob("*/*/groups.json"))
+
+def test_upload_diagnostic_reports_original_filename_cell_item_and_repair(portal):
+    response = upload(portal.test_client(), oracle_tsv(quantity="<invalid>"), "user-bom.tsv")
+    assert response.status_code == 400
+    for part in ("user-bom.tsv", "O2", "0007", "&lt;invalid&gt;", "A finite decimal number", "export the TSV again"):
+        assert part in response.text
+    assert "<invalid>" not in response.text and "oracle.tsv:" not in response.text

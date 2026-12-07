@@ -645,3 +645,72 @@
   margin: 0;
   overflow: auto;
 }
+
+.bom-split .bom-split__revision-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--bom-split-gap, 1rem);
+}
+
+.bom-split .bom-split__revision-inputs > *,
+.bom-split .bom-split__revision-files li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bom-split .bom-split__revision-inputs input {
+  max-width: 100%;
+}
+
+.bom-split .bom-split__revision-files {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0;
+  list-style: none;
+}
+
+.bom-split .bom-split__revision-files li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.bom-split .bom-split__revision-files:empty,
+.bom-split [data-revision-file-status]:empty,
+.bom-split [data-revision-progress][hidden] {
+  display: none;
+}
+
+.bom-split .bom-split__revision-table {
+  min-width: 34rem;
+}
+
+.bom-split .bom-split__revision-table small {
+  display: block;
+}
+
+.bom-split-preview > .bom-split-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.bom-split-preview > .bom-split-page > section.bom-split {
+  flex: 1;
+}
+
+.bom-split.bom-split__home-nav {
+  padding: 0.6rem clamp(1rem, 3vw, 2rem) 0;
+}
+
+.bom-split .bom-split__home-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bom-split .bom-split__home-link svg {
+  width: 1rem;
+  height: 1rem;
+}

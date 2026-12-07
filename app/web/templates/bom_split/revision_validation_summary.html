@@ -1,0 +1,52 @@
+{% if revision_batch %}
+<section class="bom-split__card" aria-labelledby="revision-batch-heading">
+  <h2 id="revision-batch-heading">Revision batch</h2>
+  <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Workbook revisions">
+    <table class="bom-split__sourcing-table bom-split__revision-table">
+      <thead><tr><th scope="col">Previous workbook</th><th scope="col">Root assemblies</th><th scope="col">Revision</th></tr></thead>
+      <tbody>
+      {% for book in revision_batch.workbooks %}
+        <tr><th scope="row">{{ book.path.name }}</th><td>{{ book.roots | join(", ") }}</td>
+          <td class="bom-split__sourcing-item">{{ book.revision }} → {{ book.next_revision }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% else %}
+<section class="bom-split__card" aria-labelledby="revision-files-heading">
+  <h2 id="revision-files-heading">Uploaded files</h2>
+  <ul>{% for file in revision_files %}<li>{{ file.name }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if revision_issues %}
+<section class="bom-split__card" aria-labelledby="revision-issues-heading">
+  <h2 id="revision-issues-heading">Revision issues</h2>
+  <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Revision issues">
+    <table class="bom-split__sourcing-table bom-split__revision-table">
+      <thead><tr><th scope="col">Workbook or TSV</th><th scope="col">Assembly</th><th scope="col">Item</th><th scope="col">Found</th><th scope="col">Expected</th><th scope="col">Reason and next step</th></tr></thead>
+      <tbody>
+      {% for issue in revision_issues %}
+        <tr>
+          <td>{{ issue.workbook or issue.source or "—" }}
+            {% if issue.source and issue.workbook %}<small>{{ issue.source }}</small>{% endif %}
+            {% if issue.sheet or issue.row or issue.cell %}<small>{{ issue.sheet or "Oracle TSV" }}{% if issue.cell %} · {{ issue.cell }}{% endif %}{% if issue.row %} · row {{ issue.row }}{% endif %}</small>{% endif %}
+          </td>
+          <td class="bom-split__sourcing-item">{{ issue.assembly or "—" }}</td>
+          <td class="bom-split__sourcing-item">{{ issue.item or "—" }}</td>
+          <td>{{ (issue.found|string|truncate(240, true) or "(blank)") if issue.found is not none else "—" }}</td>
+          <td>{{ issue.expected|string|truncate(240, true) if issue.expected is not none else "—" }}</td>
+          <td>{{ issue.user_reason or revision_messages.get(issue.code, "The revision input could not be processed.") }}
+            <small>{{ issue.remedy or revision_remedies.get(issue.code, "Check the indicated source and retry. Contact the portal administrator if the problem persists.") }}</small>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<form method="post" action="{{ url_for('.revision_cancel', upload_id=upload_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="bom-split__action" type="submit">Remove uploaded files</button>
+</form>

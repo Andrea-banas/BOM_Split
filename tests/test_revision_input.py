@@ -311,3 +311,64 @@ def test_rejects_formula_in_data_and_missing_required_revision_column(tmp_path):
         ("formula_in_data", "BOMs", 3), ("invalid_column", "BOMs", 1),
     ]
     assert formula_file.read_bytes() == after_edit
+
+@pytest.mark.parametrize(("revision", "suffix", "expected"), [
+    ("A00", "", "A01"), ("A00", " (1)", "A01"), ("A00", " (2)", "A01"), ("C01", " (15)", "C02"),
+])
+def test_browser_download_suffix_does_not_change_revision_or_output_name(tmp_path, revision, suffix, expected):
+    rows = simple_rows()
+    oracle = make_tsv(tmp_path, rows)
+    original = make_workbook(tmp_path, "Name", revision, rows)
+    downloaded = original.rename(original.with_name(f"{original.stem}{suffix}.xlsx"))
+    validation = validate_revision_inputs(oracle, [downloaded])
+    assert validation.is_valid, validation.issues
+    [book] = validation.batch.workbooks
+    assert (book.revision, book.next_revision, book.output_name) == (
+        revision, expected, f"BOM_Sourcing_Split_Name_rev.{expected}.xlsx",
+    )
+
+
+@pytest.mark.parametrize("suffix", [" (0)", " (01)", " (file)", " (1) (2)", " (1)..", " [2]"])
+def test_unrecognized_download_suffix_stays_invalid(tmp_path, suffix):
+    rows = simple_rows()
+    oracle = make_tsv(tmp_path, rows)
+    original = make_workbook(tmp_path, "Name", "A00", rows)
+    downloaded = original.rename(original.with_name(f"{original.stem}{suffix}.xlsx"))
+    assert [issue.code for issue in validate_revision_inputs(oracle, [downloaded]).issues] == ["invalid_filename"]
+
+
+def test_download_copy_and_original_have_same_canonical_output_and_collide(tmp_path):
+    rows = simple_rows()
+    oracle = make_tsv(tmp_path, rows)
+    original = make_workbook(tmp_path, "Name", "A00", rows)
+    duplicate = original.with_name(f"{original.stem} (2).xlsx")
+    duplicate.write_bytes(original.read_bytes())
+    validation = validate_revision_inputs(oracle, [original, duplicate])
+    assert validation.batch is None
+    assert [(issue.code, issue.workbook) for issue in validation.issues] == [("output_collision", duplicate.name)]
+
+@pytest.mark.parametrize("heading", ["Blank_48", "Unnamed_48"])
+def test_accepts_legacy_placeholder_only_for_original_empty_av(tmp_path, heading):
+    headers = (*HEADERS[:19], *(f"Column {index}" for index in range(19, 47)), "")
+    rows = tuple((*row, *("" for _ in range(27))) for row in simple_rows())
+    oracle = make_tsv(tmp_path, rows, headers=headers)
+    split = (*_split_headers(headers)[:47], heading)
+    previous = make_workbook(tmp_path, "legacy", "A00", rows, raw_headers=headers, split_headers=split)
+    before = previous.read_bytes()
+    validation = validate_revision_inputs(oracle, [previous])
+    assert validation.is_valid, validation.issues
+    assert previous.read_bytes() == before
+
+
+@pytest.mark.parametrize(("original", "position", "expected"), [("Owner", 47, "Owner"), ("", 46, "Column 46")])
+def test_placeholder_does_not_hide_a_named_or_misplaced_column(tmp_path, original, position, expected):
+    headers = (*HEADERS[:19], *(f"Column {index}" for index in range(19, 47)), original)
+    rows = tuple((*row, *("" for _ in range(27))) for row in simple_rows())
+    oracle = make_tsv(tmp_path, rows, headers=headers)
+    split = list(_split_headers(headers))
+    split[position] = "Unnamed_48"
+    previous = make_workbook(tmp_path, "incompatible", "A00", rows, raw_headers=headers, split_headers=tuple(split))
+    [issue] = validate_revision_inputs(oracle, [previous]).issues
+    assert (issue.sheet, issue.cell, issue.found, issue.expected) == (
+        "BOMs_Split", "AV1" if position == 47 else "AU1", "Unnamed_48", expected,
+    )

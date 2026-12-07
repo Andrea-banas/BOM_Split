@@ -16,7 +16,7 @@ from openpyxl.worksheet.table import TableColumn
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .bom_export import ExcelPrecisionWarning
-from .bom_import import _decode
+from .bom_import import _decode, _read_record
 from .cost_lookup import lookup_unit_costs
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
@@ -44,6 +44,17 @@ class CostExportError(ValueError):
     """Sešit nelze bezpečně ocenit."""
 
 
+class CostDataError(CostExportError):
+    def __init__(
+        self, message: str, *, reason: str, item: str, cell: str, found: object, expected: object,
+        remedy: str, row: int, source: str | None = None, sheet: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason, self.item, self.cell = reason, item, cell
+        self.found, self.expected, self.remedy = found, expected, remedy
+        self.row, self.source, self.sheet = row, source, sheet
+
+
 @dataclass(frozen=True)
 class CostExportResult:
     path: Path
@@ -67,7 +78,8 @@ def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decim
             ]
             if not columns:
                 continue
-            for cells in reader:
+            while (record := _read_record(reader)) is not None:
+                line, cells = record
                 if len(cells) <= max(1, cost_column) or not cells[cost_column].strip():
                     continue
                 item = normalize_item(cells[1])
@@ -82,9 +94,14 @@ def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decim
                         key, (value.casefold(), value, path)
                     )
                     if previous_key != value.casefold():
-                        raise CostExportError(
+                        field = "currency" if kind == "měna" else "price unit"
+                        raise CostDataError(
                             f"Item {item!r}: konfliktní {kind} {previous_value!r} ({previous_path.name}) "
-                            f"a {value!r} ({path.name})."
+                            f"a {value!r} ({path.name}).",
+                            reason=f"This Item has conflicting {field} values.", item=item,
+                            cell=f"{get_column_letter(column + 1)}{line}", row=line, source=path.name,
+                            found=value, expected=f"The same {field} as the other occurrences ({previous_value})",
+                            remedy=f"Check the {field} in Oracle and export consistent values for this Item.",
                         )
 
 
@@ -175,7 +192,12 @@ def export_cost_workbook(
                 try:
                     stored = excel_numeric_value(price)
                 except OverflowError as error:
-                    raise CostExportError(f"Sourcing!G{row}: cena je mimo číselný rozsah XLSX.") from error
+                    raise CostDataError(
+                        f"Sourcing!G{row}: cena je mimo číselný rozsah XLSX.",
+                        reason="Unit Cost is outside the Excel numeric range.", item=item, cell=f"G{row}",
+                        row=row, sheet="Sourcing", found=price, expected="A finite price within the Excel numeric range",
+                        remedy="Check the original Unit Cost in Oracle, then export again.",
+                    ) from error
                 if stored != price:
                     warnings.append(ExcelPrecisionWarning(sheet.title, unit.coordinate, price))
                 numeric.write(unit, stored)
