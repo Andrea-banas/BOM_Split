@@ -101,6 +101,8 @@ V portálu použijte jeho běžný parametr `--app`. Pro místní náhled stač�
 
 ## Seskupování sestav
 
+- **Full BOM Split** potvrdí všechny jednoznačné kořeny v pořadí TSV a pokračuje rovnou do Validation. Podmínkou je, aby každý řádek patřil do některé sestavy Level 1. Režim sdílí zámek, kontrolu vlastníka, CSRF, verzování a expiraci se skupinovým výběrem. Vytvoří jeden XLSX s krátkým identifikátorem uploadu. Dosavadní ruční rozpracování je možné znovu potvrdit přes **Split by groups**.
+
 - **Continue to validation** ověří skupiny, uloží jejich výběr a rovnou otevře Validation. Krok vyžaduje stejného vlastníka a platný upload. Všechny změny používají stávající ochranu CSRF. Návrat přes **Back to Groups** zachová výběr.
 - Nový výběr začíná se třemi prázdnými skupinami. Přetažení i klávesnicové ovládání používají stejné POST operace serveru. Server ověřuje výběr stávajícím jádrem BOM. Kořen může být ve více skupinách, v každé nejvýše jednou. Potvrzení prázdné skupiny vynechá a vyžaduje alespoň jednu neprázdnou skupinu s platným názvem výstupu. Názvy se nesmí vzájemně překrývat podle pravidel Excel exportu.
 - Rozpracované i potvrzené skupiny se ukládají atomicky do `groups.json` vedle příslušného souboru TSV. Změny i úklid používají stejný souborový zámek. Formulář se starší verzí stavu dostane odpověď HTTP 409. Odstranění nebo expirace uploadu odstraní také skupiny a návrat mezi kroky životnost uploadu neprodlužuje.

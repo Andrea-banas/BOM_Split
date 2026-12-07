@@ -41,6 +41,18 @@
     {% set ambiguous = receipt.ambiguous_roots %}
     {% if ambiguous %}<p class="bom-split__notice" role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected.</p>{% endif %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id) %}
+    <section class="bom-split__card" aria-labelledby="split-mode">
+      <h2 id="split-mode">Choose how to split this BOM</h2>
+      <div class="bom-split__actions">
+        <form action="{{ action_url }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="version" value="{{ draft.version }}">
+          <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="full">Full BOM Split</button>
+        </form>
+        <a class="bom-split__action" href="#assembly-groups">Split by groups</a>
+      </div>
+      <p>Full BOM Split validates all root assemblies together and creates one Excel workbook.</p>
+    </section>
     <div class="bom-split__group-layout" data-assembly-board>
       <section class="bom-split__card bom-split__drop-target" aria-labelledby="available-assemblies" data-destination="">
         <div class="bom-split__card-top">

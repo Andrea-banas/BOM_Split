@@ -83,6 +83,8 @@ Navržené zpracování:
 
 ## Podpora vstupů v etapě 4.02
 
+Sešit z **Full BOM Split** je podporovaný vstup. Kořeny se čtou v původním pořadí z řádků Level 1 listu `BOMs`. Identifikátor TSV a přípona `_FULL` v názvu sešitu se při zvýšení revize zachovají.
+
 - `validate_revision_inputs()` přijímá jeden Oracle TSV a posloupnost názvů nebo cest k předchozím sešitům. Používá stávající parser TSV a rozsahy kořenů. Validační výsledek obsahuje buď celý vstupní snímek, nebo strukturované chyby. Tuto validaci používá exportní služba etap 4.03–4.05.
 - Podporovaný sešit má osm základních listů, kanonický název `BOM_Sourcing_Split_<základ>_rev.A00.xlsx` s odpovídající revizí a může obsahovat listy `Revision_<písmeno><NN>`. `Sourcing` může mít A–F nebo A–H s cenami. Ve dvojici `BOMs` a `BOMs_Split` se připouštějí původní nebo stávajícím exportem jednoznačně pojmenovaná duplicitní a prázdná záhlaví. Očekávají se sloupce `Revision` a `Item Seq`. Neznámé aliasy, jiné přípony názvu včetně dřívější varianty `_COST` a nejednoznačně přiřazené řádky se odmítnou.
 - Množství se převezme z jednoznačně odpovídajícího `BOMs` podle původního zápisu. Historický sourcing se hledá v listu `Sourcing` podle přesného klíče `(normalizovaný Item, Description, Type)`. Historická cena má přednostně hodnotu ze sloupce `Unit Cost` v listu `Sourcing`. Pokud tam chybí a původní `BOMs` ji obsahuje u potvrzeného výskytu, lze převzít původní hodnotu z něj. Jinak zůstane `None`. Vzorec `Total cost` a vzorce v historických revizních listech se pro validaci nevyhodnocují.

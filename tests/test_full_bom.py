@@ -1,0 +1,156 @@
+import csv
+import re
+from contextlib import closing
+from io import BytesIO, StringIO
+
+import pytest
+from openpyxl import load_workbook
+
+from app.core.revision_export import export_bom_revision
+from app.core.revision_input import validate_revision_inputs
+from test_oracle_upload import edit, upload
+from test_web_excel_export import prepare, priced_tsv, seed_complete
+from test_web_sourcing_validation import OWNER, counts, seed, submit, workflow
+
+
+def tsv_rows(*parts):
+    reader = csv.reader(StringIO(priced_tsv().decode("utf-16")), delimiter="\t")
+    header = next(reader)
+    sample = next(reader)
+    header[3] = "Revision"
+    sample[3] = "A01"
+    header[5] = "Item Seq"
+    result = StringIO(newline="")
+    writer = csv.writer(result, delimiter="\t")
+    writer.writerow(header)
+    for sequence, (level, item, kind) in enumerate(parts, 1):
+        row = sample.copy()
+        row[0], row[1], row[4] = str(level), item, kind
+        row[5] = str(sequence)
+        row[14], row[17], row[18] = "0.15", "0.15", "2.50"
+        if kind == "S-Drawing-Doc":
+            row[17] = "0"
+        writer.writerow(row)
+    return result.getvalue().encode()
+
+
+def full(client, content, filename="synthetic.tsv"):
+    uploaded = upload(client, content, filename)
+    assert uploaded.status_code == 303
+    return uploaded.location, edit(client, uploaded.location, "full", 0)
+
+
+def download(client, validation, version):
+    result = submit(client, validation, "continue", group_version=str(version))
+    assert result.status_code == 303, result.text
+    page = client.get(result.location, headers=OWNER)
+    assert page.status_code == 200 and page.cache_control.no_store
+    response = client.get(result.location + "/download/1", headers=OWNER, buffered=True)
+    assert response.status_code == 200
+    name = response.headers["Content-Disposition"].split("filename=", 1)[1]
+    return name, response.data
+
+
+@pytest.mark.parametrize("roots", [("0007",), ("0007", "0004", "0005")])
+def test_full_matches_one_manual_group_and_keeps_cost(workflow, roots):
+    app_for, db = workflow
+    seed_complete(db)
+    client = app_for().test_client()
+    content = priced_tsv() if len(roots) > 1 else tsv_rows((1, "0007", "S-SA"), (2, "COMPONENT", "Part"))
+    groups, confirmed = full(client, content, "LONG_" * 25 + ".tsv")
+    assert confirmed.status_code == 303 and confirmed.location.endswith("/validation")
+    options = client.get(groups, headers=OWNER)
+    assert "Full BOM Split" in options.text and "Split by groups" in options.text
+    validation = client.get(confirmed.location, headers=OWNER)
+    assert "Validation passed" in validation.text and "Back to Split Options" in validation.text
+    name, data = download(client, confirmed.location, 1)
+    assert re.fullmatch(r"BOM_Sourcing_Split_[A-Za-z0-9_-]+_FULL_rev\.A00\.xlsx", name)
+    assert len(name) <= 86
+    _, manual_validation, version = prepare(client, content, (roots,))
+    manual_name, manual_data = download(client, manual_validation, version)
+    assert "_FULL_" not in manual_name
+    with closing(load_workbook(BytesIO(data))) as exported, closing(load_workbook(BytesIO(manual_data))) as manual:
+        assert exported.sheetnames == manual.sheetnames == [
+            "Buy America", "Assembly in America", "Noble part", "Buy Secheron USA",
+            "Assemble + Buy Secheron", "Sourcing", "BOMs", "BOMs_Split",
+        ]
+        for sheet in exported:
+            assert list(sheet.values) == list(manual[sheet.title].values)
+        assert exported["Sourcing"]["G2"].value == 2.5
+        assert exported["Sourcing"]["H2"].data_type == "f"
+
+
+def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_path):
+    app_for, db = workflow
+    seed(db, "ROOT-A", sourcing="Assemble Secheron")
+    seed(db, "NOBLE", sourcing="Noble part")
+    for item in ("ROOT-B", "ROOT-C", "SHARED"):
+        seed(db, item)
+    parts = (
+        (1, "ROOT-A", "S-SA"), (2, "SHARED", "Part"), (2, "NOBLE", "Part"),
+        (3, "SHARED", "Part"), (2, "DOC", "S-Drawing-Doc"),
+        (2, "HSBT456401R0001", "Part"), (3, "BLOCKED", "Part"),
+        (1, "ROOT-B", "S-SA"), (2, "SHARED", "Part"),
+        (1, "ROOT-C", "S-SA"), (2, "SHARED", "Part"),
+    )
+    content = tsv_rows(*parts)
+    client = app_for().test_client()
+    _, confirmed = full(client, content, "unrelated-name.tsv")
+    name, data = download(client, confirmed.location, 1)
+    with closing(load_workbook(BytesIO(data))) as book:
+        assert [row[1] for row in list(book["BOMs"].values)[1:]] == [row[1] for row in parts]
+        assert [row[1] for row in list(book["BOMs_Split"].values)[1:]] == [
+            "ROOT-A", "NOBLE", "ROOT-B", "SHARED", "ROOT-C", "SHARED",
+        ]
+        shared, = [row for row in list(book["Sourcing"].values)[1:] if row[0] == "SHARED"]
+        assert shared[3] == 0.3 and shared[6] == 2.5 and shared[7].startswith("=")
+    previous = tmp_path / name
+    previous.write_bytes(data)
+    oracle = tmp_path / "current.tsv"
+    oracle.write_bytes(content)
+    validated = validate_revision_inputs(oracle, [previous])
+    assert validated.batch is not None, validated.issues
+    assert validated.batch.workbooks[0].roots == ("ROOT-A", "ROOT-B", "ROOT-C")
+    revised = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision-out")
+    assert not revised.issues, revised.issues
+    assert revised.workbooks[0].path.name == name.replace("rev.A00", "rev.A01")
+
+
+@pytest.mark.parametrize("parts, message", [
+    (((1, "ROOT", "S-SA"), (1, "---ROOT", "S-SA"), (1, "OTHER", "S-SA")), "missing or ambiguous"),
+    (((0, "CONTEXT", "Part"), (1, "ROOT", "S-SA")), "outside a Level 1 assembly"),
+    (((2, "ORPHAN", "Part"), (1, "ROOT", "S-SA")), "outside a Level 1 assembly"),
+    (((1, "ROOT", "S-SA"), (0, "BOUNDARY", "Part"), (2, "ORPHAN", "Part")),
+     "outside a Level 1 assembly"),
+])
+def test_full_rejects_ambiguous_or_uncovered_rows_but_keeps_manual_mode(workflow, parts, message):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    groups, response = full(client, tsv_rows(*parts))
+    assert response.status_code == 400
+    assert message in response.text
+    assert "Split by groups" in response.text
+    assert client.get(groups.replace("/groups", "/validation"), headers=OWNER).location == groups
+
+
+def test_full_validates_sourcing_and_guards_mode_changes(workflow):
+    app_for, db = workflow
+    client = app_for(permission=False).test_client()
+    seed(db, "0004", material_type=None)
+    content = tsv_rows((1, "0007", "S-SA"), (1, "0004", "S-SA"))
+    groups = upload(client, content).location
+    assert edit(client, groups, "full", 0, token="invalid").status_code == 403
+    assert edit(client, groups, "full", 0, actor="user-b").status_code == 404
+    assert edit(client, groups, "full", 0, actor="forbidden").status_code == 403
+    assert edit(client, groups, "assign", 0, target="1", item="0004").status_code == 303
+    assert edit(client, groups, "full", 0).status_code == 409
+    confirmed = edit(client, groups, "full", 1)
+    assert confirmed.status_code == 303
+    page = client.get(confirmed.location, headers=OWNER)
+    assert counts(page.text) == {"Checked items": "2", "Valid": "0", "Missing": "1", "Invalid sourcing": "1"}
+    assert submit(client, confirmed.location, "continue", group_version="2").status_code == 409
+    assert submit(client, confirmed.location, "repair", group_version="2", item="0007").status_code == 403
+    assert edit(client, groups, "confirm", 2).status_code == 303
+    page = client.get(confirmed.location, headers=OWNER)
+    assert counts(page.text) == {"Checked items": "1", "Valid": "0", "Missing": "0", "Invalid sourcing": "1"}
+    assert "Back to Groups" in page.text

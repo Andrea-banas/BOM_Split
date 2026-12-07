@@ -1,6 +1,6 @@
 """Výběr skupin kořenových sestav z načteného Oracle BOM."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Sequence
 
@@ -18,6 +18,7 @@ class AssemblyGroup:
 
     line_number: int
     root_items: tuple[str, ...]
+    full_bom_id: str | None = None
 
     def __post_init__(self) -> None:
         keys = tuple(normalize_item(item) for item in self.root_items)
@@ -94,7 +95,7 @@ def select_assembly_groups(
         if len(selected) == len(group.root_items):
             # Výsledek identifikuje vybrané kořeny jejich přesnými hodnotami z TSV.
             resolved_items = tuple(bom.rows[span.start].item for span in selected)
-            validated.append((AssemblyGroup(group.line_number, resolved_items), selected))
+            validated.append((replace(group, root_items=resolved_items), selected))
 
     if errors:
         raise BomSelectionError("\n".join(errors))

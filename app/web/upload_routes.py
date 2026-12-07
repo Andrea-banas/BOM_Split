@@ -24,7 +24,7 @@ from ..core.sourcing_lookup import ALLOWED_SOURCING
 from ..core.revision_xlsx import RevisionInputLimits
 
 from .diagnostics import input_error, sourcing_form_error
-from .assembly_groups import GroupDraft, GroupEditError, edit_groups, expected_name
+from .assembly_groups import GroupDraft, GroupEditError, confirm_full_bom, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
 from .sourcing_validation import (
     MetadataSelectionError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
@@ -280,14 +280,19 @@ def register_upload_routes(
                         error, status = "The groups changed in another request. Review the current selection.", 409
                     else:
                         try:
-                            updated = edit_groups(
-                                draft, bom, request.form.get("action", ""), request.form.get("target", ""),
-                                request.form.get("source", ""), request.form.getlist("item"),
-                            )
+                            action = request.form.get("action", "")
+                            if action == "full":
+                                updated = confirm_full_bom(draft, bom, receipt.filename, upload_id)
+                            else:
+                                updated = edit_groups(
+                                    draft, bom, action, request.form.get("target", ""),
+                                    request.form.get("source", ""), request.form.getlist("item"),
+                                )
                         except GroupEditError as failure:
                             error, status = f"{receipt.filename}: {failure}", 400
                         else:
-                            if not (draft.confirmed and updated.confirmed and updated.groups == draft.groups):
+                            if not (draft.confirmed and updated.confirmed
+                                    and updated.to_assembly_groups() == draft.to_assembly_groups()):
                                 updated.write(directory)
                             next_step = ".sourcing_validation" if updated.confirmed else ".assembly_groups"
                             return redirect(url_for(next_step, upload_id=upload_id), code=303)
@@ -332,7 +337,7 @@ def register_upload_routes(
                     abort(404)
                 directory, receipt = opened
                 draft = GroupDraft.read(directory)
-                if not draft.confirmed or not draft.groups or not all(draft.groups):
+                if not draft.ready:
                     if post:
                         abort(409, description="Confirm the current assembly groups before validating sourcing.")
                     return redirect(url_for(".assembly_groups", upload_id=upload_id), code=303)
@@ -432,7 +437,7 @@ def register_upload_routes(
             "bom_split/sourcing_validation.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
-            resolved=resolved, saved_key=saved_key,
+            resolved=resolved, saved_key=saved_key, full_bom=draft.full_bom is not None,
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING),
             error=error,
         ), status, {"X-BOM-Sourcing-Response": outcome} if outcome else {}
@@ -456,7 +461,9 @@ def register_upload_routes(
                     return render_template(
                         "bom_split/export.html",
                         parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
-                        upload_id=upload_id, batch=batch, workbooks=tuple(zip(draft.groups, files, strict=True)),
+                        upload_id=upload_id, batch=batch, full_bom=draft.full_bom is not None,
+                        workbooks=tuple((group.root_items, file) for group, file in
+                                        zip(draft.to_assembly_groups(), files, strict=True)),
                     ), 200
                 if endpoint == "download_zip":
                     if len(files) < 2:

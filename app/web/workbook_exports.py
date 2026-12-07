@@ -27,7 +27,7 @@ def _batch_directory(directory: Path, version: int, batch: str) -> Path:
 
 
 def published_workbooks(directory: Path, draft: GroupDraft, batch: str) -> tuple[Path, ...]:
-    if not draft.confirmed or not all(draft.groups) or not re.fullmatch(r"[a-f0-9]{64}", batch):
+    if not draft.ready or not re.fullmatch(r"[a-f0-9]{64}", batch):
         return ()
     destination = _batch_directory(directory, draft.version, batch)
     if destination.is_symlink() or not destination.is_dir():

@@ -1,0 +1,36 @@
+# BOM Split v1.1.0
+
+Výchozí vydání je `v1.0.0` (`4df895f2a9b0cf0f81b893590f9c0ab8289dbee4`).
+
+| ID | Úkol | Stav | Akceptační kritéria | PR | Výsledky testů |
+|---|---|---|---|---|---|
+| 1.01 | Full BOM Split | Čeká na schválení PR | Všechny jednoznačné kořeny v jednom oceněném XLSX s osmi listy. Přímá validace sourcingu, zachovaný skupinový postup, bezpečný výstup a použití v BOM Revision. | [PR k vývojové větvi](https://github.com/Andrea-banas/BOM_Split/pulls?q=is%3Apr+head%3Afeature%2Fv1.1.0-01-full-bom) | 339 testů a 47 podtestů prošlo, `pip check` bez chyb. Oba režimy v Chrome na portu 5000 se syntetickou databází. |
+| 1.02 | Save all – hromadné ukládání sourcingu | Plánováno | Hromadný zápis ověří oprávnění a verze položek, zaznamená změny do auditu a zobrazí konflikty. | — | — |
+| 1.03 | Import vlastního sourcingového Excelu | Plánováno | Import ověří vstup a zobrazí konflikty před zápisem, stávající záznamy automaticky nepřepisuje. | — | — |
+| 1.04 | Porovnání revizí všech položek původního BOMu včetně dokumentace | Plánováno | Porovnání zahrne celý původní BOM, včetně přidání a odstranění dokumentace. | — | — |
+| 1.05 | Rozšířené porovnávání parametrů položek ponechaných po Splitu | Plánováno | Porovnání zachytí změny parametrů ponechaných položek a použije historické hodnoty z předchozího sešitu. | — | — |
+| 1.06 | Revision Report – přesné Action, původní a nové hodnoty, filtry | Plánováno | Každý změněný parametr má vlastní řádek s konkrétní akcí, starou a novou hodnotou, bez duplicit. Report lze filtrovat. Platí také schválené požadavky níže. | — | — |
+| 1.07 | Jednoduchý spouštěcí skript pro Windows | Plánováno | Skript spustí aplikaci z připraveného prostředí se soukromými cestami a ověří, zda už běží. | — | — |
+| 1.08 | Aktualizace dokumentace | Plánováno | Návody pokryjí uživatelské postupy, integraci, data, podporované vstupy a provoz. | — | — |
+| 1.09 | Kompletní automatické a praktické testování | Plánováno | Regresní sada, kontrola závislostí a praktické scénáře se syntetickými daty projdou. | — | — |
+| 1.10 | Vydání v1.1.0 a úklid GitHubu | Plánováno | Po schválení změn vznikne vydání v1.1.0 a proběhne domluvený úklid větví. Stabilní tag v1.0.0 zůstane dostupný. | — | — |
+
+## Závazná pravidla
+
+- Pravidla BOM Splitu se nemění. Položky S-SA nadále vyžadují sourcing.
+- Export chybějících sourcingových položek do Excelu se nebude implementovat.
+- Import vlastního sourcingového Excelu nesmí automaticky přepisovat existující záznamy.
+- Revize se porovnávají v celém původním BOMu včetně dokumentace. Přidání a odstranění dokumentace se sleduje.
+- Ostatní parametry se porovnávají pouze u položek ponechaných po Splitu.
+- Action obsahuje konkrétní typ změny: Add, Disable, Quantity change, Revision change, Description change, Type change, Sourcing change, Material type change, Unit Cost change.
+- Jeden změněný parametr znamená jeden řádek reportu. Revizní události se neduplikují.
+- Historie revizních listů se zachová. Historické údaje se neodvozují ze současné databáze.
+- SQLite v2, audit, COST, zabezpečení a integrace do portálu se zachovají.
+- Uživatelské rozhraní zůstává v angličtině.
+
+## Schválené požadavky pro úkol 1.06
+
+- Odstranit sloupce `Change type` a `Scope` z reportu.
+- Přejmenovat sloupec `Revision` na `New Revision`.
+- Zachovat konkrétní typ změny ve sloupci `Action`, včetně samostatných typů pro přidání a odstranění dokumentace.
+- Zachovat interní rozlišení **Full BOM** a **BOM Split**.

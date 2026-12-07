@@ -31,13 +31,18 @@ New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
 
 Tlačítko **Home** v levém horním rohu podstránek vrací na úvodní stránku modulu. Při opuštění neuloženého formuláře prohlížeč zobrazí upozornění.
 
-Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření TSV se otevře přímo krok **Groups** se třemi skupinami. **Change file** umožní nahradit TSV. Původní skupiny se odstraní až po úspěšné validaci nového souboru. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete z původní skupiny. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
+Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a alespoň jednu jednoznačnou sestavu s `Level = 1`. Po ověření TSV se otevřou možnosti zpracování.
+
+- **Full BOM Split** vybere všechny kořeny v pořadí TSV a otevře sourcingovou validaci. Vytvoří jeden Excel se standardními osmi listy. Duplicitní kořen nebo řádek mimo sestavy Level 1, včetně Level 0, výběr zastaví a zobrazí diagnostiku s řádkem TSV.
+- **Split by groups** přejde k pracovní ploše se třemi výchozími skupinami. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
+
+**Change file** umožní nahradit TSV. Původní výběr se odstraní až po úspěšné validaci nového souboru.
 
 Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Continue to validation** ověří a uloží neprázdné skupiny a rovnou otevře validaci sourcingu.
 
 Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel ukládá změny po řádcích. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Po potvrzené bezchybné validaci se tabulka a filtry skryjí a zobrazí se **Validation passed**. Pokud zbývá konflikt nebo nepotvrzený zápis, tabulka ponechá rozepsané hodnoty k vyřešení. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
 
-**Continue** spustí export. Web znovu ověří sourcing a vytvoří jeden sešit `BOM_Sourcing_Split_<roots>_rev.A00.xlsx` pro každou potvrzenou skupinu. Ceny bere z nahraného Oracle TSV. Na stránce **Export completed** stáhnete jednotlivé sešity nebo při více skupinách společný ZIP. Odkazy platí do expirace uploadu, jeho výměny nebo změny skupin. Pokud export jedné skupiny selže, aplikace nezpřístupní žádný nový sešit z dávky.
+**Continue** spustí export. Web znovu ověří sourcing. Ve skupinovém režimu vytvoří `BOM_Sourcing_Split_<roots>_rev.A00.xlsx` pro každou potvrzenou skupinu. V režimu Full BOM Split vytvoří jeden `BOM_Sourcing_Split_<název_TSV>_<ID_uploadu>_FULL_rev.A00.xlsx` použitelný v **BOM Revision**. Ceny bere z aktuálního Oracle TSV. Na stránce **Export completed** stáhnete jednotlivé sešity nebo při více skupinách společný ZIP. Odkazy platí do expirace uploadu, jeho výměny nebo změny výběru. Pokud jeden export selže, aplikace nezpřístupní žádný nový sešit z dávky.
 
 **Sourcing Database** otevře katalog SQLite v2. V záložce **Database** lze hledat Item nebo Description, zvolit přesnou či částečnou shodu, filtrovat podle sourcingu a materiálového typu a řadit kliknutím na záhlaví. Výsledky se načítají po 50 položkách. Uživatel s oprávněním může založit položku nebo upravit její sourcing a materiálový typ. Při souběžné editaci formulář zachová rozepsané hodnoty, zobrazí aktuální stav a před dalším uložením vyžádá načtení aktuální verze.
 
