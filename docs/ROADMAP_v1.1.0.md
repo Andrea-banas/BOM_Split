@@ -4,7 +4,7 @@ Výchozí vydání je `v1.0.0` (`4df895f2a9b0cf0f81b893590f9c0ab8289dbee4`).
 
 | ID | Úkol | Stav | Akceptační kritéria | PR | Výsledky testů |
 |---|---|---|---|---|---|
-| 1.01 | Full BOM Split | Čeká na schválení PR | Všechny jednoznačné kořeny v jednom oceněném XLSX s osmi listy. Přímá validace sourcingu, zachovaný skupinový postup, bezpečný výstup a použití v BOM Revision. | [PR k vývojové větvi](https://github.com/Andrea-banas/BOM_Split/pulls?q=is%3Apr+head%3Afeature%2Fv1.1.0-01-full-bom) | 339 testů a 47 podtestů prošlo, `pip check` bez chyb. Oba režimy v Chrome na portu 5000 se syntetickou databází. |
+| 1.01 | Full BOM Split | Čeká na schválení PR | Všechny jednoznačné kořeny v jednom oceněném XLSX s osmi listy. Přímá validace sourcingu, zachovaný skupinový postup, bezpečný výstup a použití v BOM Revision. | [PR #14](https://github.com/Andrea-banas/BOM_Split/pull/14) | 339 testů a 47 podtestů prošlo, `pip check` bez chyb. Oba režimy v Chrome na portu 5000 se syntetickou databází. |
 | 1.02 | Save all – hromadné ukládání sourcingu | Plánováno | Hromadný zápis ověří oprávnění a verze položek, zaznamená změny do auditu a zobrazí konflikty. | — | — |
 | 1.03 | Import vlastního sourcingového Excelu | Plánováno | Import ověří vstup a zobrazí konflikty před zápisem, stávající záznamy automaticky nepřepisuje. | — | — |
 | 1.04 | Porovnání revizí všech položek původního BOMu včetně dokumentace | Plánováno | Porovnání zahrne celý původní BOM, včetně přidání a odstranění dokumentace. | — | — |
