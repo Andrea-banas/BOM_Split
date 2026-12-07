@@ -16,6 +16,7 @@
   <div class="bom-split__layout bom-split__groups-layout" data-sourcing-validation
        data-sourcing-editable="{{ 'true' if can_edit and not read_only else 'false' }}"
        data-sourcing-valid="{{ 'true' if ready else 'false' }}"
+       data-sourcing-batch-saved='{{ saved_keys | default(()) | tojson }}'
        {% if saved_key is not none %}data-sourcing-saved-key="{{ saved_key }}"{% endif %}>
     <header class="bom-split__header">
       <h1 id="bom-split-title">{{ "BOM Revision validation" if revision_workflow else "Sourcing validation" }}</h1>
@@ -70,12 +71,16 @@
           </select>
         </label>
         <label><input type="checkbox" data-sourcing-hide-resolved> Hide resolved</label>
+        {% if can_edit and not read_only %}
+        <button type="button" class="bom-split__action bom-split__action--primary" data-sourcing-save-all disabled>Save all (0)</button>
+        {% endif %}
       </div>
+      <p data-sourcing-incomplete role="status" hidden></p>
       <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Sourcing changes">
         <table class="bom-split__sourcing-table">
           <thead><tr>
             <th scope="col">Item</th><th scope="col">Description</th><th scope="col">Type</th><th scope="col">Status</th>
-            <th scope="col">Sourcing</th><th scope="col">Material type</th><th scope="col">Details</th><th scope="col">Save</th>
+            <th scope="col">Sourcing</th><th scope="col">Material type</th><th scope="col">Details</th>
           </tr></thead>
           <tbody data-sourcing-rows>
           {% for item, problem in report.problems.items() %}
@@ -111,24 +116,22 @@
             <td>{{ (stored.sourcing or "—") if stored else "—" }}</td>
             <td>{{ (stored.material_type or "—") if stored else "—" }}</td>
             {% endif %}
-            <td><button type="button" class="bom-split__action" data-sourcing-details aria-controls="{{ detail_id }}" aria-expanded="false" aria-label="Details for {{ item or 'missing Item' }}">Details</button></td>
             <td>
+              <button type="button" class="bom-split__action" data-sourcing-details aria-controls="{{ detail_id }}" aria-expanded="false" aria-label="Details for {{ item or 'missing Item' }}">Details</button>
               {% if editable %}
               <form id="{{ form_id }}" method="post" action="{{ url_for(validation_endpoint, upload_id=upload_id) }}" data-sourcing-form>
                 {{ form_fields() }}
-                <input type="hidden" name="action" value="repair">
                 <input type="hidden" name="item" value="{{ item }}">
                 <input type="hidden" name="item_version" value="{{ problem.version }}">
-                <button type="submit" class="bom-split__action bom-split__action--primary" aria-label="Save sourcing for {{ item }}">Save</button>
               </form>
               <button type="button" class="bom-split__action" data-sourcing-reload
                       title="Discard this draft and load the latest server values" hidden>Reload row</button>
-              {% else %}—{% endif %}
+              {% endif %}
               <span class="bom-split__sourcing-feedback" data-sourcing-row-message role="status"></span>
             </td>
           </tr>
           <tr id="{{ detail_id }}" class="bom-split__sourcing-detail" hidden>
-            <td colspan="8">
+            <td colspan="7">
               <p><strong>Reason</strong></p>
               <ul>{% for reason in diagnostic.reasons %}
                 <li>{{ labels.get(reason.code, "The sourcing record is invalid.") }}
@@ -187,7 +190,7 @@
             <th class="bom-split__sourcing-item" scope="row" data-sourcing-label>{{ record.item_key }}</th>
             <td data-sourcing-label>{{ record.data.description or "" }}</td><td data-sourcing-label>{{ record.data.type or "" }}</td>
             <td><span class="bom-split__status">Resolved</span></td>
-            <td>{{ record.data.sourcing }}</td><td>{{ record.data.material_type }}</td><td>—</td><td>—</td>
+            <td>{{ record.data.sourcing }}</td><td>{{ record.data.material_type }}</td><td>—</td>
           </tr>
           {% endfor %}
           </tbody>

@@ -15,7 +15,8 @@ from ..core.sourcing_lookup import ALLOWED_SOURCING
 from .diagnostics import sourcing_form_error
 from .revision_storage import REPORT_NAME, ZIP_NAME, generate_revision, published_revision
 from .sourcing_validation import (
-    MetadataSelectionError, SourcingReport, SourcingStateConflict, build_sourcing_report, repair_sourcing,
+    MetadataSelectionError, SourcingBatchError, SourcingReport, SourcingStateConflict, build_sourcing_report,
+    repair_sourcing, save_sourcing_batch,
     sourcing_database_is_writable,
 )
 from .upload_routes import _revision_store, stream_download
@@ -160,7 +161,7 @@ def register_revision_routes(
         can_edit = can_edit_sourcing(actor)
         action = request.form.get("action") if post else None
         inline = post and request.headers.get("X-BOM-Row-Save") == "1"
-        if action == "repair" and not can_edit and not inline:
+        if action in {"repair", "save_all"} and not can_edit and not inline:
             abort(403)
 
         error, status = None, 200
@@ -168,6 +169,7 @@ def register_revision_routes(
         batch: RevisionBatchInput | None = None
         report: SourcingReport | None = None
         read_only, outcome, saved_key = False, "", None
+        saved_keys: tuple[str, ...] = ()
         try:
             store = _revision_store()
             with store.open_upload(actor, upload_id) as opened:
@@ -193,12 +195,23 @@ def register_revision_routes(
                         report = build_sourcing_report(batch.oracle, groups, database)
                         if action == "snapshot" and inline:
                             outcome = "snapshot"
-                        elif action == "repair" and not can_edit:
+                        elif action in {"repair", "save_all"} and not can_edit:
                             error, status = "Sourcing editing permission is no longer available. No changes were saved.", 403
                         elif post and request.form.get("version") != str(upload_id):
                             error, status = "This form is out of date. Review the current validation result.", 409
-                        elif action == "repair" and read_only:
+                        elif action in {"repair", "save_all"} and read_only:
                             error, status = "The sourcing database is read-only. No changes were saved.", 503
+                        elif action == "save_all":
+                            try:
+                                saved_keys = save_sourcing_batch(
+                                    database, report, request.form.get("changes", ""), actor=actor,
+                                    source="BOM Revision sourcing validation",
+                                )
+                            except SourcingBatchError as failure:
+                                error, status = str(failure), failure.status
+                            else:
+                                outcome = "saved"
+                            report = build_sourcing_report(batch.oracle, groups, database)
                         elif action == "repair":
                             try:
                                 saved = repair_sourcing(
@@ -255,14 +268,14 @@ def register_revision_routes(
 
         resolved = []
         if inline and report is not None:
-            tracked = dict.fromkeys([*request.form.getlist("tracked_item"), request.form.get("item")])
+            tracked = dict.fromkeys([*saved_keys, *request.form.getlist("tracked_item"), request.form.get("item")])
             resolved = [report.stored[key] for key in tracked if key in report.stored and key not in report.problems]
             outcome = outcome or "rejected"
         html, status = render(
             "sourcing_validation", status=status, revision_workflow=True, revision_batch=batch,
             revision_issues=issues, revision_messages=_ISSUE_MESSAGES, revision_remedies=_ISSUE_REMEDIES,
             revision_files=receipt.files, csrf_token=token, upload_id=upload_id, receipt=receipt,
-            report=report, resolved=resolved, saved_key=saved_key, version=str(upload_id),
+            report=report, resolved=resolved, saved_key=saved_key, saved_keys=saved_keys, version=str(upload_id),
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING), error=error,
         )
         return html, status, {"X-BOM-Sourcing-Response": outcome} if outcome else {}

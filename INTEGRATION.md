@@ -143,6 +143,8 @@ Před přidáním souborů do Gitu zkontrolujte `git status --short` a `git diff
 
 ## Validace sourcingu
 
+- **Save all** používá pro nový split i revizi stejný dávkový zápis. Server ověří příslušnost položek k aktuální diagnostice a pod zapisovacím zámkem SQLite zkontroluje všechny očekávané verze. Položky a jednotlivé auditní události potvrdí v jedné transakci. Při chybě nebo konfliktu vrátí celou transakci zpět. Po úspěchu znovu ověří celou dávku.
+
 - **Continue to validation** vyžaduje neexpirovaný upload ověřeného vlastníka a potvrzené skupiny. Data se čtou z existující databáze SQLite v2. Názvy kategorií a materiálový typ ověřují stejná pravidla jako export. Počty zahrnují unikátní normalizované Item napříč skupinami. Podrobnosti zachovávají všechny dotčené skupiny, kořeny a původní řádky TSV.
 - Validace se řídí stejným pořadím jako export. Nejprve odfiltruje dokumentaci a HSBT, pak ověří sourcing položek potřebných pro hierarchický split včetně pravidel Assemble Secheron a Noble parts.
 - Pro editaci musí `has_sourcing_edit_permission(actor)` výslovně vrátit `True`. Bez adaptéru zůstává stránka pro čtení. Jména oprávnění v příkladu registrace jsou syntetická. Zápis i audit proběhnou v jedné transakci a používají ověřeného autora portálu, aktuální verzi skupin a verzi konkrétního sourcingového záznamu. Souběžná změna vrací HTTP 409.

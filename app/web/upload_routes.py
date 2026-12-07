@@ -27,7 +27,8 @@ from .diagnostics import input_error, sourcing_form_error
 from .assembly_groups import GroupDraft, GroupEditError, confirm_full_bom, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
 from .sourcing_validation import (
-    MetadataSelectionError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
+    MetadataSelectionError, SourcingBatchError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
+    save_sourcing_batch,
     sourcing_database_is_writable,
 )
 from .revision_storage import MAX_BATCH_BYTES, MAX_BATCH_UNPACKED, MAX_WORKBOOKS, RevisionStore
@@ -151,6 +152,8 @@ def register_upload_routes(
                 abort(503, description=str(error))
         if name in SOURCING_ENDPOINTS | {"assembly_groups", "sourcing_validation", "revision_validation", "revision_cancel"}:
             limit = _MULTIPART_OVERHEAD
+        if name in {"sourcing_validation", "revision_validation"}:
+            limit = 1024 * 1024
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
@@ -324,13 +327,14 @@ def register_upload_routes(
         can_edit = can_edit_sourcing(actor)
         action = request.form.get("action") if post else None
         inline = post and request.headers.get("X-BOM-Row-Save") == "1"
-        if action == "repair" and not can_edit and not inline:
+        if action in {"repair", "save_all"} and not can_edit and not inline:
             abort(403)
         error, status = None, 200
         read_only = False
         report = None
         outcome = ""
         saved_key = None
+        saved_keys: tuple[str, ...] = ()
         try:
             with _store().open_upload(actor, upload_id) as opened:
                 if opened is None:
@@ -355,12 +359,23 @@ def register_upload_routes(
                     report = build_sourcing_report(bom, groups, database)
                     if action == "snapshot" and inline:
                         outcome = "snapshot"
-                    elif action == "repair" and not can_edit:
+                    elif action in {"repair", "save_all"} and not can_edit:
                         error, status = "Sourcing editing permission is no longer available. No changes were saved.", 403
                     elif post and request.form.get("version") != str(draft.version):
                         error, status = "Assembly groups changed. Review the current validation result.", 409
-                    elif action == "repair" and read_only:
+                    elif action in {"repair", "save_all"} and read_only:
                         error, status = "The sourcing database is read-only. No changes were saved.", 503
+                    elif action == "save_all":
+                        try:
+                            saved_keys = save_sourcing_batch(
+                                database, report, request.form.get("changes", ""), actor=actor,
+                                source="BOM Split sourcing validation",
+                            )
+                        except SourcingBatchError as failure:
+                            error, status = str(failure), failure.status
+                        else:
+                            outcome = "saved"
+                        report = build_sourcing_report(bom, groups, database)
                     elif action == "repair":
                         try:
                             saved = repair_sourcing(
@@ -430,14 +445,14 @@ def register_upload_routes(
             return page(error="Sourcing validation is unavailable. Contact your administrator.", status=503)
         resolved = []
         if inline and report is not None:
-            tracked = dict.fromkeys([*request.form.getlist("tracked_item"), request.form.get("item")])
+            tracked = dict.fromkeys([*saved_keys, *request.form.getlist("tracked_item"), request.form.get("item")])
             resolved = [report.stored[key] for key in tracked if key in report.stored and key not in report.problems]
             outcome = outcome or "rejected"
         return render_template(
             "bom_split/sourcing_validation.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, version=draft.version, report=report,
-            resolved=resolved, saved_key=saved_key, full_bom=draft.full_bom is not None,
+            resolved=resolved, saved_key=saved_key, saved_keys=saved_keys, full_bom=draft.full_bom is not None,
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING),
             error=error,
         ), status, {"X-BOM-Sourcing-Response": outcome} if outcome else {}
