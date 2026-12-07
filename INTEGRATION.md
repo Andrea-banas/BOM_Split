@@ -115,6 +115,9 @@ Web při startu databázi nezakládá ani nemigruje. Pro editaci potřebuje úč
 
 ### Inicializace a import
 
+- Webový **Import Excel** je dostupný jen s oprávněním k editaci sourcingu a funkční ochranou CSRF. Používá existující zapisovatelnou SQLite v2. Náhled je pouze pro čtení. Potvrzení ověří hash uloženého sešitu a v jedné transakci porovná relevantní záznamy se snímkem z náhledu. Audit obsahuje ověřeného autora, původní jméno sešitu a list. Konflikty a neplatné řádky blokují dávku.
+- XLSX se ukládá do soukromé složky `.sourcing-imports` pod `BOM_SPLIT_UPLOAD_DIR` s jeho TTL. Limity jsou 8 MiB na soubor, 64 MiB po rozbalení, 256 částí archivu, 200 000 buněk a 16 777 216 znaků v importovaných hodnotách vybraného listu. Limit portálu nebo proxy může být nižší. Dokončení i zrušení soubor odstraní. Příkaz `cleanup-uploads` odstraňuje expirované a osiřelé soubory.
+
 1. Správce vytvoří neveřejné trvalé složky pro databázi a pro zálohy. Přidělí přístup jen účtu služby a schváleným správcům. Dočasným uploadům vyhradí samostatnou zapisovatelnou složku s omezeným přístupem.
 2. Pro nový zdroj spusťte import níže s novou cílovou cestou. Import založí SQLite v2 a uloží validovanou dávku s auditní identitou. Samostatnou inicializaci prázdné databáze a pravidla migrace popisuje [README](README.md).
 3. Před připojením ověřte návratový kód a počty vložených, neplatných a konfliktních položek. Konflikt nebo neplatný řádek blokuje zápis dávky. Opakované odlišné importy řešte podle schváleného postupu správy databáze.

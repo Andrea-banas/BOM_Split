@@ -1,0 +1,104 @@
+{% extends "bom_split/sourcing_base.html" %}
+{% block title %}Import Excel · Sourcing Database{% endblock %}
+{% block head %}
+  {{ super() }}
+  <script type="module" src="{{ url_for('.static', filename='upload.js') }}"></script>
+{% endblock %}
+{% block sourcing_content %}
+{% set field_labels = {
+  "item": "Item", "description": "Description", "type": "Type", "sourcing": "Sourcing",
+  "material_type": "Material type", "special_alert": "Special alert"
+} %}
+<section class="bom-split__card" aria-labelledby="sourcing-import-title">
+  <h2 id="sourcing-import-title">Import Excel</h2>
+  {% if inserted is defined %}
+    <p role="status">{{ inserted }} {{ "item added" if inserted == 1 else "items added" }}.</p>
+    <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.sourcing_catalog') }}">Back to Sourcing Database</a>
+  {% elif not receipt %}
+    <p>Required columns: Item, Sourcing and Material type. Optional columns: Description, Type and Special alert.
+      Put the column names in the first row and use values in place of formulas.</p>
+    <form method="post" action="{{ url_for('.sourcing_import') }}" enctype="multipart/form-data"
+          class="bom-split__upload-form" data-bom-upload data-single-file-message="Choose exactly one XLSX workbook.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="bom-split__drop" data-drop-zone>
+        <label for="sourcing-xlsx"><strong>Drag and drop an XLSX workbook</strong> or choose a file (up to 8 MiB).</label>
+        <input id="sourcing-xlsx" name="sourcing_xlsx" type="file" accept=".xlsx" required>
+        <p data-file-summary role="status" hidden></p>
+      </div>
+      <div class="bom-split__actions">
+        <button type="button" class="bom-split__action" data-remove-file hidden>Remove file</button>
+        <a class="bom-split__action" href="{{ url_for('.sourcing_catalog') }}">Cancel</a>
+        <button type="submit" class="bom-split__action bom-split__action--primary">Continue</button>
+      </div>
+    </form>
+  {% else %}
+    <p>{{ receipt.filename }}</p>
+    <form method="post" class="bom-split__actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Worksheet
+        <select name="sheet">
+          {% for sheet in receipt.sheets %}
+            <option value="{{ sheet }}" {% if sheet == receipt.sheet %}selected{% endif %}>{{ sheet }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" name="action" value="preview" class="bom-split__action">Preview</button>
+    </form>
+    {% if prepared %}
+      <dl class="bom-split__validation-counts">
+        <div><dt>Loaded items</dt><dd>{{ prepared.loaded }}</dd></div>
+        <div><dt>New items</dt><dd>{{ plan.inserted }}</dd></div>
+        <div><dt>Matching items</dt><dd>{{ plan.unchanged }}</dd></div>
+        <div><dt>Conflicts</dt><dd>{{ plan.conflicts | length }}</dd></div>
+        <div><dt>Invalid items</dt><dd>{{ prepared.invalid_rows | length }}</dd></div>
+      </dl>
+      {% if not prepared.loaded %}<p role="status">This sheet has no sourcing items.</p>{% endif %}
+      {% if prepared.valid_items %}
+        <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Rows checked against the database">
+          <table class="bom-split__sourcing-table">
+            <thead><tr>{% for field, label in field_labels.items() %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+            <tbody>
+              {% for item in prepared.valid_items[:25] %}
+                <tr>{% for field in field_labels %}<td>{{ (item[field] or "") | truncate(160) }}</td>{% endfor %}</tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if prepared.valid_items | length > 25 %}<p>Showing the first 25 rows checked against the database.</p>{% endif %}
+      {% endif %}
+      {% if prepared.invalid_rows or plan.conflicts %}
+        <p role="status">Correct the workbook and upload it again to import this batch.</p>
+        <ul>
+          {% for row in prepared.invalid_rows[:100] %}
+            <li>Row {{ row.row_number }}{% if row.item %} · Item {{ row.item | truncate(160) }}{% endif %}
+              <ul>{% for problem in row.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+            </li>
+          {% endfor %}
+          {% for conflict in plan.conflicts[:100] %}
+            <li>Row {{ prepared.lines[conflict.item_key] }} · Item {{ conflict.item_key | truncate(160) }}
+              <ul>
+                {% for field, label in field_labels.items() %}
+                  {% if conflict.existing[field] != conflict.incoming[field] %}
+                    <li>{{ label }} · Database: {{ (conflict.existing[field] or "(blank)") | truncate(160) }}
+                      · Excel: {{ (conflict.incoming[field] or "(blank)") | truncate(160) }}</li>
+                  {% endif %}
+                {% endfor %}
+              </ul>
+            </li>
+          {% endfor %}
+        </ul>
+        {% if prepared.invalid_rows | length > 100 or plan.conflicts | length > 100 %}
+          <p>Showing up to 100 invalid rows and 100 conflicts.</p>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    <form method="post" class="bom-split__actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="preview_id" value="{{ receipt.preview_id or '' }}">
+      <button type="submit" name="action" value="cancel" class="bom-split__action">Cancel</button>
+      <button type="submit" name="action" value="import" class="bom-split__action bom-split__action--primary"
+              {% if not prepared or not receipt.preview_id %}disabled{% endif %}>Import</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

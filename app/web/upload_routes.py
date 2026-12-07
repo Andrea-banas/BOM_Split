@@ -26,6 +26,9 @@ from ..core.revision_xlsx import RevisionInputLimits
 from .diagnostics import input_error, sourcing_form_error
 from .assembly_groups import GroupDraft, GroupEditError, confirm_full_bom, edit_groups, expected_name
 from .sourcing_routes import SOURCING_ENDPOINTS
+from .sourcing_import_routes import (
+    IMPORT_MAX_BYTES, IMPORT_NAMESPACE, SourcingImportStore, register_sourcing_import_routes, sourcing_import_page,
+)
 from .sourcing_validation import (
     MetadataSelectionError, SourcingBatchError, SourcingStateConflict, build_sourcing_report, repair_sourcing,
     save_sourcing_batch,
@@ -106,6 +109,15 @@ def _revision_store(base: UploadStore | None = None) -> RevisionStore:
     )
 
 
+def _sourcing_import_store(base: UploadStore | None = None) -> SourcingImportStore:
+    base = base or _store()
+    directory = base.directory / IMPORT_NAMESPACE
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.resolve() != directory or not directory.is_dir():
+        raise UploadError("Private sourcing import storage is unavailable.")
+    return SourcingImportStore(directory, base.ttl_seconds)
+
+
 def stream_download(path: Path, mimetype: str, lease: ExitStack) -> Response:
     stream = lease.enter_context(path.open("rb"))
     response = send_file(stream, mimetype=mimetype, as_attachment=True, download_name=path.name)
@@ -154,6 +166,8 @@ def register_upload_routes(
             limit = _MULTIPART_OVERHEAD
         if name in {"sourcing_validation", "revision_validation"}:
             limit = 1024 * 1024
+        if name == "sourcing_import":
+            limit = IMPORT_MAX_BYTES + _MULTIPART_OVERHEAD
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
@@ -169,6 +183,9 @@ def register_upload_routes(
     @blueprint.errorhandler(RequestEntityTooLarge)
     def request_too_large(error: RequestEntityTooLarge) -> tuple[str, int]:
         name = (request.endpoint or "").rpartition(".")[2]
+        if name == "sourcing_import":
+            return sourcing_import_page(status=413, error="Choose an XLSX of at most 8 MiB.",
+                                        csrf_token=get_csrf_token())
         if name in SOURCING_ENDPOINTS:
             return "The sourcing request is too large.", 413
         if name == "revision_upload":
@@ -503,6 +520,13 @@ def register_upload_routes(
             removed = store.cleanup()
             if (store.directory / _REVISION_NAMESPACE).exists():
                 removed += _revision_store(store).cleanup()
+            if (store.directory / IMPORT_NAMESPACE).exists():
+                removed += _sourcing_import_store(store).cleanup()
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise click.ClickException("Upload cleanup failed. Check the private storage configuration.") from None
         click.echo(f"Expired or orphaned uploads removed: {removed}")
+
+    register_sourcing_import_routes(
+        blueprint, current_actor, get_csrf_token, check_csrf, get_sourcing_database, can_edit_sourcing,
+        _sourcing_import_store,
+    )

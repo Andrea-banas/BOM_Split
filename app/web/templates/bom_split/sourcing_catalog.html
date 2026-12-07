@@ -23,6 +23,7 @@
     <p>{{ results.total }} {{ 'item' if results.total == 1 else 'items' }} found</p>
     {% if editable %}
     <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.sourcing_add') }}">Add item</a>
+    <a class="bom-split__action" href="{{ url_for('.sourcing_import') }}">Import Excel</a>
     {% else %}
     <p class="bom-split__status">Read-only</p>
     {% endif %}
