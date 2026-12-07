@@ -239,11 +239,11 @@ def test_exact_split_values_are_not_reduced_to_current_excel_precision_for_match
 def test_distinct_historical_revisions_block_even_with_unambiguous_occurrences(tmp_path):
     root, child = simple_rows()
     rows = (root, child, bom_row(2, "00007", seq="0040", revision="D"))
-    tsv = make_tsv(tmp_path, rows)
+    tsv = make_tsv(tmp_path, (root, child))
     previous = make_workbook(tmp_path, "ambiguous-revision", "C00", rows)
     [issue] = validate_revision_inputs(tsv, [previous]).issues
     assert (issue.code, issue.assembly, issue.item, issue.sheet, issue.row) == (
-        "ambiguous_revision", "00001", "00007", "BOMs_Split", 4,
+        "ambiguous_revision", "00001", "00007", "BOMs", 4,
     )
 
 

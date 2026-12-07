@@ -1,18 +1,18 @@
-"""Přesné porovnání ponechaných výskytů BOM po jednotlivých sestavách."""
+"""Porovnání kompletního BOM a ponechaných výskytů po jednotlivých sestavách."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
 from typing import Literal, Mapping
 
-from openpyxl.utils import get_column_letter
-
 from .bom_aggregation import quantity_context
 from .bom_export import PreparedBomGroup
+from .bom_filtering import _DOCUMENTATION_TYPE
 from .item_normalization import normalize_item
-from .revision_input import PreviousWorkbook, RevisionIssue, _bom_columns
+from .revision_input import FullBomIndex, FullBomOccurrence, PreviousWorkbook, _bom_columns
 
 _ZERO = Decimal(0)
+FullBomAction = Literal["Revision change", "Document revision change", "Document add", "Document disable"]
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,13 @@ class RevisionItemSnapshot:
 
 
 @dataclass(frozen=True)
+class FullBomChange:
+    action: FullBomAction
+    old: FullBomOccurrence | None
+    new: FullBomOccurrence | None
+
+
+@dataclass(frozen=True)
 class RevisionEvent:
     workbook: str
     assembly: str
@@ -51,21 +58,45 @@ class RevisionEvent:
     old: RevisionItemSnapshot | None
     new: RevisionItemSnapshot | None
     action: Literal["Add", "Disable", "Change"] | None
-    oracle_revision_changed: bool
+    full_bom_change: FullBomChange | None = None
 
     @property
-    def metadata(self) -> RevisionItemSnapshot:
-        snapshot = self.new or self.old
-        assert snapshot is not None
-        return snapshot
+    def metadata(self) -> RevisionItemSnapshot | None:
+        return self.new or self.old
 
     @property
-    def old_quantity(self) -> Decimal:
-        return self.old.total if self.old else _ZERO
+    def oracle_revision_changed(self) -> bool:
+        return self.full_bom_change is not None and self.full_bom_change.action in {
+            "Revision change", "Document revision change",
+        }
 
     @property
-    def new_quantity(self) -> Decimal:
-        return self.new.total if self.new else _ZERO
+    def oracle_revision(self) -> str | None:
+        if self.full_bom_change is not None:
+            row = self.full_bom_change.new or self.full_bom_change.old
+            assert row is not None
+            return row.oracle_revision
+        snapshot = self.metadata
+        return snapshot.oracle_revision if snapshot else None
+
+    @property
+    def old_quantity(self) -> Decimal | None:
+        return self.old.total if self.old else _ZERO if self.action else None
+
+    @property
+    def new_quantity(self) -> Decimal | None:
+        return self.new.total if self.new else _ZERO if self.action else None
+
+    @property
+    def report_action(self) -> str | None:
+        change = self.full_bom_change
+        if change is None:
+            return self.action
+        if self.action is None or (self.action, change.action) in {
+            ("Add", "Document add"), ("Disable", "Document disable"),
+        }:
+            return change.action
+        return f"{self.action} / {change.action}"
 
 
 def _snapshot(rows: list[RevisionOccurrence]) -> RevisionItemSnapshot:
@@ -74,9 +105,9 @@ def _snapshot(rows: list[RevisionOccurrence]) -> RevisionItemSnapshot:
         return RevisionItemSnapshot(sum(quantities, _ZERO), tuple(rows))
 
 
-def compare_revision(
-    previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None], source_name: str,
-) -> tuple[tuple[RevisionEvent, ...], tuple[RevisionIssue, ...]]:
+def compare_split(
+    previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None],
+) -> tuple[RevisionEvent, ...]:
     """Srovná každý kořen samostatně podle původních fyzických řádků."""
     old_rows: dict[str, dict[str, list[RevisionOccurrence]]] = defaultdict(lambda: defaultdict(list))
     for row in previous.occurrences:
@@ -90,7 +121,6 @@ def compare_revision(
     selected = iter(prepared.split.kept_rows)
     kept = next(selected, None)
     current_rows: dict[str, dict[str, list[RevisionOccurrence]]] = defaultdict(lambda: defaultdict(list))
-    issues: list[RevisionIssue] = []
     ancestors: list[tuple[int, str]] = []
     # Filtry mohou vyřadit i řádek kořene. Cestu bereme z výběru před filtrováním.
     for row in bom.rows:
@@ -103,14 +133,6 @@ def compare_revision(
         root = ancestors[0][1] if ancestors else key
         occurrences = current_rows[root][key]
         revision = row.values[columns.revision] or None
-        if occurrences and occurrences[0].oracle_revision != revision:
-            issues.append(RevisionIssue(
-                "ambiguous_revision",
-                f"Stejný Item má různé Oracle Revision na řádcích {occurrences[0].source_row} a {row.line_number}.",
-                previous.path.name, row=row.line_number, assembly=root, item=key, source=source_name,
-                cell=f"{get_column_letter(columns.revision + 1)}{row.line_number}",
-                found=revision or "", expected=occurrences[0].oracle_revision or "(blank)",
-            ))
         occurrences.append(RevisionOccurrence(
             root, row.item, key, tuple(parent[1] for parent in ancestors),
             row.values[2], revision, row.values[4], row.values[columns.item_seq] or None,
@@ -118,9 +140,6 @@ def compare_revision(
         ))
         ancestors.append((row.level, key))
         kept = next(selected, None)
-    if issues:
-        return (), tuple(issues)
-
     events = []
     for assembly in previous.roots:
         before, after = old_rows[assembly], current_rows[assembly]
@@ -136,5 +155,49 @@ def compare_revision(
             elif old.total != new.total:
                 action = "Change"
             if action is not None or revision_changed:
-                events.append(RevisionEvent(previous.path.name, assembly, item, old, new, action, revision_changed))
-    return tuple(events), ()
+                events.append(RevisionEvent(previous.path.name, assembly, item, old, new, action))
+    return tuple(events)
+
+
+def compare_full_bom(
+    previous: PreviousWorkbook, current: FullBomIndex,
+) -> tuple[RevisionEvent, ...]:
+    events = []
+    for assembly in previous.roots:
+        before, after = previous.full_bom[assembly], current[assembly]
+        for item in dict.fromkeys((*after, *before)):
+            old_rows, new_rows = before.get(item, ()), after.get(item, ())
+            old_doc = next((row for row in old_rows if row.type == _DOCUMENTATION_TYPE), None)
+            new_doc = next((row for row in new_rows if row.type == _DOCUMENTATION_TYPE), None)
+            changes = []
+            if old_rows and new_rows and old_rows[0].oracle_revision != new_rows[0].oracle_revision:
+                if old_doc is not None and new_doc is not None:
+                    changes.append(FullBomChange("Document revision change", old_doc, new_doc))
+                else:
+                    changes.append(FullBomChange("Revision change", old_rows[0], new_rows[0]))
+            if old_doc is None and new_doc is not None:
+                changes.append(FullBomChange("Document add", None, new_doc))
+            elif old_doc is not None and new_doc is None:
+                changes.append(FullBomChange("Document disable", old_doc, None))
+            for change in changes:
+                events.append(RevisionEvent(previous.path.name, assembly, item, None, None, None, change))
+    return tuple(events)
+
+
+def merge_revision_events(
+    previous: PreviousWorkbook, current: FullBomIndex,
+    split: tuple[RevisionEvent, ...], full: tuple[RevisionEvent, ...],
+) -> tuple[RevisionEvent, ...]:
+    by_item = {(event.assembly, event.item): [event] for event in split}
+    for event in full:
+        events = by_item.setdefault((event.assembly, event.item), [])
+        if events and events[0].full_bom_change is None:
+            events[0] = replace(events[0], full_bom_change=event.full_bom_change)
+        else:
+            events.append(event)
+    return tuple(
+        event
+        for root in previous.roots
+        for item in dict.fromkeys((*current[root], *previous.full_bom[root]))
+        for event in by_item.get((root, item), ())
+    )

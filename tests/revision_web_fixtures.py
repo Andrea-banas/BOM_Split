@@ -63,11 +63,11 @@ Fix DEMO-ADD with Sourcing = Buy America and Material type = Synthetic metal.
 Generate revision. Expect three updated workbooks and a combined report with 9 rows.
 The ZIP contains all four Excel files. The first historical workbook has no COST.
 
-001001 DEMO-CHANGE Change 2 -> 3, new Oracle Revision B, current Unit Cost 1.35.
+001001 DEMO-CHANGE Change / Revision change 2 -> 3, new Oracle Revision B, current Unit Cost 1.35.
 001001 DEMO-ADD Add 0 -> 0.5, Unit Cost 0.
-001001 DEMO-CLEAR Oracle Revision C -> blank, Action blank, 2 -> 2.
+001001 DEMO-CLEAR Oracle Revision C -> blank, Action Revision change, 2 -> 2.
 001001 DEMO-DISABLE Disable 2 -> 0.
-001003 DEMO-RELEASE Oracle Revision blank -> C, Action blank, 2 -> 2.
+001003 DEMO-RELEASE Oracle Revision blank -> C, Action Revision change, 2 -> 2.
 001004 DEMO-TRANSFER Disable 2 -> 0, historic Unit Cost 0.
 001005 DEMO-ADJUST Change 5 -> 4.
 001005 DEMO-TRANSFER Add 0 -> 2, Unit Cost blank.

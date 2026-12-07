@@ -311,7 +311,7 @@ def test_publication_is_no_replace_and_failed_move_leaves_no_partial_files(tmp_p
 
 
 
-def test_revision_compares_only_retained_items_and_uses_one_read_only_snapshot(tmp_path, monkeypatch):
+def test_revision_uses_one_read_only_snapshot_and_ignores_quantity_outside_split(tmp_path, monkeypatch):
     root, other = bom_row(1, "00001"), bom_row(1, "00002")
     nob = bom_row(3, "NOBLE", extended="3")
     opaque = bom_row(2, "OPAQUE")
@@ -340,7 +340,10 @@ def test_revision_compares_only_retained_items_and_uses_one_read_only_snapshot(t
     result = export_bom_revision(make_tsv(tmp_path, new), [first, second], db.path, tmp_path / "output")
     assert result.issues == ()
     assert calls == [db.path]
-    assert all(not workbook.events for workbook in result.workbooks)
+    hidden, = result.workbooks[0].events
+    assert hidden.item == "HIDDEN" and hidden.report_action == "Revision change"
+    assert (hidden.old_quantity, hidden.new_quantity) == (None, None)
+    assert not result.workbooks[1].events
 
 
 def test_extreme_quantity_exponent_is_rejected_without_rounding_or_allocation(tmp_path):

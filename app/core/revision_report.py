@@ -25,15 +25,19 @@ def write_revision_report(
     _append_row(sheet, 1, headers, warnings, numeric)
     for row, event in enumerate(events, 2):
         metadata = event.metadata
-        occurrences = metadata.occurrences
+        occurrences = metadata.occurrences if metadata else ()
+        full = event.full_bom_change
+        raw = (full.new or full.old) if full else None
         values = (
-            event.assembly, _common(entry.sourcing for entry in occurrences), event.action, event.item,
-            _common(entry.description for entry in occurrences), metadata.oracle_revision,
+            event.assembly, _common(entry.sourcing for entry in occurrences), event.report_action, event.item,
+            _common(entry.description for entry in occurrences) if metadata else raw.description if raw else None,
+            event.oracle_revision,
         )
         if detail:
             values += (
-                _common(entry.type for entry in occurrences), _common(entry.item_seq for entry in occurrences),
-                _common(entry.quantity for entry in occurrences), metadata.total,
+                _common(entry.type for entry in occurrences) if metadata else raw.type if raw else None,
+                _common(entry.item_seq for entry in occurrences),
+                _common(entry.quantity for entry in occurrences), metadata.total if metadata else None,
                 _common(entry.unit_cost for entry in occurrences),
             )
         _append_row(sheet, row, (*values, event.old_quantity, event.new_quantity), warnings, numeric)
