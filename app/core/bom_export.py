@@ -145,6 +145,10 @@ class BomExportResult:
 
 def assembly_group_output_name(group: AssemblyGroup) -> str:
     """Vrátí název výstupního sešitu pro skupinu bez vytváření souboru."""
+    if group.full_bom_id is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,49}", group.full_bom_id):
+            raise BomExportError("Invalid Full BOM output identifier.")
+        return f"BOM_Sourcing_Split_{group.full_bom_id}_FULL_rev.A00.xlsx"
     parts = tuple(
         _UNSAFE_FILENAME.sub("_", normalize_item(item)).strip("._")
         for item in group.root_items

@@ -1,10 +1,12 @@
 """Stav webového výběru a převod na existující skupiny BOM."""
 
 import json
+import re
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Sequence
+from uuid import UUID
 
 from ..core.bom_export import BomExportError, assembly_group_output_name
 from ..core.bom_import import BomImport
@@ -22,6 +24,7 @@ class GroupDraft:
     version: int = 0
     groups: tuple[tuple[str, ...], ...] = ((), (), ())
     confirmed: bool = False
+    full_bom: AssemblyGroup | None = None
 
     @classmethod
     def read(cls, directory: Path) -> "GroupDraft":
@@ -29,7 +32,11 @@ class GroupDraft:
             data = json.loads((directory / "groups.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
             return cls()
-        return cls(data["version"], tuple(tuple(group) for group in data["groups"]), data["confirmed"])
+        full = data.get("full_bom")
+        return cls(
+            data["version"], tuple(tuple(group) for group in data["groups"]), data["confirmed"],
+            AssemblyGroup(full["line_number"], tuple(full["root_items"]), full["full_bom_id"]) if full else None,
+        )
 
     def write(self, directory: Path) -> None:
         # Volající drží zámek uploadu. Předchozí stav zůstane čitelný i při pádu během zápisu.
@@ -39,7 +46,34 @@ class GroupDraft:
         staging.replace(directory / "groups.json")
 
     def to_assembly_groups(self) -> tuple[AssemblyGroup, ...]:
+        if self.full_bom is not None:
+            return (self.full_bom,)
         return tuple(AssemblyGroup(index, items) for index, items in enumerate(self.groups, start=1))
+
+    @property
+    def ready(self) -> bool:
+        return self.confirmed and (self.full_bom is not None or (bool(self.groups) and all(self.groups)))
+
+
+def confirm_full_bom(draft: GroupDraft, bom: BomImport, filename: str, upload_id: UUID) -> GroupDraft:
+    ranges = _index_root_ranges(bom)
+    if not ranges:
+        raise GroupEditError("Full BOM Split requires at least one Level 1 assembly.")
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(filename).stem).strip("_-")[:16] or "Oracle"
+    group = AssemblyGroup(1, tuple(ranges), f"{stem}_{upload_id.hex}")
+    _validate_selection(bom, (group,))
+    next_index = 0
+    for (span,) in ranges.values():
+        if span.start != next_index:
+            break
+        next_index = span.stop
+    if next_index != len(bom.rows):
+        raise GroupEditError(input_error(
+            "Full BOM Split found a row outside a Level 1 assembly.",
+            row=bom.rows[next_index].line_number,
+            remedy="Re-export the TSV with every row under a Level 1 assembly, or use Split by groups.",
+        ))
+    return replace(draft, version=draft.version + 1, confirmed=True, full_bom=group)
 
 
 def expected_name(items: tuple[str, ...], number: int) -> str | None:

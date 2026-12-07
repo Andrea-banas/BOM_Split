@@ -6,7 +6,7 @@
     <header class="bom-split__header">
       <h1 id="bom-split-title">Export completed</h1>
       <ol class="bom-split__steps" aria-label="BOM Split progress">
-        <li>Upload</li><li>Groups</li><li>Validation</li><li aria-current="step">Export</li>
+        <li>Upload</li><li>{{ "Full BOM Split" if full_bom else "Groups" }}</li><li>Validation</li><li aria-current="step">Export</li>
       </ol>
       <p>{{ workbooks|length }} Excel {{ 'workbook' if workbooks|length == 1 else 'workbooks' }} created</p>
     </header>
@@ -19,7 +19,7 @@
     <div class="bom-split__export-grid">
       {% for roots, path in workbooks %}
       <article class="bom-split__card bom-split__export-card" aria-labelledby="export-group-{{ loop.index }}">
-        <h2 id="export-group-{{ loop.index }}">Group {{ loop.index }} · Rev. A00</h2>
+        <h2 id="export-group-{{ loop.index }}">{{ "Full BOM Split" if full_bom else "Group " ~ loop.index }} · Rev. A00</h2>
         <p>{{ roots|join(', ') }}</p>
         <p>{{ path.name }}</p>
         <a class="bom-split__action" aria-describedby="export-group-{{ loop.index }}"
@@ -28,7 +28,7 @@
       {% endfor %}
     </div>
     <nav class="bom-split__group-toolbar" aria-label="Export actions">
-      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">Back to Groups</a>
+      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">{{ "Back to Split Options" if full_bom else "Back to Groups" }}</a>
       <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.upload') }}">New BOM Split</a>
     </nav>
   </div>
