@@ -99,6 +99,18 @@ class ItemVersionConflict(ValueError):
 
 
 @dataclass(frozen=True)
+class SourcingWrite:
+    data: ItemData
+    expected_updated_at: str | None
+
+
+class SourcingWriteConflict(ValueError):
+    def __init__(self, item_key: str) -> None:
+        self.item_key = item_key
+        super().__init__(item_key)
+
+
+@dataclass(frozen=True)
 class ItemAuditEntry:
     item_key: str
     operation: str
@@ -481,6 +493,35 @@ class ItemDatabase:
                     raise ItemBatchWriteError(key, str(error)) from error
             inserted = sum(row is None for _, _, row in changes)
             return ItemBatchResult(inserted, len(changes) - inserted, unchanged)
+
+    def write_sourcing_batch(
+        self, changes: Iterable[SourcingWrite], *, actor: str, source: str,
+    ) -> tuple[StoredItem, ...]:
+        """Check all versions under the write lock and write the batch with its audit."""
+        prepared: dict[str, SourcingWrite] = {}
+        for change in changes:
+            key = _item_key(change.data.item)
+            if key in prepared:
+                raise ValueError(f"Duplicate Item {key!r}.")
+            prepared[key] = change
+        with self._connection(write=True) as db:
+            rows = {key: self._find(db, key) for key in prepared}
+            for key, change in prepared.items():
+                row = rows[key]
+                if (row["updated_at"] if row is not None else None) != change.expected_updated_at:
+                    raise SourcingWriteConflict(key)
+            stored = []
+            for key, change in prepared.items():
+                row = rows[key]
+                values = _encode(change.data)
+                if row is not None:
+                    values = {field: row[field] for field in _DATA_FIELDS}
+                    values.update(sourcing=change.data.sourcing, material_type=change.data.material_type)
+                try:
+                    stored.append(self._store_change(db, key, values, row, actor, source, sourcing_only=True))
+                except sqlite3.Error as error:
+                    raise ItemBatchWriteError(key, str(error)) from error
+            return tuple(stored)
 
     def _store_change(
         self, db: sqlite3.Connection, key: str, values: dict[str, str | None], row: sqlite3.Row | None,
