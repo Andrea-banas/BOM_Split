@@ -65,6 +65,8 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 .\.venv\Scripts\python.exe -B -m flask --app app.web.dev:create_app run --host 127.0.0.1 --port 5000
 ```
 
+Oracle Revision se porovnává v historickém listu `BOMs` a aktuálním TSV před Splitem pro každý odpovídající kořen samostatně. Kontrola zahrnuje kořen, všechny jeho potomky a dokumentaci bez ohledu na množství. Dokumentace má akce **Document revision change**, **Document add** a **Document disable**. Pokud má jeden Item v sestavě více různých revizí, validace ukáže problematické řádky a celou dávku zastaví. Změny množství a přítomnosti v kusovníku se dál počítají z ponechaných výskytů.
+
 ## Validace vstupů BOM Revision v Pythonu
 
 ```python

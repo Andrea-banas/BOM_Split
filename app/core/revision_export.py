@@ -27,7 +27,7 @@ from .cost_lookup import UnitCostLookupError, UnitCostValidationError
 from .database import DatabaseSchemaError, ItemDatabase
 from .excel_numeric_xml import ExcelNumericValues
 from .item_normalization import normalize_item
-from .revision_comparison import RevisionEvent, compare_revision
+from .revision_comparison import RevisionEvent, compare_full_bom, compare_split, merge_revision_events
 from .revision_history import transfer_history
 from .revision_input import RevisionIssue, _REPORT_NAME, validate_revision_inputs
 from .revision_report import write_revision_report
@@ -227,10 +227,10 @@ def _render_batch(
             original = work / "BOM_Sourcing_Split_current.xlsx"
             warnings = _save_workbook(original, group.group, group.split, group.aggregation)
             cost = export_cost_workbook(original, oracle.path)
-            events, comparison_issues = compare_revision(previous, group, cost.unit_costs, oracle.original.name)
-            if comparison_issues:
-                issues.extend(comparison_issues)
-                continue
+            events = merge_revision_events(
+                previous, batch.current_full_bom,
+                compare_split(previous, group, cost.unit_costs), compare_full_bom(previous, batch.current_full_bom),
+            )
             numeric = ExcelNumericValues()
             numeric.preserve_from(cost.path)
             with closing(load_workbook(cost.path)) as book:

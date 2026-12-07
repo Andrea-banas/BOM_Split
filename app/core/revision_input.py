@@ -47,6 +47,19 @@ class RevisionIssue:
     expected: object | None = None
     remedy: str | None = None
     user_reason: str | None = None
+    source_rows: tuple[int, ...] = ()
+    revisions: tuple[str | None, ...] = ()
+
+
+@dataclass(frozen=True)
+class FullBomOccurrence:
+    source_row: int
+    oracle_revision: str | None
+    description: str
+    type: str
+
+
+FullBomIndex = dict[str, dict[str, list[FullBomOccurrence]]]
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,8 @@ class PreviousWorkbook:
     output_name: str
     history_sheets: tuple[str, ...]
     occurrences: tuple[HistoricalOccurrence, ...]
+    full_bom: FullBomIndex
+    revision_column: int
 
     @property
     def next_sheet(self) -> str:
@@ -88,6 +103,7 @@ class RevisionBatchInput:
     oracle_path: Path
     oracle: BomImport
     workbooks: tuple[PreviousWorkbook, ...]
+    current_full_bom: FullBomIndex
 
 
 @dataclass(frozen=True)
@@ -405,7 +421,15 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         indexes = _match_rows(original, retained, parents)
         sourcing = _read_sourcing(reader.rows("Sourcing", 0))
 
-    revision_by_item: dict[tuple[str, str], str | None] = {}
+    full_bom: FullBomIndex = {root: {} for root in roots}
+    for row in original:
+        assembly = _assembly(row, parents)
+        if assembly is not None:
+            values = row.row.values
+            full_bom[assembly].setdefault(row.item_key, []).append(FullBomOccurrence(
+                row.row.number, _text(values[columns.revision]) or None, _text(values[2]), _text(values[4]),
+            ))
+
     occurrences = []
     for kept, index in zip(retained, indexes, strict=True):
         old = original[index]
@@ -416,13 +440,6 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         values = old.row.values
         description, item_type = _text(values[2]), _text(values[4])
         oracle_revision = _text(values[columns.revision]) or None
-        key = assembly, old.item_key
-        first_revision = revision_by_item.setdefault(key, oracle_revision)
-        if first_revision != oracle_revision:
-            raise _InvalidInput("ambiguous_revision", "Stejný Item má v jedné Assembly různé historické Oracle Revision.",
-                                sheet="BOMs_Split", row=kept.row.number, assembly=assembly, item=old.item_key,
-                                cell=f"{get_column_letter(columns.revision + 1)}{kept.row.number}",
-                                found=oracle_revision or "", expected=first_revision or "(blank)")
         metadata = sourcing.get((old.item_key, description, item_type), _Sourcing(None, None, None))
         unit_cost = metadata.unit_cost
         if unit_cost is None and columns.unit_cost is not None:
@@ -433,7 +450,8 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
             metadata.sourcing, metadata.material_type,
             unit_cost, old.row.number, kept.row.number, parents[old.row.number],
         ))
-    return PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences))
+    return PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
+                            full_bom, columns.revision)
 
 
 def _read_oracle(path: Path, limits: RevisionInputLimits) -> BomImport:
@@ -457,6 +475,33 @@ def _read_oracle(path: Path, limits: RevisionInputLimits) -> BomImport:
     if not bom.rows:
         raise _InvalidInput("empty_tsv", "Oracle TSV neobsahuje datové řádky.")
     return bom
+
+
+def _revision_conflicts(
+    assembly: str, items: dict[str, list[FullBomOccurrence]], column: int, *,
+    workbook: str, source: str | None = None, sheet: str | None = None,
+) -> Iterator[RevisionIssue]:
+    for key, occurrences in items.items():
+        by_revision: dict[str | None, list[int]] = {}
+        for occurrence in occurrences:
+            by_revision.setdefault(occurrence.oracle_revision, []).append(occurrence.source_row)
+        if len(by_revision) > 1:
+            row = next(entry.source_row for entry in occurrences
+                       if entry.oracle_revision != occurrences[0].oracle_revision)
+            cell = f"{get_column_letter(column + 1)}{row}" if column < 16384 else None
+            found = "; ".join(
+                f"{revision if revision is not None else '(blank)'}: rows {', '.join(map(str, rows[:8]))}"
+                + (" …" if len(rows) > 8 else "")
+                for revision, rows in list(by_revision.items())[:8]
+            )
+            yield RevisionIssue(
+                "ambiguous_revision", f"Assembly {assembly}, Item {key}: různé Oracle Revision ({found}).",
+                workbook, sheet, row, assembly, key, source, cell,
+                found=found, expected="One Oracle Revision per Item in this assembly",
+                remedy="Correct the Oracle Revision for all occurrences listed, then export this source again.",
+                source_rows=tuple(occurrence.source_row for occurrence in occurrences),
+                revisions=tuple(occurrence.oracle_revision for occurrence in occurrences),
+            )
 
 
 def validate_revision_inputs(
@@ -505,12 +550,17 @@ def validate_revision_inputs(
     if _REPORT_NAME.casefold() in used:
         issues.append(RevisionIssue("output_collision", f"Cílový soubor {_REPORT_NAME} již existuje."))
     ranges = _index_root_ranges(oracle) if oracle is not None else None
+    current_full_bom: FullBomIndex = {}
+    current_column = _bom_columns(oracle.headers, None).revision if oracle is not None else 0
     for workbook in workbooks:
         key = workbook.output_name.casefold()
         if key in used:
             issues.append(RevisionIssue("output_collision", f"Kolize názvu výstupu {workbook.output_name}.",
                                         workbook.path.name, found=workbook.output_name, expected="A unique output filename"))
         used.add(key)
+        for root, items in workbook.full_bom.items():
+            issues.extend(_revision_conflicts(root, items, workbook.revision_column,
+                                             workbook=workbook.path.name, sheet="BOMs"))
         if ranges is not None:
             for root in workbook.roots:
                 matches = ranges.get(root, ())
@@ -524,7 +574,18 @@ def validate_revision_inputs(
                                                 cell=f"B{first_row}" if first_row is not None else None,
                                                 found=len(matches), expected="Exactly one Level 1 occurrence",
                                                 remedy="Export this root exactly once in the current Oracle TSV."))
+                    continue
+                assert oracle is not None
+                if root not in current_full_bom:
+                    items = current_full_bom[root] = {}
+                    for index in matches[0]:
+                        row = oracle.rows[index]
+                        items.setdefault(normalize_item(row.item), []).append(FullBomOccurrence(
+                            row.line_number, row.values[current_column] or None, row.values[2], row.values[4],
+                        ))
+                issues.extend(_revision_conflicts(root, current_full_bom[root], current_column,
+                                                 workbook=workbook.path.name, source=oracle_path.name))
     if issues:
         return RevisionInputResult(None, tuple(issues))
     assert oracle is not None
-    return RevisionInputResult(RevisionBatchInput(oracle_path, oracle, tuple(workbooks)), ())
+    return RevisionInputResult(RevisionBatchInput(oracle_path, oracle, tuple(workbooks), current_full_bom), ())

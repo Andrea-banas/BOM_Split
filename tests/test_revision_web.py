@@ -119,7 +119,7 @@ def test_revision_upload_repair_export_download_with_three_workbooks_six_roots_a
         with closing(load_workbook(io.BytesIO(report_response.data))) as workbook:
             assert workbook.active.max_row == 10
             [row] = [row for row in workbook.active.iter_rows(min_row=2) if row[3].value == "DEMO-CLEAR"]
-            assert row[2].value is None and row[5].value is None and row[5].font.bold
+            assert row[2].value == "Revision change" and row[5].value is None and row[5].font.bold
             assert row[5].font.color.rgb == "FFFF0000"
     assert before == {path: path.read_bytes() for path in before}
 

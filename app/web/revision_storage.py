@@ -255,7 +255,7 @@ def generate_revision(
         assert exported.report_path is not None
         workbooks = tuple(
             RevisionDownload(entry.path.name, len(entry.events), sum(
-                event.oracle_revision_changed and event.new is not None and event.new.oracle_revision is None
+                event.oracle_revision_changed and event.oracle_revision is None
                 for event in entry.events
             ))
             for entry in exported.workbooks
