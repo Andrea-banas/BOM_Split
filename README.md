@@ -155,6 +155,10 @@ Přechod z v1 na v2 vyžaduje SQLite 3.35 nebo novější. První volání `init
 
 ### Import sourcingového XLSX
 
+V katalogu **Sourcing Database** otevřete **Import Excel**, nahrajte XLSX a vyberte list. V prvním řádku musí být pojmenované sloupce **Item**, **Sourcing** a **Material type**. Volitelně přidejte **Description**, **Type** a **Special alert**. Pořadí sloupců je libovolné. Počáteční nuly lze zachovat uložením Item jako text nebo formátem jako `000000`. Web vyžaduje hodnoty bez vzorců.
+
+**Preview** zobrazí počty, vzorek záznamů a diagnostiku. **Import** přidá nové položky až po úspěšné validaci všech řádků. Shoda se ověřuje i u volitelných údajů. Konflikt, neplatná položka nebo souběžná změna relevantního záznamu blokuje zápis. Po úspěchu se přidané položky ihned používají při sourcingové validaci.
+
 V adresáři projektu spusťte v PowerShellu příkaz s explicitní cestou ke zdrojovému sešitu i cílové SQLite databázi. Při prvním importu se založí schéma v2. Databázi v1 je potřeba převést samostatně.
 
 ```powershell

@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Callable, Generic, Iterable, Iterator, TypeVar
 
@@ -61,6 +62,10 @@ class ItemBatchWriteError(ValueError):
     def __init__(self, item_key: str, message: str) -> None:
         self.item_key = item_key
         super().__init__(message)
+
+
+class ImportSnapshotChanged(ValueError):
+    """A relevant database row changed after the import preview."""
 
 
 @dataclass(frozen=True)
@@ -457,35 +462,66 @@ class ItemDatabase:
             values.update(sourcing=sourcing, material_type=material_type)
             return self._store_change(db, key, values, row, actor, source, sourcing_only=True)
 
-    def import_batch(
-        self, items: Iterable[ItemData], *, actor: str, source: str, update_existing: bool = False,
-    ) -> ItemBatchResult:
-        """Zpracuje celou dávku pod jedním zámkem a v jedné transakci."""
-        if _optional_text(actor) is None or _optional_text(source) is None:
-            raise ValueError("Dávkový import vyžaduje autora a zdroj.")
+    @staticmethod
+    def _import_values(items: Iterable[ItemData]) -> dict[str, dict[str, str | None]]:
         prepared: dict[str, dict[str, str | None]] = {}
         for item in items:
             key = _item_key(item.item)
             if key in prepared:
                 raise ValueError(f"Duplicitní Item {key!r} v dávce.")
             prepared[key] = _encode(item)
+        return prepared
 
-        with self._connection(write=True, initialize=True) as db:
-            self._initialize_schema(db, migrate_v1=False)
-            changes: list[tuple[str, dict[str, str | None], sqlite3.Row | None]] = []
-            conflicts: list[ItemConflict] = []
-            unchanged = 0
-            for key, values in prepared.items():
-                row = self._find(db, key)
-                if row is not None and all(row[field] == values[field] for field in _DATA_FIELDS):
-                    unchanged += 1
-                elif row is not None and not update_existing:
-                    conflicts.append(ItemConflict(key, _as_stored(row).data, ItemData(**values)))
-                else:
-                    changes.append((key, values, row))
+    def _import_snapshot(self, rows: dict[str, sqlite3.Row | None]) -> str:
+        state = [(key, tuple(row) if row is not None else None) for key, row in sorted(rows.items())]
+        return sha256(json.dumps((str(self.path), state), ensure_ascii=True).encode("ascii")).hexdigest()
+
+    @staticmethod
+    def _plan_import(
+        prepared: dict[str, dict[str, str | None]], rows: dict[str, sqlite3.Row | None], *, update_existing: bool,
+    ) -> tuple[list[tuple[str, dict[str, str | None], sqlite3.Row | None]], tuple[ItemConflict, ...], int]:
+        changes: list[tuple[str, dict[str, str | None], sqlite3.Row | None]] = []
+        conflicts: list[ItemConflict] = []
+        unchanged = 0
+        for key, values in prepared.items():
+            row = rows[key]
+            if row is not None and all(row[field] == values[field] for field in _DATA_FIELDS):
+                unchanged += 1
+            elif row is not None and not update_existing:
+                conflicts.append(ItemConflict(key, _as_stored(row).data, ItemData(**values)))
+            else:
+                changes.append((key, values, row))
+        return changes, tuple(conflicts), unchanged
+
+    def preview_import(self, items: Iterable[ItemData]) -> tuple[ItemBatchResult, str]:
+        prepared = self._import_values(items)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            rows = {key: self._find(db, key) for key in prepared}
+            changes, conflicts, unchanged = self._plan_import(prepared, rows, update_existing=False)
+            return ItemBatchResult(len(changes), 0, unchanged, conflicts), self._import_snapshot(rows)
+
+    def import_batch(
+        self, items: Iterable[ItemData], *, actor: str, source: str, update_existing: bool = False,
+        expected_snapshot: str | None = None,
+    ) -> ItemBatchResult:
+        """Zpracuje celou dávku pod jedním zámkem a v jedné transakci."""
+        if _optional_text(actor) is None or _optional_text(source) is None:
+            raise ValueError("Dávkový import vyžaduje autora a zdroj.")
+        if expected_snapshot is not None and update_existing:
+            raise ValueError("A confirmed preview cannot update existing records.")
+        prepared = self._import_values(items)
+
+        with self._connection(write=True, initialize=expected_snapshot is None) as db:
+            if expected_snapshot is None:
+                self._initialize_schema(db, migrate_v1=False)
+            rows = {key: self._find(db, key) for key in prepared}
+            if expected_snapshot is not None and self._import_snapshot(rows) != expected_snapshot:
+                raise ImportSnapshotChanged()
+            changes, conflicts, unchanged = self._plan_import(prepared, rows, update_existing=update_existing)
 
             if conflicts:
-                return ItemBatchResult(0, 0, unchanged, tuple(conflicts))
+                return ItemBatchResult(0, 0, unchanged, conflicts)
             for key, values, row in changes:
                 try:
                     self._store_change(db, key, values, row, actor, source)

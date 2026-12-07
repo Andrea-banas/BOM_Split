@@ -13,9 +13,10 @@ from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditor, S
 from ..core.sourcing_lookup import ALLOWED_SOURCING
 
 from .diagnostics import input_error, sourcing_form_error
+from .sourcing_import_routes import IMPORT_ENDPOINTS
 from .sourcing_validation import sourcing_database_is_writable
 
-SOURCING_ENDPOINTS = frozenset({"sourcing_catalog", "sourcing_audit", "sourcing_add", "sourcing_edit"})
+SOURCING_ENDPOINTS = IMPORT_ENDPOINTS | {"sourcing_catalog", "sourcing_audit", "sourcing_add", "sourcing_edit"}
 _FIELDS = {
     "item": "Item", "description": "Description", "type": "Type", "sourcing": "Sourcing",
     "material_type": "Material type", "special_alert": "Special alert",

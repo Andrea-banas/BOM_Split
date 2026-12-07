@@ -1,5 +1,5 @@
 for (const form of document.querySelectorAll(".bom-split [data-bom-upload]")) {
-  const input = form.elements.oracle_tsv;
+  const input = form.querySelector('input[type="file"]');
   const zone = form.querySelector("[data-drop-zone]");
   const summary = form.querySelector("[data-file-summary]");
   const remove = form.querySelector("[data-remove-file]");
@@ -26,7 +26,7 @@ for (const form of document.querySelectorAll(".bom-split [data-bom-upload]")) {
   zone.addEventListener("drop", (event) => {
     if (event.dataTransfer.files.length !== 1) {
       input.value = "";
-      showSelection("Choose exactly one Oracle TSV.");
+      showSelection(form.dataset.singleFileMessage || "Choose exactly one Oracle TSV.");
       return;
     }
     input.files = event.dataTransfer.files;
