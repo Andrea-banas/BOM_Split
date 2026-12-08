@@ -20,14 +20,16 @@ Tento dokument nahrazuje předchozí specifikaci revizí. Zahrnuje rozhodnutí p
 
 ## Přesný formát výstupů
 
-Oba reporty mají anglická záhlaví. AutoFilter pokrývá všechny sloupce reportu, první řádek je zamražený a šířky jsou čitelné. `Item` a `Assembly` jsou text včetně počátečních nul. Známá množství a ceny jsou numerické buňky. `Add` má zelený text, `Disable` červený a `Quantity change` tmavě oranžový. Pozadí buňky Action odpovídá zbytku řádku. Změněná Oracle Revision má červený tučný text při stejném pozadí jako ostatní buňky řádku. Úkol 1.05 přidává `Old value` a `New value` na konec stávajících sloupců. Přejmenování `Revision` na `New Revision` a finální formát patří do úkolu 1.06.
+Oba reporty mají anglická záhlaví. AutoFilter pokrývá všechny sloupce reportu, první řádek je zamražený a šířky jsou čitelné. `Item` a `Assembly` jsou text včetně počátečních nul. Známá množství a ceny jsou numerické buňky i ve sloupcích `Old value` a `New value`. `Add` a `Document add` mají zelený text, `Disable` a `Document disable` červený a `Quantity change` tmavě oranžový. Pozadí buněk zůstává stejné. Řádky jsou seřazené podle `Assembly`, změny jednotkové ceny následují za ostatními změnami stejné sestavy. Rozlišení Full BOM a BOM Split zůstává interní.
+
+`New Revision` vychází z aktuálního úplného Oracle BOMu pro danou sestavu i u položek vyřazených pouze ze Splitu. U chybějící položky nebo revize je buňka prázdná. Při `Revision change` a `Document revision change` má `New Revision` červené tučné písmo a původní revize je v `Old value`.
 
 ### Aktualizovaný BOM_Sourcing_Split
 
 Osm základních listů zůstává v pořadí `Buy America`, `Assembly in America`, `Noble part`, `Buy Secheron USA`, `Assemble + Buy Secheron`, `Sourcing`, `BOMs`, `BOMs_Split`. Všechny dřívější revizní listy se zachovají se svými názvy, obsahem, formátováním a vzorci. Přidá se jeden detailní list `Revision_<nová revize>`, například `Revision_C01`. Záhlaví obsahuje těchto 15 sloupců:
 
 ```text
-Assembly | Sourcing | Action | Item | Description | Revision | Type | Item Seq | Quantity | Extended Quantity | Unit Cost | Old Qty | New Qty | Old value | New value
+Assembly | Sourcing | Action | Item | Description | New Revision | Type | Item Seq | Quantity | Extended Quantity | Unit Cost | Old Qty | New Qty | Old value | New value
 ```
 
 I při nulovém počtu událostí se revize zvýší, základní listy a ceny se aktualizují a nový detailní list obsahuje text `No changes detected`.
@@ -37,7 +39,7 @@ I při nulovém počtu událostí se revize zvýší, základní listy a ceny se
 `Revision_Report.xlsx` obsahuje jediný list `Revision Report` s událostmi všech vstupních sešitů. Záhlaví obsahuje těchto deset sloupců:
 
 ```text
-Assembly | Sourcing | Action | Item | Description | Revision | Old Qty | New Qty | Old value | New value
+Assembly | Sourcing | Action | Item | Description | New Revision | Old Qty | New Qty | Old value | New value
 ```
 
 Při nulovém počtu změn vznikne společný list se záhlavím a filtrem. Detail i souhrn se generují ze stejných událostí.

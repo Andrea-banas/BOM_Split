@@ -44,7 +44,7 @@ def confirm_groups(client, groups):
     assert edit(client, groups, "assign", 0, target="1", item=["0007", "0004"]).status_code == 303
     assert edit(client, groups, "assign", 1, target="2", item="0007").status_code == 303
     result = edit(client, groups, "confirm", 2)
-    page = client.get(groups, headers=OWNER).text
+    page = client.get(groups + "?mode=groups", headers=OWNER).text
     url = groups.removesuffix("/groups") + "/validation"
     assert result.status_code == 303 and result.location == url
     assert page.count(">Continue to validation</button>") == 1
@@ -94,7 +94,7 @@ def test_complete_sourcing_revalidates_before_continue(workflow, tmp_path):
     assert 'data-sourcing-issues hidden' in response.text
     assert 'data-sourcing-passed role="status">' in response.text
     assert edit(client, groups, "confirm", 3).location == url
-    assert f'href="{groups}">Back to Groups</a>' in response.text
+    assert f'href="{groups}?mode=groups">Back to Groups</a>' in response.text
     result = submit(client, url, "continue")
     assert result.status_code == 303
     assert "Export completed" in client.get(result.location, headers=OWNER).text

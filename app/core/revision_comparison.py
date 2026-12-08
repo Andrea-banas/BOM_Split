@@ -71,6 +71,7 @@ class RevisionEvent:
     old_value: EventValue
     new_value: EventValue
     full_bom_change: FullBomChange | None = None
+    oracle_revision: str | None = None
 
     @property
     def metadata(self) -> RevisionItemSnapshot | None:
@@ -79,15 +80,6 @@ class RevisionEvent:
     @property
     def oracle_revision_changed(self) -> bool:
         return self.action in {"Revision change", "Document revision change"}
-
-    @property
-    def oracle_revision(self) -> str | None:
-        if self.full_bom_change is not None:
-            row = self.full_bom_change.new or self.full_bom_change.old
-            assert row is not None
-            return row.oracle_revision
-        snapshot = self.metadata
-        return snapshot.oracle_revision if snapshot else None
 
     @property
     def old_quantity(self) -> Decimal | None:
@@ -253,9 +245,10 @@ def merge_revision_events(
         elif event.action == "Document disable" and event.item not in current[event.assembly]:
             events[:] = [entry for entry in events if entry.action != "Disable"]
         events.append(replace(event, old=old, new=new))
-    return tuple(
-        event
-        for root in previous.roots
-        for item in dict.fromkeys((*current[root], *previous.full_bom[root]))
-        for event in by_item.get((root, item), ())
-    )
+    merged = []
+    for root in previous.roots:
+        for item in dict.fromkeys((*current[root], *previous.full_bom[root])):
+            current_rows = current[root].get(item, ())
+            revision = current_rows[0].oracle_revision if current_rows else None
+            merged.extend(replace(event, oracle_revision=revision) for event in by_item.get((root, item), ()))
+    return tuple(merged)

@@ -36,9 +36,9 @@ Upload přijímá UTF-8 a UTF-16, vyžaduje právě jeden sloupec `Unit Cost` a 
 - **Full BOM Split** vybere všechny kořeny v pořadí TSV a otevře sourcingovou validaci. Vytvoří jeden Excel se standardními osmi listy. Duplicitní kořen nebo řádek mimo sestavy Level 1, včetně Level 0, výběr zastaví a zobrazí diagnostiku s řádkem TSV.
 - **Split by groups** přejde k pracovní ploše se třemi výchozími skupinami. Vyhledejte sestavy podle **Item** nebo **Description** a přetáhněte je do skupin. Přetažením do jiné skupiny je přesunete a přetažením zpět do katalogu je odeberete. Při přetažení mezi skupinami podržte **Ctrl**, pokud chcete sestavu zkopírovat.
 
-**Change file** umožní nahradit TSV. Původní výběr se odstraní až po úspěšné validaci nového souboru.
+**Change file** umožní nahradit TSV. Původní výběr se odstraní až po úspěšné validaci nového souboru. **Change split mode** vrátí ze skupin na volbu režimu a zachová přiřazené sestavy.
 
-Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Continue to validation** ověří a uloží neprázdné skupiny a rovnou otevře validaci sourcingu.
+Klávesnicí vyberte sestavu pomocí **Enter** nebo **Mezerníku** a pokračujte tlačítkem **Place here** nebo **Return here**. Stejnou sestavu můžete z katalogu přiřadit i do jiné skupiny. Přehled **Expected output** zobrazí počet souborů a po rozbalení jejich názvy. **Continue to validation** se zpřístupní po přiřazení první sestavy, ověří a uloží neprázdné skupiny a otevře validaci sourcingu.
 
 Validace ověří sourcing v SQLite v2 pro všechny potvrzené skupiny. Tabulku můžete prohledávat podle Item, Description nebo Type a filtrovat podle stavu. Oprávněný uživatel uloží všechny připravené změny tlačítkem **Save all**, které ukazuje jejich počet včetně položek mimo filtr. Neúplné návrhy zůstanou rozepsané s informací o chybějícím údaji. **Details** ukáže důvody a původní řádky. Pokud má nový záznam v Oracle různé dvojice Description a Type, vyberte v podrobnostech jednu z nich. Pokud server zjistí konflikt nebo chybu, celou odeslanou dávku odmítne a ponechá rozepsané hodnoty. Po potvrzené bezchybné validaci se tabulka, filtry a **Save all** skryjí a zobrazí se **Validation passed**. Nastavení databáze a oprávnění popisuje [INTEGRATION.md](INTEGRATION.md).
 
@@ -52,7 +52,7 @@ Záložka **Audit history** zobrazuje změny z katalogu i z validace sourcingu p
 
 V kartě **BOM Revision** vyberte právě jeden aktuální Oracle TSV a jeden nebo více předchozích sešitů `BOM_Sourcing_Split`. Po **Continue** modul ověří vstupy a automaticky zobrazí kořeny a původní i očekávanou revizi každého sešitu. **Details** u sourcingové chyby zobrazí dotčený sešit, kořen a řádky TSV. Oprávněný uživatel potvrdí připravené změny tlačítkem **Save all**. Každá změna se audituje a modul znovu ověří celou dávku.
 
-**Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Přípona z opakovaného stažení, například ` (2)` před `.xlsx`, se do nového názvu nepřenese. Počet změn zahrnuje i samotné změny revize položky Oracle. Při změně na prázdnou revizi zůstane buňka Revision v dotčeném řádku prázdná. Stránka výsledků na takové změny upozorní. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
+**Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Přípona z opakovaného stažení, například ` (2)` před `.xlsx`, se do nového názvu nepřenese. **New Revision** ukazuje aktuální revizi položky z kompletního Oracle BOMu, i když položka vypadla ze Splitu. Pokud v kompletním BOMu položka chybí nebo nemá revizi, buňka zůstane prázdná. Stránka výsledků upozorní na změny revize na prázdnou hodnotu. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
 
 Pro reprodukci syntetické dávky spusťte z kořene projektu tyto příkazy. Generátor v nové složce vedle repozitáře vytvoří vstupy, SQLite s jedním chybějícím sourcingem a `EXPECTED.txt`. Port 5000 musí být volný.
 
@@ -68,6 +68,8 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 Oracle Revision se porovnává v historickém listu `BOMs` a aktuálním TSV před Splitem pro každý odpovídající kořen samostatně. Kontrola zahrnuje kořen, všechny jeho potomky a dokumentaci bez ohledu na množství. Dokumentace má akce **Document revision change**, **Document add** a **Document disable**. Pokud má jeden Item v sestavě více různých revizí, validace ukáže problematické řádky a celou dávku zastaví. Změny množství a přítomnosti v kusovníku se dál počítají z ponechaných výskytů.
 
 U položek ponechaných po Splitu se porovnává přítomnost, součet Extended Quantity, Oracle Description a Type, sourcing, materiálový typ a jednotková cena. Každý potvrzený parametr má ve společném i detailním reportu samostatný řádek s **Old value** a **New value**. Chybějící historická hodnota změnu nepotvrdí. Pokud se sady dostupných hodnot liší a parametr nelze jednoznačně porovnat, dávka zobrazí diagnostiku s oběma sadami a dotčenými řádky.
+
+Detailní `Revision_Axx` i společný report mají zamražené záhlaví a filtr na každém sloupci. Řádky jsou seřazené podle **Assembly**, změny jednotkové ceny jsou v každé sestavě až za konstrukčními změnami. Filtr **Action** umožňuje zobrazit například jen `Quantity change`. Dřívější revizní listy se zachovávají v původním formátu.
 
 ## Validace vstupů BOM Revision v Pythonu
 

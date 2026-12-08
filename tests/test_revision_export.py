@@ -17,7 +17,7 @@ from app.core.revision_export import export_bom_revision
 from app.core.revision_xlsx import RevisionInputLimits, _sheet_members
 from test_revision_input import CATEGORIES, bom_row, make_tsv, make_workbook
 
-SUMMARY = ("Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty",
+SUMMARY = ("Assembly", "Sourcing", "Action", "Item", "Description", "New Revision", "Old Qty", "New Qty",
            "Old value", "New value")
 DETAIL = (*SUMMARY[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *SUMMARY[6:])
 BASE = (*CATEGORIES, "Sourcing", "BOMs", "BOMs_Split")
@@ -125,9 +125,11 @@ def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_ex
         assert change[9].value is not None and change[10].value == 0
         assert change[0].data_type == change[3].data_type == "s"
         assert all(change[col].data_type == "n" for col in (9, 10, 11, 12))
+        assert all(change[col].data_type == "n" for col in (13, 14))
         assert change[2].font.color.rgb == "FFC65911" and change[2].fill == copy(change[0].fill)
         assert rows["00002", "00010", "Add"][2].font.color.rgb == "FF008000"
         assert rows["00001", "00010", "Disable"][2].font.color.rgb == "FFC00000"
+        assert rows["00001", "00010", "Disable"][5].value is None
         assert rows["00001", "00010", "Disable"][10].value == 0 and rows["00002", "00017", "Disable"][10].value is None
         for item, rev in (("00012", "D"), ("00013", None), ("00016", "D")):
             cell = rows["00001", item, "Revision change"][5]
@@ -148,7 +150,7 @@ def test_three_books_two_assemblies_each_and_report_keeps_equal_events_separate(
     assert [entry.path.stem[-3:] for entry in result.workbooks] == ["A01", "C01", "C10"]
     assert [len(entry.events) for entry in result.workbooks] == [2, 2, 2]
     with closing(load_workbook(result.report_path)) as workbook:
-        assert [row[0] for row in tuple(workbook.active.values)[1:]] == ["00002", "00001"] * 3
+        assert [row[0] for row in tuple(workbook.active.values)[1:]] == ["00001"] * 3 + ["00002"] * 3
 
 
 def test_history_xml_keeps_layout_styles_merges_exact_numerics_formulas_and_caches(tmp_path):

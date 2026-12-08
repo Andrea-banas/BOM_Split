@@ -25,7 +25,7 @@
       <h2 id="revision-report">Combined report</h2>
       <p>Revision_Report.xlsx</p>
       {% if publication.cleared_revisions %}
-      <p>{{ publication.cleared_revisions }} Oracle Revision {{ "value was" if publication.cleared_revisions == 1 else "values were" }} cleared. The Revision cell is blank for these rows.</p>
+      <p>{{ publication.cleared_revisions }} Oracle Revision {{ "value was" if publication.cleared_revisions == 1 else "values were" }} cleared. The New Revision cell is blank for these rows.</p>
       {% endif %}
       <div class="bom-split__actions">
         <a class="bom-split__action" href="{{ url_for('.revision_download_report', upload_id=upload_id) }}">Download report</a>

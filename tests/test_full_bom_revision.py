@@ -74,6 +74,7 @@ def test_full_bom_and_split_events_merge_without_losing_revision_or_presence(tmp
     assert by_key["00002", "00002", "Revision change"].oracle_revision == "D"
     assert by_key["00002", "00007", "Revision change"].oracle_revision == "S"
     assert by_key["00001", "SHIFT", "Disable"].new_quantity == 0
+    assert by_key["00001", "SHIFT", "Disable"].oracle_revision == "D"
     assert by_key["00001", "SHIFT", "Revision change"].oracle_revision == "D"
     with closing(load_workbook(book.path)) as detail, closing(load_workbook(output.report_path)) as report:
         details = list(detail["Revision_A01"].values)[1:]
@@ -82,6 +83,8 @@ def test_full_bom_and_split_events_merge_without_losing_revision_or_presence(tmp
         excluded, = [row for row in details if row[3] == "DOC-ZERO"]
         assert excluded[1] is None and excluded[5] is None and excluded[7:13] == (None,) * 6
         assert excluded[-2:] == ("C", None)
+        assert next(row for row in details if row[2:4] == ("Disable", "SHIFT"))[5] == "D"
+        assert next(row for row in details if row[2:4] == ("Document disable", "DOC-REMOVED"))[5] is None
         assert any(cell.data_type == "f" for row in detail["Sourcing"] for cell in row)
 
     next_output = export_bom_revision(source, [book.path], db.path, tmp_path / "repeated")

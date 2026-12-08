@@ -154,3 +154,29 @@ def test_full_validates_sourcing_and_guards_mode_changes(workflow):
     page = client.get(confirmed.location, headers=OWNER)
     assert counts(page.text) == {"Checked items": "1", "Valid": "0", "Missing": "0", "Invalid sourcing": "1"}
     assert "Back to Groups" in page.text
+
+
+def test_switching_split_modes_preserves_group_assignments(workflow):
+    app_for, db = workflow
+    seed(db, "0004")
+    seed(db, "0007")
+    client = app_for().test_client()
+    options_url = upload(client, tsv_rows((1, "0007", "S-SA"), (1, "0004", "S-SA"))).location
+    group_url = options_url + "?mode=groups"
+    assert edit(client, group_url, "assign", 0, target="2", item="0004").location == group_url
+    editor = client.get(group_url, headers=OWNER)
+    assert f'href="{options_url}">Change split mode</a>' in editor.text
+    options = client.get(options_url, headers=OWNER)
+    assert 'data-assembly-board' not in options.text
+    full_response = edit(client, options_url, "full", 1)
+    assert full_response.status_code == 303 and full_response.location.endswith("/validation")
+    full_validation = client.get(full_response.location, headers=OWNER)
+    assert counts(full_validation.text).get("Checked items") == "2"
+    assert f'href="{options_url}">Back to Split Options</a>' in full_validation.text
+    editor = client.get(group_url, headers=OWNER)
+    assert 'data-assembly-item="0004" data-source="2"' in editor.text
+    grouped = edit(client, group_url, "confirm", 2)
+    assert grouped.status_code == 303 and grouped.location == full_response.location
+    grouped_validation = client.get(grouped.location, headers=OWNER)
+    assert counts(grouped_validation.text).get("Checked items") == "1"
+    assert f'href="{group_url}">Back to Groups</a>' in grouped_validation.text

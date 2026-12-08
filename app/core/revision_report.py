@@ -10,13 +10,17 @@ from .excel_numeric_xml import ExcelNumericValues
 from .revision_comparison import RevisionEvent
 
 _SUMMARY_HEADERS = (
-    "Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty",
+    "Assembly", "Sourcing", "Action", "Item", "Description", "New Revision", "Old Qty", "New Qty",
     "Old value", "New value",
 )
 _DETAIL_HEADERS = (
     *_SUMMARY_HEADERS[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *_SUMMARY_HEADERS[6:],
 )
-_ACTION_COLORS = {"Add": "FF008000", "Disable": "FFC00000", "Quantity change": "FFC65911"}
+_ACTION_COLORS = {
+    "Add": "FF008000", "Document add": "FF008000",
+    "Disable": "FFC00000", "Document disable": "FFC00000",
+    "Quantity change": "FFC65911",
+}
 _T = TypeVar("_T")
 
 
@@ -26,7 +30,8 @@ def write_revision_report(
     warnings: list[ExcelPrecisionWarning] = []
     headers = _DETAIL_HEADERS if detail else _SUMMARY_HEADERS
     _append_row(sheet, 1, headers, warnings, numeric)
-    for row, event in enumerate(events, 2):
+    ordered = sorted(events, key=lambda event: (event.assembly, event.action == "Unit Cost change"))
+    for row, event in enumerate(ordered, 2):
         metadata = event.metadata
         occurrences = metadata.occurrences if metadata else ()
         full = event.full_bom_change
@@ -55,6 +60,7 @@ def write_revision_report(
             sheet.cell(row, 6).font = font
 
     _finish_sheet(sheet)
+    sheet.column_dimensions["F"].width = max(sheet.column_dimensions["F"].width, 17)
     if detail and sheet.max_row == 1:
         sheet["A2"] = "No changes detected"
     return tuple(warnings)

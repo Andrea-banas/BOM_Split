@@ -1,8 +1,8 @@
 {% extends "bom_split/workflow_base.html" %}
-{% block title %}New BOM Split · Groups{% endblock %}
+{% block title %}New BOM Split · {{ 'Groups' if show_groups else 'Split Options' }}{% endblock %}
 {% block head %}
   {{ super() }}
-  <script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>
+  {% if show_groups %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -29,7 +29,7 @@
     <header class="bom-split__header">
       <h1 id="bom-split-title">New BOM Split</h1>
       <ol class="bom-split__steps" aria-label="BOM Split progress">
-        <li>Upload</li><li aria-current="step">Groups</li><li>Validation</li><li>Export</li>
+        <li>Upload</li><li aria-current="step">{{ 'Groups' if show_groups else 'Split Options' }}</li><li>Validation</li><li>Export</li>
       </ol>
       <div class="bom-split__card-top">
         {% set root_count = receipt.roots | length %}
@@ -38,21 +38,22 @@
       </div>
     </header>
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
-    {% set ambiguous = receipt.ambiguous_roots %}
-    {% if ambiguous %}<p class="bom-split__notice" role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected.</p>{% endif %}
-    {% set action_url = url_for('.assembly_groups', upload_id=upload_id) %}
+    {% set options_url = url_for('.assembly_groups', upload_id=upload_id) %}
+    {% set action_url = url_for('.assembly_groups', upload_id=upload_id, mode='groups') %}
+    {% if not show_groups %}
     <section class="bom-split__card" aria-labelledby="split-mode">
       <h2 id="split-mode">Choose how to split this BOM</h2>
       <div class="bom-split__actions">
-        <form action="{{ action_url }}" method="post">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="version" value="{{ draft.version }}">
+        <form action="{{ options_url }}" method="post">
+          {{ form_fields() }}
           <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="full">Full BOM Split</button>
         </form>
-        <a class="bom-split__action" href="#assembly-groups">Split by groups</a>
+        <a class="bom-split__action" href="{{ action_url }}">Split by groups</a>
       </div>
-      <p>Full BOM Split validates all root assemblies together and creates one Excel workbook.</p>
     </section>
+    {% else %}
+    {% set ambiguous = receipt.ambiguous_roots %}
+    {% if ambiguous %}<p class="bom-split__notice" role="status">Ambiguous root Items occur more than once at Level 1 and cannot be selected.</p>{% endif %}
     <div class="bom-split__group-layout" data-assembly-board>
       <section class="bom-split__card bom-split__drop-target" aria-labelledby="available-assemblies" data-destination="">
         <div class="bom-split__card-top">
@@ -110,7 +111,7 @@
     </div>
     <form method="post" action="{{ action_url }}" class="bom-split__group-toolbar">
       {{ form_fields() }}
-      <a class="bom-split__action" href="{{ url_for('.index') }}">Back</a>
+      <a class="bom-split__action" href="{{ options_url }}">Change split mode</a>
       <details class="bom-split__output-preview">
         <summary><strong>Expected output:</strong> {{ output_count }} {{ "XLSX file" if output_count == 1 else "XLSX files" }}</summary>
         <ul>
@@ -120,8 +121,9 @@
           {% if not memberships %}<li>No groups selected.</li>{% endif %}
         </ul>
       </details>
-      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm">Continue to validation</button>
+      <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm"{% if not memberships %} disabled{% endif %}>Continue to validation</button>
     </form>
+    {% endif %}
   </div>
 </section>
 {% endblock %}
