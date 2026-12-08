@@ -27,6 +27,22 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 
 Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
 
+### Windows launcher
+
+`Start_BOM_Split.cmd` spouští připravenou `.venv` z adresáře projektu. Používá lokální továrnu `app.web.dev:create_app` na `127.0.0.1:5000` bez debuggeru a automatického reloadu. Připravenost ověřuje místním požadavkem s autentizovanou odpovědí. Stejnou instanci rozpozná podle projektu, cest a režimu editace. Po záměně konfigurace ukončete jen vlastní dřívější instanci před novým spuštěním.
+
+Pokud chcete použít samostatnou testovací SQLite, uložte vedle launcheru lokální, Gitem ignorovaný soubor `bom-split.local.toml`. Použijte běžné absolutní cesty mimo projekt:
+
+```toml
+database_path = 'D:\ExampleQA\synthetic.sqlite3'
+upload_dir = 'D:\ExampleQA\private-uploads'
+allow_sourcing_edit = false
+```
+
+Jiná databáze vyžaduje samostatný adresář uploadů mimo výchozí. Launcher ověřuje existující schéma v2 bez zápisu a přidává prefix `\\?\` pouze cestě uploadů. SQLite používá běžnou cestu. Databáze pouze pro čtení se dá použít k validaci. Nastavení `allow_sourcing_edit = true` povolí lokální editaci jen tam, kde ji umožňuje souborový systém. Pro pytest ve Windows používejte krátký dočasný adresář, například jedinečnou místní cestu předanou parametrem `--basetemp`.
+
+Vývojové nastavení launcheru je určeno pro Windows. Na Linuxu lze dál spouštět lokální Flask náhled ručně s běžnými absolutními cestami.
+
 ## Příprava vydání a registrace v portálu
 
 1. Připravte oddělené testovací prostředí portálu se syntetickou databází, vlastním pracovním adresářem a testovacími identitami. Ověřte kompatibilitu závislostí a proces nasazení na konkrétním testovaném commitu.

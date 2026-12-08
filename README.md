@@ -14,7 +14,21 @@ python -m venv .venv
 
 Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 
-## Lokální Flask náhled
+## Spuštění ve Windows
+
+Po jednorázové přípravě `.venv` otevřete dvojklikem [Start_BOM_Split.cmd](Start_BOM_Split.cmd). Launcher ověří závislosti a existující SQLite v2 a otevře `http://127.0.0.1:5000/bom-split/`. Opakované spuštění použije běžící instanci se stejným projektem, databází, uploady a nastavením editace.
+
+Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`. Soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Editace sourcingu je ve výchozím stavu vypnutá. Pro povolení uložíte vedle launcheru místní soubor `bom-split.local.toml`:
+
+```toml
+allow_sourcing_edit = true
+```
+
+Jinou existující databázi zvolíte pomocí `database_path` a samostatného `upload_dir`. Příklad konfigurace je v [INTEGRATION.md](INTEGRATION.md#windows-launcher). Pokud port drží jiná aplikace nebo jinak nastavený BOM Split, launcher zobrazí chybu. Po chybě při startu serveru najdete podrobnosti v `%LOCALAPPDATA%\BOM_Split\launcher\server.log`.
+
+Pro zástupce na ploše klikněte pravým tlačítkem na `Start_BOM_Split.cmd` a zvolte **Zobrazit další možnosti → Odeslat → Plocha (vytvořit zástupce)**. Pokud projekt přesunete, vytvořte zástupce z nového umístění.
+
+## Ruční lokální Flask náhled
 
 Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci použijte registraci Blueprintu, provozní nastavení a postup zálohy i obnovy v [INTEGRATION.md](INTEGRATION.md). Z adresáře projektu spusťte:
 
@@ -25,8 +39,9 @@ Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci 
 Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** otevře revizní dávku podle [REVISION_SPEC.md](REVISION_SPEC.md). Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
 
 ```powershell
-$env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
-New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
+$uploads = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
+New-Item -ItemType Directory -Force -Path $uploads
+$env:BOM_SPLIT_UPLOAD_DIR = '\\?\' + $uploads
 ```
 
 Tlačítko **Home** v levém horním rohu podstránek vrací na úvodní stránku modulu. Při opuštění neuloženého formuláře prohlížeč zobrazí upozornění.
