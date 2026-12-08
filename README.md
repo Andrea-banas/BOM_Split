@@ -67,6 +67,8 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 
 Oracle Revision se porovnává v historickém listu `BOMs` a aktuálním TSV před Splitem pro každý odpovídající kořen samostatně. Kontrola zahrnuje kořen, všechny jeho potomky a dokumentaci bez ohledu na množství. Dokumentace má akce **Document revision change**, **Document add** a **Document disable**. Pokud má jeden Item v sestavě více různých revizí, validace ukáže problematické řádky a celou dávku zastaví. Změny množství a přítomnosti v kusovníku se dál počítají z ponechaných výskytů.
 
+U položek ponechaných po Splitu se porovnává přítomnost, součet Extended Quantity, Oracle Description a Type, sourcing, materiálový typ a jednotková cena. Každý potvrzený parametr má ve společném i detailním reportu samostatný řádek s **Old value** a **New value**. Chybějící historická hodnota změnu nepotvrdí. Pokud se sady dostupných hodnot liší a parametr nelze jednoznačně porovnat, dávka zobrazí diagnostiku s oběma sadami a dotčenými řádky.
+
 ## Validace vstupů BOM Revision v Pythonu
 
 ```python

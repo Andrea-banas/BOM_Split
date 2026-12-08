@@ -17,7 +17,8 @@ from app.core.revision_export import export_bom_revision
 from app.core.revision_xlsx import RevisionInputLimits, _sheet_members
 from test_revision_input import CATEGORIES, bom_row, make_tsv, make_workbook
 
-SUMMARY = ("Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty")
+SUMMARY = ("Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty",
+           "Old value", "New value")
 DETAIL = (*SUMMARY[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *SUMMARY[6:])
 BASE = (*CATEGORIES, "Sourcing", "BOMs", "BOMs_Split")
 
@@ -26,7 +27,8 @@ def _database(tmp_path, rows):
     database = ItemDatabase(tmp_path / "synthetic.sqlite")
     database.initialize()
     for item in dict.fromkeys(normalize_item(row[1]) for row in rows):
-        database.insert(ItemData(item, sourcing="Buy America", material_type="Synthetic"), actor="test", source="fixture")
+        database.insert(ItemData(item, sourcing="Buy America", material_type="Synthetic material"),
+                        actor="test", source="fixture")
     return database
 
 
@@ -50,9 +52,11 @@ def _rewrite_archive(path, callback):
 def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_export(tmp_path):
     root, other = bom_row(1, "00001"), bom_row(1, "00002")
     exact = "1.12345678901234567"
+    old_multi = list(bom_row(2, "00011", extended="0.1", seq="0004"))
+    old_multi[2], old_multi[4] = "New description", "Another Type"
     old = (
         root, bom_row(2, "00010", extended="0"), bom_row(2, "00011", extended=exact, seq="0003"),
-        bom_row(2, "00011", extended="0.1", seq="0004"), bom_row(2, "00012", revision=""),
+        tuple(old_multi), bom_row(2, "00012", revision=""),
         bom_row(2, "00013", revision="C"), bom_row(2, "00014", cost="12"),
         bom_row(2, "00015", seq="0005"), bom_row(2, "00016", revision="C"),
         other, bom_row(2, "00017", extended="0"),
@@ -75,13 +79,14 @@ def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_ex
     [entry] = result.workbooks
     assert entry.path.name == "BOM_Sourcing_Split_Phase_rev.C04.xlsx"
     assert result.report_path.name == "Revision_Report.xlsx"
-    by_key = {(event.assembly, event.item): event for event in entry.events}
-    assert {(key, event.action) for key, event in by_key.items()} == {
-        (("00001", "00010"), "Disable"), (("00002", "00010"), "Add"), (("00001", "00011"), "Change"),
-        (("00001", "00012"), None), (("00001", "00013"), None), (("00001", "00016"), "Change"),
-        (("00002", "00017"), "Disable"),
+    by_key = {(event.assembly, event.item, event.action): event for event in entry.events}
+    assert set(by_key) == {
+        ("00001", "00010", "Disable"), ("00002", "00010", "Add"), ("00001", "00011", "Quantity change"),
+        ("00001", "00012", "Revision change"), ("00001", "00013", "Revision change"),
+        ("00001", "00016", "Quantity change"), ("00001", "00016", "Revision change"),
+        ("00001", "00014", "Unit Cost change"), ("00002", "00017", "Disable"),
     }
-    precise = by_key["00001", "00011"]
+    precise = by_key["00001", "00011", "Quantity change"]
     assert precise.old_quantity == Decimal("1.22345678901234567")
     assert precise.new_quantity == Decimal("1.22345678901234568")
     assert any(w.value == precise.new_quantity for w in entry.precision_warnings)
@@ -110,22 +115,22 @@ def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_ex
         summary, detail = report.active, revised["Revision_C04"]
         assert (_values(summary), _values(detail)) == (SUMMARY, DETAIL)
         assert tuple(summary.values)[1:] == tuple(
-            (*row[:6], *row[-2:]) for row in tuple(detail.values)[1:]
+            (*row[:6], *row[-4:]) for row in tuple(detail.values)[1:]
         )
-        assert summary.auto_filter.ref == "A1:H8" and detail.auto_filter.ref == "A1:M8"
+        assert summary.auto_filter.ref == "A1:J10" and detail.auto_filter.ref == "A1:O10"
         assert summary.freeze_panes == detail.freeze_panes == "A2"
-        rows = {(row[0].value, row[3].value): row for row in tuple(detail.rows)[1:]}
-        change = rows["00001", "00011"]
+        rows = {(row[0].value, row[3].value, row[2].value): row for row in tuple(detail.rows)[1:]}
+        change = rows["00001", "00011", "Quantity change"]
         assert all(cell.value is None for cell in (change[4], change[6], change[7], change[8]))
         assert change[9].value is not None and change[10].value == 0
         assert change[0].data_type == change[3].data_type == "s"
         assert all(change[col].data_type == "n" for col in (9, 10, 11, 12))
         assert change[2].font.color.rgb == "FFC65911" and change[2].fill == copy(change[0].fill)
-        assert rows["00002", "00010"][2].font.color.rgb == "FF008000"
-        assert rows["00001", "00010"][2].font.color.rgb == "FFC00000"
-        assert rows["00001", "00010"][10].value == 0 and rows["00002", "00017"][10].value is None
+        assert rows["00002", "00010", "Add"][2].font.color.rgb == "FF008000"
+        assert rows["00001", "00010", "Disable"][2].font.color.rgb == "FFC00000"
+        assert rows["00001", "00010", "Disable"][10].value == 0 and rows["00002", "00017", "Disable"][10].value is None
         for item, rev in (("00012", "D"), ("00013", None), ("00016", "D")):
-            cell = rows["00001", item][5]
+            cell = rows["00001", item, "Revision change"][5]
             assert cell.value == rev and cell.font.bold and cell.font.color.rgb == "FFFF0000"
         assert any(cell.data_type == "f" for (cell,) in revised["Sourcing"].iter_rows(min_row=2, min_col=8))
     assert re.search(rb'<c r="G[0-9]+"[^>]*><v>76\.84941</v>', _xml(entry.path, "Sourcing"))
@@ -194,11 +199,11 @@ def test_history_xml_keeps_layout_styles_merges_exact_numerics_formulas_and_cach
         assert str(copied.merged_cells) == "C2:D2"
         assert book["Revision_A02"]["A1"].value == "='Revision_A01'!$B$2"
         assert book["Revision_A04"]["A2"].value == "No changes detected"
-        assert book["Revision_A04"].auto_filter.ref == "A1:M1"
+        assert book["Revision_A04"].auto_filter.ref == "A1:O1"
     assert _xml(entry.path, "Revision_A01").count(b"9.1234567890123456789") == 2
     with closing(load_workbook(result.report_path)) as report:
         assert tuple(report.active.values) == (SUMMARY,)
-        assert report.active.auto_filter.ref == "A1:H1"
+        assert report.active.auto_filter.ref == "A1:J1"
     # Také nově vytvořený sešit musí být použitelný jako následná historická revize.
     assert not export_bom_revision(oracle, [entry.path], database.path, tmp_path / "again").issues
 
@@ -321,6 +326,11 @@ def test_revision_uses_one_read_only_snapshot_and_ignores_quantity_outside_split
     hsbt = bom_row(2, " --HSBT456401R0001")
     rows = (root, opaque, excluded, nob, tuple(documentation), hsbt, bom_row(3, "HSBT-CHILD"))
     first = make_workbook(tmp_path, "first", "A00", rows, retained=(root, opaque, nob))
+    with closing(load_workbook(first)) as historical:
+        for row in historical["Sourcing"].iter_rows(min_row=2):
+            if row[0].value in {"OPAQUE", "NOBLE"}:
+                row[5].value = {"OPAQUE": "Assemble Secheron", "NOBLE": "Noble parts"}[row[0].value]
+        historical.save(first)
     second = make_workbook(tmp_path, "second", "A01", (other,))
     new = (
         root, opaque, bom_row(3, "HIDDEN", revision="new", extended="10"), nob, tuple(documentation), hsbt,
@@ -328,7 +338,7 @@ def test_revision_uses_one_read_only_snapshot_and_ignores_quantity_outside_split
     )
     db = _database(tmp_path, (root, other))
     for item, sourcing in (("OPAQUE", "Assemble Secheron"), ("HIDDEN", "Buy America"), ("NOBLE", "Noble parts")):
-        db.insert(ItemData(item, sourcing=sourcing, material_type="Synthetic"), actor="test", source="fixture")
+        db.insert(ItemData(item, sourcing=sourcing, material_type="Synthetic material"), actor="test", source="fixture")
     read = ItemDatabase.read_sourcing_records
     calls = []
 
@@ -341,7 +351,7 @@ def test_revision_uses_one_read_only_snapshot_and_ignores_quantity_outside_split
     assert result.issues == ()
     assert calls == [db.path]
     hidden, = result.workbooks[0].events
-    assert hidden.item == "HIDDEN" and hidden.report_action == "Revision change"
+    assert hidden.item == "HIDDEN" and hidden.action == "Revision change"
     assert (hidden.old_quantity, hidden.new_quantity) == (None, None)
     assert not result.workbooks[1].events
 
@@ -400,7 +410,7 @@ def test_successive_downloaded_revisions_keep_full_history_and_update_cost(tmp_p
 
     current = (original, independent)
     previous_snapshot = {}
-    for step, (quantity, price, changes) in enumerate((("3", "2.5", 1), ("3", "7.125", 0), ("4", "0", 1)), 1):
+    for step, (quantity, price, changes) in enumerate((("3", "2.5", 2), ("3", "7.125", 1), ("4", "0", 2)), 1):
         staged_inputs = []
         for book in current:
             downloaded = tmp_path / f"{book.stem} ({step}).xlsx"
@@ -418,8 +428,8 @@ def test_successive_downloaded_revisions_keep_full_history_and_update_cost(tmp_p
             assert book.sheetnames == [*BASE, *(f"Revision_A{i:02d}" for i in range(step + 1))]
             assert book["Sourcing"]["G3"].value == float(price)
             assert book["Sourcing"]["H3"].value == '=IF(G3="","",G3*D3)'
-            if not changes:
-                assert book["Revision_A02"]["A2"].value == "No changes detected"
+            if step == 2:
+                assert book["Revision_A02"]["C2"].value == "Unit Cost change"
         snapshots = {}
         for workbook in result.workbooks:
             with closing(load_workbook(workbook.path)) as book:

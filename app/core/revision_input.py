@@ -49,6 +49,11 @@ class RevisionIssue:
     user_reason: str | None = None
     source_rows: tuple[int, ...] = ()
     revisions: tuple[str | None, ...] = ()
+    parameter: str | None = None
+    old_values: tuple[str | Decimal | None, ...] = ()
+    new_values: tuple[str | Decimal | None, ...] = ()
+    historical_rows: tuple[int, ...] = ()
+    current_rows: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,7 @@ class HistoricalOccurrence:
     bom_row: int
     split_row: int
     ancestors: tuple[str, ...]
+    sourcing_available: bool
 
 
 @dataclass(frozen=True)
@@ -440,7 +446,8 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         values = old.row.values
         description, item_type = _text(values[2]), _text(values[4])
         oracle_revision = _text(values[columns.revision]) or None
-        metadata = sourcing.get((old.item_key, description, item_type), _Sourcing(None, None, None))
+        historical_metadata = sourcing.get((old.item_key, description, item_type))
+        metadata = historical_metadata or _Sourcing(None, None, None)
         unit_cost = metadata.unit_cost
         if unit_cost is None and columns.unit_cost is not None:
             unit_cost = _number(values[columns.unit_cost], "Unit Cost", "BOMs", old.row.number, old.item_key, column=columns.unit_cost + 1, optional=True)
@@ -448,7 +455,7 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
             assembly, old.row.item_text, old.item_key, description, oracle_revision, item_type,
             _text(values[columns.item_seq]) or None, old.quantity, old.extended_quantity,
             metadata.sourcing, metadata.material_type,
-            unit_cost, old.row.number, kept.row.number, parents[old.row.number],
+            unit_cost, old.row.number, kept.row.number, parents[old.row.number], historical_metadata is not None,
         ))
     return PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
                             full_bom, columns.revision)
