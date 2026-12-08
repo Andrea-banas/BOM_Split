@@ -96,7 +96,7 @@ def test_revision_upload_repair_export_download_with_three_workbooks_six_roots_a
     assert result.status_code == 303 and result.location.endswith("/results")
     assert _post(editor, validation, token).location == result.location
     page = editor.get(result.location)
-    assert "3 updated workbooks" in page.text and "9 changes" in page.text
+    assert "3 updated workbooks" in page.text and "10 changes" in page.text
     assert "The Revision cell is blank" in page.text
     zip_address = f"{result.location}/zip"
     assert reader.get(zip_address).status_code == 404 and denied.get(zip_address).status_code == 403
@@ -117,7 +117,7 @@ def test_revision_upload_repair_export_download_with_three_workbooks_six_roots_a
         report_response = editor.get(f"{result.location}/report", buffered=True)
         assert report_response.data == archive.read("Revision_Report.xlsx")
         with closing(load_workbook(io.BytesIO(report_response.data))) as workbook:
-            assert workbook.active.max_row == 10
+            assert workbook.active.max_row == 11
             [row] = [row for row in workbook.active.iter_rows(min_row=2) if row[3].value == "DEMO-CLEAR"]
             assert row[2].value == "Revision change" and row[5].value is None and row[5].font.bold
             assert row[5].font.color.rgb == "FFFF0000"
@@ -278,7 +278,7 @@ def test_zero_changes_and_different_owners_can_publish_concurrently(tmp_path, mo
     assert "0 changes" in a.get(first.location).text
     report = a.get(f"{first.location}/report", buffered=True)
     with closing(load_workbook(io.BytesIO(report.data))) as workbook:
-        assert workbook.active.max_row == 1 and workbook.active.auto_filter.ref == "A1:H1"
+        assert workbook.active.max_row == 1 and workbook.active.auto_filter.ref == "A1:J1"
 
 def test_read_only_storage_and_zip_failure_leave_no_new_outputs(revision_fixture, monkeypatch):
     portal, fixture = revision_fixture

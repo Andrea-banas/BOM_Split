@@ -9,11 +9,14 @@ from .bom_export import ExcelPrecisionWarning, _append_row, _finish_sheet
 from .excel_numeric_xml import ExcelNumericValues
 from .revision_comparison import RevisionEvent
 
-_SUMMARY_HEADERS = ("Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty")
+_SUMMARY_HEADERS = (
+    "Assembly", "Sourcing", "Action", "Item", "Description", "Revision", "Old Qty", "New Qty",
+    "Old value", "New value",
+)
 _DETAIL_HEADERS = (
     *_SUMMARY_HEADERS[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *_SUMMARY_HEADERS[6:],
 )
-_ACTION_COLORS = {"Add": "FF008000", "Disable": "FFC00000", "Change": "FFC65911"}
+_ACTION_COLORS = {"Add": "FF008000", "Disable": "FFC00000", "Quantity change": "FFC65911"}
 _T = TypeVar("_T")
 
 
@@ -29,7 +32,7 @@ def write_revision_report(
         full = event.full_bom_change
         raw = (full.new or full.old) if full else None
         values = (
-            event.assembly, _common(entry.sourcing for entry in occurrences), event.report_action, event.item,
+            event.assembly, _common(entry.sourcing for entry in occurrences), event.action, event.item,
             _common(entry.description for entry in occurrences) if metadata else raw.description if raw else None,
             event.oracle_revision,
         )
@@ -40,8 +43,9 @@ def write_revision_report(
                 _common(entry.quantity for entry in occurrences), metadata.total if metadata else None,
                 _common(entry.unit_cost for entry in occurrences),
             )
-        _append_row(sheet, row, (*values, event.old_quantity, event.new_quantity), warnings, numeric)
-        if event.action:
+        _append_row(sheet, row, (*values, event.old_quantity, event.new_quantity, event.old_value, event.new_value),
+                    warnings, numeric)
+        if event.action in _ACTION_COLORS:
             font = copy(sheet.cell(row, 3).font)
             font.color = _ACTION_COLORS[event.action]
             sheet.cell(row, 3).font = font

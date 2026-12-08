@@ -26,7 +26,7 @@ def catalog(tmp_path, *items):
     db.initialize()
     for item in items:
         db.insert(ItemData(item, sourcing="Assemble Secheron" if item == "ASSEMBLE" else "Buy America",
-                           material_type="Synthetic"))
+                           material_type="Synthetic material"))
     return db
 
 
@@ -62,24 +62,26 @@ def test_full_bom_and_split_events_merge_without_losing_revision_or_presence(tmp
     assert not output.issues, output.issues
     book, = output.workbooks
     assert book.path.name.endswith("_FULL_rev.A01.xlsx")
-    by_key = {(event.assembly, event.item): event for event in book.events}
-    assert len(by_key) == len(book.events) == 11
+    by_key = {(event.assembly, event.item, event.action): event for event in book.events}
+    assert len(by_key) == len(book.events) == 14
     assert tuple(dict.fromkeys(event.assembly for event in book.events)) == ("00001", "00002")
-    assert {item: event.report_action for (assembly, item), event in by_key.items() if assembly == "00001"} == {
-        "KEEP": "Change / Revision change", "SHIFT": "Disable / Revision change",
-        "DOC-ZERO": "Document revision change", "DOC-REMOVED": "Document disable", "DOC-ADDED": "Document add",
-        "DOC-POSITIVE": "Change / Document revision change", "00007": "Revision change",
-        "HIDDEN": "Revision change", "HSBT-CHILD": "Revision change",
+    assert {(item, action) for assembly, item, action in by_key if assembly == "00001"} == {
+        ("KEEP", "Quantity change"), ("KEEP", "Revision change"), ("SHIFT", "Disable"),
+        ("SHIFT", "Revision change"), ("DOC-ZERO", "Document revision change"), ("DOC-REMOVED", "Document disable"),
+        ("DOC-ADDED", "Document add"), ("DOC-POSITIVE", "Quantity change"), ("DOC-POSITIVE", "Document revision change"),
+        ("00007", "Revision change"), ("HIDDEN", "Revision change"), ("HSBT-CHILD", "Revision change"),
     }
-    assert by_key["00002", "00002"].oracle_revision == "D"
-    assert by_key["00002", "00007"].oracle_revision == "S"
-    assert by_key["00001", "SHIFT"].action == "Disable" and by_key["00001", "SHIFT"].oracle_revision == "D"
+    assert by_key["00002", "00002", "Revision change"].oracle_revision == "D"
+    assert by_key["00002", "00007", "Revision change"].oracle_revision == "S"
+    assert by_key["00001", "SHIFT", "Disable"].new_quantity == 0
+    assert by_key["00001", "SHIFT", "Revision change"].oracle_revision == "D"
     with closing(load_workbook(book.path)) as detail, closing(load_workbook(output.report_path)) as report:
         details = list(detail["Revision_A01"].values)[1:]
         summary = list(report.active.values)[1:]
-        assert [(*row[:6], *row[-2:]) for row in details] == summary
+        assert [(*row[:6], *row[-4:]) for row in details] == summary
         excluded, = [row for row in details if row[3] == "DOC-ZERO"]
-        assert excluded[1] is None and excluded[5] is None and excluded[7:] == (None,) * 6
+        assert excluded[1] is None and excluded[5] is None and excluded[7:13] == (None,) * 6
+        assert excluded[-2:] == ("C", None)
         assert any(cell.data_type == "f" for row in detail["Sourcing"] for cell in row)
 
     next_output = export_bom_revision(source, [book.path], db.path, tmp_path / "repeated")
@@ -119,7 +121,7 @@ def test_full_bom_document_events_keep_workbook_identity_in_multi_workbook_batch
     result = export_bom_revision(make_tsv(tmp_path, new), previous, catalog(tmp_path, "ROOT").path, tmp_path / "batch")
     assert not result.issues
     assert [entry.events[0].workbook for entry in result.workbooks] == [path.name for path in previous]
-    assert all(len(entry.events) == 1 and entry.events[0].report_action == "Document revision change"
+    assert all(len(entry.events) == 1 and entry.events[0].action == "Document revision change"
                for entry in result.workbooks)
     with closing(load_workbook(result.report_path)) as report:
         assert report.active.max_row == 3

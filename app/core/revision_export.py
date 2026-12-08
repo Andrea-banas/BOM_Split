@@ -227,9 +227,13 @@ def _render_batch(
             original = work / "BOM_Sourcing_Split_current.xlsx"
             warnings = _save_workbook(original, group.group, group.split, group.aggregation)
             cost = export_cost_workbook(original, oracle.path)
+            split = compare_split(previous, group, cost.unit_costs, oracle.original.name)
+            if split.issues:
+                issues.extend(split.issues)
+                continue
             events = merge_revision_events(
                 previous, batch.current_full_bom,
-                compare_split(previous, group, cost.unit_costs), compare_full_bom(previous, batch.current_full_bom),
+                split, compare_full_bom(previous, batch.current_full_bom),
             )
             numeric = ExcelNumericValues()
             numeric.preserve_from(cost.path)

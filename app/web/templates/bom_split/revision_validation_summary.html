@@ -34,7 +34,16 @@
           </td>
           <td class="bom-split__sourcing-item">{{ issue.assembly or "—" }}</td>
           <td class="bom-split__sourcing-item">{{ issue.item or "—" }}</td>
-          <td>{{ (issue.found|string|truncate(240, true) or "(blank)") if issue.found is not none else "—" }}</td>
+          <td>
+            {% if issue.parameter %}
+              {% for label, values, rows in (("Historical BOMs", issue.old_values, issue.historical_rows), ("Current Oracle TSV", issue.new_values, issue.current_rows)) %}
+                <div>{{ label }}: {% for value in values[:4] %}{{ (value|string|truncate(48, true)) if value is not none and value != "" else "(blank)" }}{% if not loop.last %}, {% endif %}{% endfor %}{% if values|length > 4 %} …{% endif %}</div>
+                <small>Rows {{ rows[:8]|join(", ") }}{% if rows|length > 8 %} …{% endif %}</small>
+              {% endfor %}
+            {% else %}
+              {{ (issue.found|string|truncate(240, true) or "(blank)") if issue.found is not none else "—" }}
+            {% endif %}
+          </td>
           <td>{{ issue.expected|string|truncate(240, true) if issue.expected is not none else "—" }}</td>
           <td>{{ issue.user_reason or revision_messages.get(issue.code, "The revision input could not be processed.") }}
             <small>{{ issue.remedy or revision_remedies.get(issue.code, "Check the indicated source and retry. Contact the portal administrator if the problem persists.") }}</small>

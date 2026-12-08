@@ -9,10 +9,19 @@ from .bom_aggregation import quantity_context
 from .bom_export import PreparedBomGroup
 from .bom_filtering import _DOCUMENTATION_TYPE
 from .item_normalization import normalize_item
-from .revision_input import FullBomIndex, FullBomOccurrence, PreviousWorkbook, _bom_columns
+from .revision_input import FullBomIndex, FullBomOccurrence, PreviousWorkbook, RevisionIssue, _bom_columns
 
 _ZERO = Decimal(0)
 FullBomAction = Literal["Revision change", "Document revision change", "Document add", "Document disable"]
+SplitAction = Literal[
+    "Add", "Disable", "Quantity change", "Description change", "Type change", "Sourcing change",
+    "Material type change", "Unit Cost change",
+]
+EventValue = str | Decimal | None
+_PARAMETERS: tuple[tuple[str, SplitAction], ...] = (
+    ("description", "Description change"), ("type", "Type change"), ("sourcing", "Sourcing change"),
+    ("material_type", "Material type change"), ("unit_cost", "Unit Cost change"),
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +40,7 @@ class RevisionOccurrence:
     material_type: str | None
     unit_cost: Decimal | None
     source_row: int
+    sourcing_available: bool = True
 
 
 @dataclass(frozen=True)
@@ -45,7 +55,6 @@ class RevisionItemSnapshot:
 
 @dataclass(frozen=True)
 class FullBomChange:
-    action: FullBomAction
     old: FullBomOccurrence | None
     new: FullBomOccurrence | None
 
@@ -57,7 +66,10 @@ class RevisionEvent:
     item: str
     old: RevisionItemSnapshot | None
     new: RevisionItemSnapshot | None
-    action: Literal["Add", "Disable", "Change"] | None
+    action: SplitAction | FullBomAction
+    scope: Literal["Full BOM", "BOM Split"]
+    old_value: EventValue
+    new_value: EventValue
     full_bom_change: FullBomChange | None = None
 
     @property
@@ -66,9 +78,7 @@ class RevisionEvent:
 
     @property
     def oracle_revision_changed(self) -> bool:
-        return self.full_bom_change is not None and self.full_bom_change.action in {
-            "Revision change", "Document revision change",
-        }
+        return self.action in {"Revision change", "Document revision change"}
 
     @property
     def oracle_revision(self) -> str | None:
@@ -81,22 +91,22 @@ class RevisionEvent:
 
     @property
     def old_quantity(self) -> Decimal | None:
-        return self.old.total if self.old else _ZERO if self.action else None
+        if self.old is not None:
+            return self.old.total
+        return _ZERO if self.action == "Add" or (self.action == "Document add" and self.new) else None
 
     @property
     def new_quantity(self) -> Decimal | None:
-        return self.new.total if self.new else _ZERO if self.action else None
+        if self.new is not None:
+            return self.new.total
+        return _ZERO if self.action == "Disable" or (self.action == "Document disable" and self.old) else None
 
-    @property
-    def report_action(self) -> str | None:
-        change = self.full_bom_change
-        if change is None:
-            return self.action
-        if self.action is None or (self.action, change.action) in {
-            ("Add", "Document add"), ("Disable", "Document disable"),
-        }:
-            return change.action
-        return f"{self.action} / {change.action}"
+
+@dataclass(frozen=True)
+class SplitComparison:
+    events: tuple[RevisionEvent, ...]
+    snapshots: dict[tuple[str, str], tuple[RevisionItemSnapshot | None, RevisionItemSnapshot | None]]
+    issues: tuple[RevisionIssue, ...]
 
 
 def _snapshot(rows: list[RevisionOccurrence]) -> RevisionItemSnapshot:
@@ -106,14 +116,15 @@ def _snapshot(rows: list[RevisionOccurrence]) -> RevisionItemSnapshot:
 
 
 def compare_split(
-    previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None],
-) -> tuple[RevisionEvent, ...]:
+    previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None], source: str,
+) -> SplitComparison:
     """Srovná každý kořen samostatně podle původních fyzických řádků."""
     old_rows: dict[str, dict[str, list[RevisionOccurrence]]] = defaultdict(lambda: defaultdict(list))
     for row in previous.occurrences:
         old_rows[row.assembly][row.item_key].append(RevisionOccurrence(
             row.assembly, row.item, row.item_key, row.ancestors, row.description, row.oracle_revision, row.type, row.item_seq,
             row.quantity, row.extended_quantity, row.sourcing, row.material_type, row.unit_cost, row.bom_row,
+            row.sourcing_available,
         ))
 
     bom = prepared.group.bom
@@ -141,22 +152,56 @@ def compare_split(
         ancestors.append((row.level, key))
         kept = next(selected, None)
     events = []
+    snapshots = {}
+    issues = []
     for assembly in previous.roots:
         before, after = old_rows[assembly], current_rows[assembly]
         for item in dict.fromkeys((*after, *before)):
             old = _snapshot(before[item]) if item in before else None
             new = _snapshot(after[item]) if item in after else None
-            revision_changed = old is not None and new is not None and old.oracle_revision != new.oracle_revision
-            action: Literal["Add", "Disable", "Change"] | None = None
+            snapshots[assembly, item] = old, new
+            identity = (previous.path.name, assembly, item, old, new)
             if old is None:
-                action = "Add"
+                events.append(RevisionEvent(*identity, "Add", "BOM Split", "Absent", "Present"))
             elif new is None:
-                action = "Disable"
-            elif old.total != new.total:
-                action = "Change"
-            if action is not None or revision_changed:
-                events.append(RevisionEvent(previous.path.name, assembly, item, old, new, action))
-    return tuple(events)
+                events.append(RevisionEvent(*identity, "Disable", "BOM Split", "Present", "Absent"))
+            else:
+                if old.total != new.total:
+                    events.append(RevisionEvent(*identity, "Quantity change", "BOM Split", old.total, new.total))
+                for field, action in _PARAMETERS:
+                    if field in {"sourcing", "material_type"} and not all(
+                        row.sourcing_available for row in old.occurrences
+                    ):
+                        continue
+                    old_values = tuple(dict.fromkeys(getattr(row, field) for row in old.occurrences))
+                    new_values = tuple(dict.fromkeys(getattr(row, field) for row in new.occurrences))
+                    if field == "unit_cost" and (None in old_values or None in new_values):
+                        continue
+                    if set(old_values) == set(new_values):
+                        continue
+                    if len(old_values) == len(new_values) == 1:
+                        events.append(RevisionEvent(*identity, action, "BOM Split", old_values[0], new_values[0]))
+                    else:
+                        parameter = action.removesuffix(" change")
+                        old_lines = tuple(row.source_row for row in old.occurrences)
+                        new_lines = tuple(row.source_row for row in new.occurrences)
+                        issues.append(RevisionIssue(
+                            "ambiguous_parameter", f"Assembly {assembly}, Item {item}: nelze jednoznačně porovnat {parameter}.",
+                            previous.path.name, row=new_lines[0], assembly=assembly, item=item, source=source,
+                            found=f"Historical: {_describe(old_values, old_lines)}; current: {_describe(new_values, new_lines)}",
+                            expected=f"One comparable {parameter} value per side, or identical sets of values.",
+                            remedy=f"Review {parameter} for these occurrences and regenerate the applicable input.",
+                            user_reason=f"The {parameter} values differ and cannot be paired unambiguously.",
+                            parameter=parameter, old_values=old_values, new_values=new_values,
+                            historical_rows=old_lines, current_rows=new_lines,
+                        ))
+    return SplitComparison(tuple(events), snapshots, tuple(issues))
+
+
+def _describe(values: tuple[EventValue, ...], rows: tuple[int, ...]) -> str:
+    labels = ", ".join(str(value)[:48] if value not in (None, "") else "(blank)" for value in values[:4])
+    lines = ", ".join(map(str, rows[:8]))
+    return f"{labels}{' …' if len(values) > 4 else ''} (rows {lines}{' …' if len(rows) > 8 else ''})"
 
 
 def compare_full_bom(
@@ -172,29 +217,42 @@ def compare_full_bom(
             changes = []
             if old_rows and new_rows and old_rows[0].oracle_revision != new_rows[0].oracle_revision:
                 if old_doc is not None and new_doc is not None:
-                    changes.append(FullBomChange("Document revision change", old_doc, new_doc))
+                    changes.append(("Document revision change", old_doc, new_doc))
                 else:
-                    changes.append(FullBomChange("Revision change", old_rows[0], new_rows[0]))
+                    changes.append(("Revision change", old_rows[0], new_rows[0]))
             if old_doc is None and new_doc is not None:
-                changes.append(FullBomChange("Document add", None, new_doc))
+                changes.append(("Document add", None, new_doc))
             elif old_doc is not None and new_doc is None:
-                changes.append(FullBomChange("Document disable", old_doc, None))
-            for change in changes:
-                events.append(RevisionEvent(previous.path.name, assembly, item, None, None, None, change))
+                changes.append(("Document disable", old_doc, None))
+            for action, old, new in changes:
+                values = {
+                    "Document add": ("Absent", "Present"),
+                    "Document disable": ("Present", "Absent"),
+                }.get(action)
+                if values is None:
+                    assert old is not None and new is not None
+                    values = old.oracle_revision, new.oracle_revision
+                events.append(RevisionEvent(previous.path.name, assembly, item, None, None, action,
+                                            "Full BOM", *values, FullBomChange(old, new)))
     return tuple(events)
 
 
 def merge_revision_events(
     previous: PreviousWorkbook, current: FullBomIndex,
-    split: tuple[RevisionEvent, ...], full: tuple[RevisionEvent, ...],
+    split: SplitComparison, full: tuple[RevisionEvent, ...],
 ) -> tuple[RevisionEvent, ...]:
-    by_item = {(event.assembly, event.item): [event] for event in split}
+    by_item: dict[tuple[str, str], list[RevisionEvent]] = defaultdict(list)
+    for event in split.events:
+        by_item[event.assembly, event.item].append(event)
     for event in full:
-        events = by_item.setdefault((event.assembly, event.item), [])
-        if events and events[0].full_bom_change is None:
-            events[0] = replace(events[0], full_bom_change=event.full_bom_change)
-        else:
-            events.append(event)
+        key = event.assembly, event.item
+        old, new = split.snapshots.get(key, (None, None))
+        events = by_item[key]
+        if event.action == "Document add" and event.item not in previous.full_bom[event.assembly]:
+            events[:] = [entry for entry in events if entry.action != "Add"]
+        elif event.action == "Document disable" and event.item not in current[event.assembly]:
+            events[:] = [entry for entry in events if entry.action != "Disable"]
+        events.append(replace(event, old=old, new=new))
     return tuple(
         event
         for root in previous.roots

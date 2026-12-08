@@ -48,28 +48,28 @@ def build_revision_fixture(folder: Path) -> RevisionFixture:
     database.initialize()
     for item in dict.fromkeys(normalize_item(row[1]) for row in new):
         if item != MISSING:
-            database.insert(ItemData(item, sourcing="Buy America", material_type="Synthetic metal"), actor="fixture")
+            database.insert(ItemData(item, sourcing="Buy America", material_type="Synthetic material"), actor="fixture")
     (folder / "EXPECTED.txt").write_text(
         """BOM Revision | synthetic browser acceptance fixture
 
 Open http://127.0.0.1:5000/bom-split/revision/upload
 Upload synthetic-oracle.tsv and the three BOM_Sourcing_Split_Demo_*.xlsx files.
 
-Demo_1: assemblies 001001 and 001002, A00 -> A01, 4 changes.
+Demo_1: assemblies 001001 and 001002, A00 -> A01, 5 changes.
 Demo_2: assemblies 001003 and 001004, C03 -> C04, 2 changes.
 Demo_3: assemblies 001005 and 001006, A08 -> A09, 3 changes.
 
 Fix DEMO-ADD with Sourcing = Buy America and Material type = Synthetic metal.
-Generate revision. Expect three updated workbooks and a combined report with 9 rows.
+Generate revision. Expect three updated workbooks and a combined report with 10 rows.
 The ZIP contains all four Excel files. The first historical workbook has no COST.
 
-001001 DEMO-CHANGE Change / Revision change 2 -> 3, new Oracle Revision B, current Unit Cost 1.35.
+001001 DEMO-CHANGE Quantity change 2 -> 3 and a separate Revision change to B, current Unit Cost 1.35.
 001001 DEMO-ADD Add 0 -> 0.5, Unit Cost 0.
 001001 DEMO-CLEAR Oracle Revision C -> blank, Action Revision change, 2 -> 2.
 001001 DEMO-DISABLE Disable 2 -> 0.
 001003 DEMO-RELEASE Oracle Revision blank -> C, Action Revision change, 2 -> 2.
 001004 DEMO-TRANSFER Disable 2 -> 0, historic Unit Cost 0.
-001005 DEMO-ADJUST Change 5 -> 4.
+001005 DEMO-ADJUST Quantity change 5 -> 4.
 001005 DEMO-TRANSFER Add 0 -> 2, Unit Cost blank.
 001006 DEMO-ZERO Add 0 -> 0, Unit Cost 0.
 """,
