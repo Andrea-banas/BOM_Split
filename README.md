@@ -16,7 +16,9 @@ Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
 
 ## Spuštění ve Windows
 
-Po jednorázové přípravě `.venv` otevřete dvojklikem [Start_BOM_Split.cmd](Start_BOM_Split.cmd). Launcher ověří závislosti a existující SQLite v2 a otevře `http://127.0.0.1:5000/bom-split/`. Opakované spuštění použije běžící instanci se stejným projektem, databází, uploady a nastavením editace.
+Po jednorázové přípravě `.venv` otevřete dvojklikem [Start_BOM_Split.cmd](Start_BOM_Split.cmd). Launcher ověří závislosti a existující SQLite v2 a otevře `http://127.0.0.1:5000/bom-split/`. Opakované spuštění použije běžící instanci se stejným projektem, verzí souborů aplikace, databází, uploady a nastavením editace. Kontrola zahrnuje i změny souborů bez commitu.
+
+Pro ukončení otevřete [Stop_BOM_Split.cmd](Stop_BOM_Split.cmd). Ověřená instance dokončí již přijaté požadavky včetně exportů a stahování. Jakmile Stop dokončí ukončení, můžete znovu použít **Start**. Pokud Start rozpozná starší kód, uložte rozepsané formuláře a použijte **Stop → Start**. Dřívější launcher bez podpory Stop ukončete po dokončení práce jeho původním ovládáním.
 
 Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`. Soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Editace sourcingu je ve výchozím stavu vypnutá. Pro povolení uložíte vedle launcheru místní soubor `bom-split.local.toml`:
 

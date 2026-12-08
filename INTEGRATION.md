@@ -29,7 +29,9 @@ Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
 
 ### Windows launcher
 
-`Start_BOM_Split.cmd` spouští připravenou `.venv` z adresáře projektu. Používá lokální továrnu `app.web.dev:create_app` na `127.0.0.1:5000` bez debuggeru a automatického reloadu. Připravenost ověřuje místním požadavkem s autentizovanou odpovědí. Stejnou instanci rozpozná podle projektu, cest a režimu editace. Po záměně konfigurace ukončete jen vlastní dřívější instanci před novým spuštěním.
+`Start_BOM_Split.cmd` spouští připravenou `.venv` z adresáře projektu. Používá lokální továrnu `app.web.dev:create_app` na `127.0.0.1:5000` bez debuggeru a automatického reloadu. Připravenost ověřuje místním požadavkem s autentizovanou odpovědí. Stejnou instanci rozpozná podle projektu, cest, režimu editace a otisku obsahu Python souborů, šablon, statických souborů a pomocného skriptu launcheru při startu. Upravené, přidané nebo odstraněné soubory se projeví i bez Gitu. Nový server načítá Python zdroj bez použití dříve zkompilované cache.
+
+`Stop_BOM_Split.cmd` ověří projekt a konkrétní relaci běžícího serveru podepsanou výzvou přes loopback. Ukončení si vyžádá přímo od této instance. Identifikace a ukončení nepoužívají PID. Ověřený server odmítne nové pracovní požadavky a dokončí přijaté požadavky včetně streamů. Při delším čekání nástroj po 60 sekundách zobrazí stav a server pokračuje v dokončování. Po úpravě kódu či konfigurace použijte **Stop → Start**. Starší launcher bez tohoto ovládacího rozhraní vyžaduje ukončení prostřednictvím jeho původního ovládání.
 
 Pokud chcete použít samostatnou testovací SQLite, uložte vedle launcheru lokální, Gitem ignorovaný soubor `bom-split.local.toml`. Použijte běžné absolutní cesty mimo projekt:
 
