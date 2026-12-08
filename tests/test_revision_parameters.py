@@ -1,4 +1,5 @@
 from contextlib import closing
+from copy import copy
 from decimal import Decimal
 
 import pytest
@@ -106,6 +107,24 @@ def test_all_actions_have_separate_rows_and_history_is_reusable(tmp_path):
         assert detail_rows == list(repeated["Revision_A01"].values)
         revisions = [row for row in detail_rows[1:] if row[2] == "Document revision change"]
         assert len(revisions) == 1 and revisions[0][-2:] == ("C", None)
+        assert repeated["Revision_A02"].auto_filter.ref == "A1:O1"
+        for sheet, filter_range in ((detail["Revision_A01"], "A1:O13"), (report.active, "A1:J13")):
+            assert sheet.auto_filter.ref == filter_range and sheet.freeze_panes == "A2"
+            assert sheet.column_dimensions["F"].width >= 17
+            rows = {row[2].value: row for row in list(sheet.rows)[1:]}
+            assert set(rows) == ALL_ACTIONS
+            assert list(rows)[-1] == "Unit Cost change"
+            for action, color in (("Add", "FF008000"), ("Document add", "FF008000"),
+                                  ("Disable", "FFC00000"), ("Document disable", "FFC00000"),
+                                  ("Quantity change", "FFC65911")):
+                row = rows[action]
+                assert row[2].font.color.rgb == color and row[2].fill == copy(row[0].fill)
+            for action in ("Revision change", "Document revision change"):
+                row = rows[action]
+                assert row[5].font.color.rgb == "FFFF0000" and row[5].font.bold
+            assert tuple(cell.value for cell in rows["Revision change"][-2:]) == ("C", "D")
+            assert tuple(cell.value for cell in rows["Unit Cost change"][-2:]) == (0, 1.25)
+            assert all(cell.data_type == "n" for cell in rows["Unit Cost change"][-2:])
 
 
 def test_legacy_missing_sourcing_and_cost_are_distinct_from_known_blank_and_zero(tmp_path):

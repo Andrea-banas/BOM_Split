@@ -97,7 +97,7 @@ def test_revision_upload_repair_export_download_with_three_workbooks_six_roots_a
     assert _post(editor, validation, token).location == result.location
     page = editor.get(result.location)
     assert "3 updated workbooks" in page.text and "10 changes" in page.text
-    assert "The Revision cell is blank" in page.text
+    assert "The New Revision cell is blank" in page.text
     zip_address = f"{result.location}/zip"
     assert reader.get(zip_address).status_code == 404 and denied.get(zip_address).status_code == 403
     assert editor.get(f"{result.location}/workbook/0").status_code == 404
