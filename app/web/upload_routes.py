@@ -282,6 +282,7 @@ def register_upload_routes(
     def assembly_groups(upload_id: UUID) -> Response | tuple[str, int]:
         if request.method == "POST":
             check_csrf()
+        show_groups = request.args.get("mode") == "groups"
         token = get_csrf_token()
         error = None
         status = 200
@@ -314,8 +315,9 @@ def register_upload_routes(
                             if not (draft.confirmed and updated.confirmed
                                     and updated.to_assembly_groups() == draft.to_assembly_groups()):
                                 updated.write(directory)
-                            next_step = ".sourcing_validation" if updated.confirmed else ".assembly_groups"
-                            return redirect(url_for(next_step, upload_id=upload_id), code=303)
+                            if updated.confirmed:
+                                return redirect(url_for(".sourcing_validation", upload_id=upload_id), code=303)
+                            return redirect(url_for(".assembly_groups", upload_id=upload_id, mode="groups"), code=303)
         except UploadBusy as failure:
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
@@ -330,7 +332,7 @@ def register_upload_routes(
             "bom_split/groups.html",
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
-            draft=draft, previews=previews, memberships=memberships,
+            draft=draft, previews=previews, memberships=memberships, show_groups=show_groups,
             output_count=sum(name is not None for name in previews), error=error,
         ), status
 

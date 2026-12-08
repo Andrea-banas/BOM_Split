@@ -68,7 +68,7 @@ def upload(client, content: bytes, filename="synthetic.tsv", actor="user-a", tok
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-be"])
-def test_upload_opens_groups_directly_and_keeps_source_bytes(portal, tmp_path, encoding):
+def test_upload_opens_split_options_and_keeps_source_bytes(portal, tmp_path, encoding):
     client = portal.test_client()
     content = oracle_tsv(encoding)
     form = client.get(URL, headers={"Synthetic-Actor": "user-a"})
@@ -87,8 +87,10 @@ def test_upload_opens_groups_directly_and_keeps_source_bytes(portal, tmp_path, e
     assert receipt.status_code == 200
     assert receipt.headers["Cache-Control"] == "no-store"
     assert "Syntetický kusovník.TSV · 3 BOM rows · 2 root assemblies" in receipt.text
-    assert re.findall(r'data-assembly-item="([^"]+)"', receipt.text) == ["0007", "0004"]
-    assert "COMPONENT" not in receipt.text
+    assert 'data-assembly-item=' not in receipt.text
+    groups = client.get(response.location + "?mode=groups", headers={"Synthetic-Actor": "user-a"})
+    assert re.findall(r'data-assembly-item="([^"]+)"', groups.text) == ["0007", "0004"]
+    assert "COMPONENT" not in groups.text
     assert "Upload summary" not in receipt.text and "Change file" in receipt.text
     stored, = tmp_path.glob("*/*/oracle.tsv")
     assert stored.parent.name == str(upload_id)
@@ -122,7 +124,7 @@ def test_ambiguous_normalized_roots_are_marked_when_a_unique_root_exists(portal,
     client = portal.test_client()
     result = upload(client, content)
     assert result.status_code == 303
-    receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"}).text
+    receipt = client.get(result.location + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     assert "Ambiguous root Items occur more than once" in receipt
     assert "3 root assemblies" in receipt
     assert receipt.count('<span class="bom-split__status">Ambiguous</span>') == 2
@@ -143,7 +145,7 @@ def test_matching_non_root_does_not_make_root_ambiguous(portal):
     client = portal.test_client()
     result = upload(client, oracle_tsv(items=(" - 0007", " ---0007", "0004")))
     assert result.status_code == 303
-    receipt = client.get(result.location, headers={"Synthetic-Actor": "user-a"})
+    receipt = client.get(result.location + "?mode=groups", headers={"Synthetic-Actor": "user-a"})
     assert re.findall(r'data-assembly-item="([^"]+)"', receipt.text) == ["0007", "0004"]
     assert "Ambiguous root Items" not in receipt.text
 
@@ -313,7 +315,12 @@ def test_assembly_groups_start_with_three_and_confirm_only_nonempty_groups(porta
     client = portal.test_client()
     receipt, groups = new_group_page(client)
     owner = {"Synthetic-Actor": "user-a"}
-    page = client.get(groups, headers=owner)
+    options = client.get(groups, headers=owner)
+    assert 'aria-current="step">Split Options' in options.text
+    assert 'data-assembly-board' not in options.text and 'Continue to validation' not in options.text
+    editor_url = groups + "?mode=groups"
+    assert f'href="{editor_url}">Split by groups</a>' in options.text
+    page = client.get(editor_url, headers=owner)
     assert page.status_code == 200 and page.cache_control.no_store
     assert 'aria-current="step">Groups' in page.text
     assert "Search Item or Description" in page.text and "Synthetic description 1" in page.text
@@ -324,14 +331,16 @@ def test_assembly_groups_start_with_three_and_confirm_only_nonempty_groups(porta
     assert 'aria-label="Place in Group 3" disabled' in page.text and "Return here" in page.text
     assert "<select" not in page.text
     assert '<details class="bom-split__output-preview">' in page.text
+    assert 'value="confirm" disabled>Continue to validation' in page.text
 
-    assert edit(client, groups, "assign", 0, target="1", item=["0004", " --0007"]).status_code == 303
+    assigned = edit(client, editor_url, "assign", 0, target="1", item=["0004", " --0007"])
+    assert assigned.status_code == 303 and assigned.location == editor_url
     assert edit(client, groups, "assign", 1, target="3", item="0007").status_code == 303
     assert edit(client, groups, "confirm", 2).status_code == 303
 
     assert client.get(receipt, headers=owner).status_code == 200
-    page = client.get(groups, headers=owner).text
-    assert "Continue to validation" in page
+    page = client.get(editor_url, headers=owner).text
+    assert 'value="confirm">Continue to validation' in page
     assert "Group 1 · 2 assemblies" in page and "Group 2 · 1 assembly" in page
     assert "Expected output:</strong> 2 XLSX files" in page
     assert "BOM_Sourcing_Split_0004_0007_rev.A00.xlsx" in page
@@ -352,7 +361,7 @@ def test_group_move_remove_delete_and_stale_request(portal, tmp_path):
     client = portal.test_client()
     _, groups = new_group_page(client)
     assert edit(client, groups, "new", 0).status_code == 303
-    assert "Group 4 · 0 assemblies" in client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    assert "Group 4 · 0 assemblies" in client.get(groups + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     assert edit(client, groups, "new", 0).status_code == 409
     assert edit(client, groups, "new", 1).status_code == 303
     assert edit(client, groups, "assign", 2, target="1", item=["0004", "0007"]).status_code == 303
@@ -370,7 +379,7 @@ def test_group_catalog_labels_memberships_and_keeps_actions_in_toolbar(portal):
     _, groups = new_group_page(client, items=(long_item, "COMPONENT", "0004", "0009"))
     assert edit(client, groups, "assign", 0, target="1", item=long_item).status_code == 303
     assert edit(client, groups, "assign", 1, target="3", item=[long_item, "0004"]).status_code == 303
-    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    page = client.get(groups + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     rows = re.findall(r"<li data-assembly-row>(.*?)</li>", page, re.S)
     assert f'title="{long_item}">{long_item}</strong>' in rows[0]
     assert 'title="Synthetic description 1"' in rows[0]
@@ -378,7 +387,7 @@ def test_group_catalog_labels_memberships_and_keeps_actions_in_toolbar(portal):
     assert ">Group 3</span>" in rows[1] and ">Group 1</span>" not in rows[1]
     assert "bom-split__assembly-memberships" not in rows[2]
     toolbar = page.split('class="bom-split__group-toolbar"', 1)[1].split("</form>", 1)[0]
-    assert all(text in toolbar for text in (">Back</a>", "Expected output:", ">Continue to validation</button>"))
+    assert all(text in toolbar for text in (">Change split mode</a>", "Expected output:", ">Continue to validation</button>"))
 
 
 def test_change_file_is_validated_and_retires_only_old_owned_upload(portal, tmp_path):
@@ -412,7 +421,8 @@ def test_change_file_is_validated_and_retires_only_old_owned_upload(portal, tmp_
     assert result.status_code == 303 and result.location.endswith("/groups") and result.location != groups
     page = client.get(result.location, headers=owner).text
     assert "replacement.tsv · 3 BOM rows · 2 root assemblies" in page
-    assert "Group 1 · 0 assemblies" in page
+    assert "Group 1 · 0 assemblies" not in page
+    assert "Group 1 · 0 assemblies" in client.get(result.location + "?mode=groups", headers=owner).text
     assert not original.parent.exists()
     assert client.get(groups, headers=owner).status_code == 404
     assert client.get(other, headers=other_owner).status_code == 200
@@ -423,7 +433,7 @@ def test_server_rejects_invalid_ambiguous_duplicate_and_empty_groups(portal, tmp
     client = portal.test_client()
     _, groups = new_group_page(client, items=(" --0007", "COMPONENT", "0007", "0004", "0009"))
     assert edit(client, groups, "confirm", 0).status_code == 400
-    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    page = client.get(groups + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     assert page.count('<span class="bom-split__status">Ambiguous</span>') == 2
     assert 'data-assembly-item="0007"' not in page
     assert 'data-assembly-item="0004"' in page
@@ -442,12 +452,12 @@ def test_deleting_all_initial_groups_does_not_restore_them(portal):
     _, groups = new_group_page(client)
     for version in range(3):
         assert edit(client, groups, "delete", version, source="1").status_code == 303
-    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    page = client.get(groups + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     assert "Drop assemblies here" not in page
     assert "New group" in page
     assert edit(client, groups, "confirm", 3).status_code == 400
     assert edit(client, groups, "new", 3).status_code == 303
-    page = client.get(groups, headers={"Synthetic-Actor": "user-a"}).text
+    page = client.get(groups + "?mode=groups", headers={"Synthetic-Actor": "user-a"}).text
     assert re.findall(r"Group (\d) · 0 assemblies", page) == ["1"]
 
 

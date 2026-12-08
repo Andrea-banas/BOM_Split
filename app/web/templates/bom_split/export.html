@@ -28,7 +28,7 @@
       {% endfor %}
     </div>
     <nav class="bom-split__group-toolbar" aria-label="Export actions">
-      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id) }}">{{ "Back to Split Options" if full_bom else "Back to Groups" }}</a>
+      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id, mode=none if full_bom else 'groups') }}">{{ "Back to Split Options" if full_bom else "Back to Groups" }}</a>
       <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.upload') }}">New BOM Split</a>
     </nav>
   </div>

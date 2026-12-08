@@ -59,8 +59,8 @@ def confirmed(client, payload, token):
     created = upload(client, payload, token)
     assert created.status_code == 303
     groups = created.location
-    group_page = client.get(groups)
-    assert group_page.status_code == 200 and '<script type="module"' in group_page.text
+    group_page = client.get(groups + "?mode=groups")
+    assert group_page.status_code == 200 and 'bom-split-assets/groups.js' in group_page.text
     assert '· 1 root assembly<' in group_page.text
     chosen = client.post(groups, data={
         "csrf_token": token, "version": "0", "action": "assign", "target": "1", "item": "00001",
