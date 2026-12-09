@@ -5,7 +5,7 @@ from decimal import Decimal
 from zipfile import ZipFile
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
 from app.core import revision_export
@@ -13,7 +13,9 @@ from app.core.combined_export import export_bom_with_cost
 from app.core.database import ItemData, ItemDatabase
 from app.core.excel_numeric_xml import ExcelNumericValues
 from app.core.item_normalization import normalize_item
+from app.core.revision_comparison import RevisionEvent
 from app.core.revision_export import export_bom_revision
+from app.core.revision_report import write_revision_report
 from app.core.revision_xlsx import RevisionInputLimits, _sheet_members
 from test_revision_input import CATEGORIES, bom_row, make_tsv, make_workbook
 
@@ -47,6 +49,31 @@ def _rewrite_archive(path, callback):
         for entry in source.infolist():
             target.writestr(entry, callback(entry.filename, source.read(entry)))
     pending.replace(path)
+
+
+def test_first_item_record_uses_final_sort_and_keeps_each_change_row():
+    workbook = Workbook()
+    sheet = workbook.active
+    events = (
+        RevisionEvent("synthetic.xlsx", "00002", "00042", None, None, "Unit Cost change", "BOM Split", "1", "2"),
+        RevisionEvent("synthetic.xlsx", "00001", "00042", None, None, "Revision change", "Full BOM", "A", "B"),
+        RevisionEvent("synthetic.xlsx", "00001", "00042", None, None, "Quantity change", "BOM Split",
+                      Decimal("1"), Decimal("2")),
+        RevisionEvent("synthetic.xlsx", "00002", "00042", None, None, "Description change", "BOM Split", "old", "new"),
+    )
+
+    write_revision_report(sheet, events, ExcelNumericValues())
+
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    assert _values(sheet) == (*SUMMARY, "First Item Record")
+    assert [(row[0], row[2], row[3], row[10]) for row in rows] == [
+        ("00001", "Revision change", "00042", "Yes"),
+        ("00001", "Quantity change", "00042", "No"),
+        ("00002", "Description change", "00042", "No"),
+        ("00002", "Unit Cost change", "00042", "No"),
+    ]
+    assert sheet.auto_filter.ref == "A1:K5"
+    assert sheet.freeze_panes == "A2"
 
 
 def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_export(tmp_path):
@@ -113,12 +140,20 @@ def test_detailed_and_shared_revision_follow_per_root_decimal_events_and_base_ex
                         expected_cell.value, expected_cell.data_type, expected_cell.number_format, expected_cell._style,
                     )
         summary, detail = report.active, revised["Revision_C04"]
-        assert (_values(summary), _values(detail)) == (SUMMARY, DETAIL)
-        assert tuple(summary.values)[1:] == tuple(
+        assert (_values(summary), _values(detail)) == ((*SUMMARY, "First Item Record"), DETAIL)
+        summary_rows = tuple(summary.values)[1:]
+        assert tuple(row[:10] for row in summary_rows) == tuple(
             (*row[:6], *row[-4:]) for row in tuple(detail.values)[1:]
         )
-        assert summary.auto_filter.ref == "A1:J10" and detail.auto_filter.ref == "A1:O10"
+        assert summary.auto_filter.ref == "A1:K10" and detail.auto_filter.ref == "A1:O10"
         assert summary.freeze_panes == detail.freeze_panes == "A2"
+        repeated_item = [row for row in summary_rows if row[3] == "00010"]
+        assert [(row[0], row[2], row[10]) for row in repeated_item] == [
+            ("00001", "Disable", "Yes"), ("00002", "Add", "No"),
+        ]
+        multiple_changes = [row for row in summary_rows if row[3] == "00016"]
+        assert {row[2] for row in multiple_changes} == {"Quantity change", "Revision change"}
+        assert [row[10] for row in multiple_changes] == ["Yes", "No"]
         rows = {(row[0].value, row[3].value, row[2].value): row for row in tuple(detail.rows)[1:]}
         change = rows["00001", "00011", "Quantity change"]
         assert all(cell.value is None for cell in (change[4], change[6], change[7], change[8]))
@@ -204,8 +239,8 @@ def test_history_xml_keeps_layout_styles_merges_exact_numerics_formulas_and_cach
         assert book["Revision_A04"].auto_filter.ref == "A1:O1"
     assert _xml(entry.path, "Revision_A01").count(b"9.1234567890123456789") == 2
     with closing(load_workbook(result.report_path)) as report:
-        assert tuple(report.active.values) == (SUMMARY,)
-        assert report.active.auto_filter.ref == "A1:J1"
+        assert tuple(report.active.values) == ((*SUMMARY, "First Item Record"),)
+        assert report.active.auto_filter.ref == "A1:K1"
     # Také nově vytvořený sešit musí být použitelný jako následná historická revize.
     assert not export_bom_revision(oracle, [entry.path], database.path, tmp_path / "again").issues
 

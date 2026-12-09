@@ -76,6 +76,8 @@ V kartě **BOM Revision** vyberte právě jeden aktuální Oracle TSV a jeden ne
 
 **Generate revision** připraví oceněné kusovníky a společný `Revision_Report.xlsx`. Výsledky lze stáhnout po jednom nebo jako ZIP. Jméno každého sešitu zachová základ i písmeno revize a číselná část se zvýší. Přípona z opakovaného stažení, například ` (2)` před `.xlsx`, se do nového názvu nepřenese. **New Revision** ukazuje aktuální revizi položky z kompletního Oracle BOMu, i když položka vypadla ze Splitu. Pokud v kompletním BOMu položka chybí nebo nemá revizi, buňka zůstane prázdná. Stránka výsledků upozorní na změny revize na prázdnou hodnotu. Při chybě není žádný výstup dávky dostupný. Odkazy platí pro vlastníka uploadu do jeho expirace.
 
+Společný report obsahuje poslední sloupec **First Item Record**. `Yes` označuje první řádek daného Item ve finálním seřazení reportu; další řádky téže položky mají `No`. Filtr pouze na `Yes` může skrýt jiné typy změn pro stejný Item, proto při kontrole všech změn zobrazte také `No`.
+
 Pro reprodukci syntetické dávky spusťte z kořene projektu tyto příkazy. Generátor v nové složce vedle repozitáře vytvoří vstupy, SQLite s jedním chybějícím sourcingem a `EXPECTED.txt`. Port 5000 musí být volný.
 
 ```powershell

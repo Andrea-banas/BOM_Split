@@ -79,7 +79,10 @@ def test_full_bom_and_split_events_merge_without_losing_revision_or_presence(tmp
     with closing(load_workbook(book.path)) as detail, closing(load_workbook(output.report_path)) as report:
         details = list(detail["Revision_A01"].values)[1:]
         summary = list(report.active.values)[1:]
-        assert [(*row[:6], *row[-4:]) for row in details] == summary
+        assert [(*row[:6], *row[-4:]) for row in details] == [row[:10] for row in summary]
+        multiple_changes = [row for row in summary if row[3] == "KEEP"]
+        assert {row[2] for row in multiple_changes} == {"Quantity change", "Revision change"}
+        assert [row[10] for row in multiple_changes] == ["Yes", "No"]
         excluded, = [row for row in details if row[3] == "DOC-ZERO"]
         assert excluded[1] is None and excluded[5] is None and excluded[7:13] == (None,) * 6
         assert excluded[-2:] == ("C", None)

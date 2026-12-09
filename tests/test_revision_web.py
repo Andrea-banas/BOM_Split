@@ -278,7 +278,7 @@ def test_zero_changes_and_different_owners_can_publish_concurrently(tmp_path, mo
     assert "0 changes" in a.get(first.location).text
     report = a.get(f"{first.location}/report", buffered=True)
     with closing(load_workbook(io.BytesIO(report.data))) as workbook:
-        assert workbook.active.max_row == 1 and workbook.active.auto_filter.ref == "A1:J1"
+        assert workbook.active.max_row == 1 and workbook.active.auto_filter.ref == "A1:K1"
 
 def test_read_only_storage_and_zip_failure_leave_no_new_outputs(revision_fixture, monkeypatch):
     portal, fixture = revision_fixture
