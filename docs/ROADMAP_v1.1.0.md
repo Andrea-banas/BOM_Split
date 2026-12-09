@@ -10,10 +10,15 @@ Výchozí vydání je `v1.0.0` (`4df895f2a9b0cf0f81b893590f9c0ab8289dbee4`).
 | 1.04 | Porovnání revizí všech položek původního BOMu včetně dokumentace | Dokončeno · sloučeno do main | Oracle Revision kompletního BOMu po sešitech a kořenech, změny dokumentace, strukturovaná diagnostika nejednoznačnosti, sloučení bez duplicit a zachování historie. | [PR #17](https://github.com/Andrea-banas/BOM_Split/pull/17) | 372 testů a 47 podtestů prošlo, `pip check` bez chyb. Chrome ověřil syntetickou revizi a obsah obou reportů. |
 | 1.05 | Rozšířené porovnávání parametrů položek ponechaných po Splitu | Dokončeno · sloučeno do main | Samostatná událost pro každý potvrzený parametr s původní a novou hodnotou, bez duplicit při Full BOM, s diagnostikou nejednoznačnosti a zachováním historie. | [PR #18](https://github.com/Andrea-banas/BOM_Split/pull/18) | 383 testů a 47 podtestů, `pip check`, všech 12 typů událostí ověřeno v Chrome. |
 | 1.06 | Revision Report – finální formát obou výstupů | Dokončeno · sloučeno do main | Přesných 10 a 15 sloupců, aktuální Oracle revize, jeden řádek na parametr, barvy a AutoFilter. Řazení podle Assembly s cenovými změnami na konci sestavy, zachovaná historie A00 → A01 → A02. Oprava výběru režimu v New BOM Split po praktické kontrole. | [PR #19](https://github.com/Andrea-banas/BOM_Split/pull/19) | 384 testů a 47 podtestů, `pip check`, všech 12 akcí a oba režimy Splitu ověřeny v Chrome, filtr ověřen v Excelu. |
-| 1.07 | Jednoduchý spouštěcí skript pro Windows | Plánováno | Skript spustí aplikaci z připraveného prostředí se soukromými cestami a ověří, zda už běží. | — | — |
+| 1.07 | Spouštění a bezpečné ukončení ve Windows | Čeká na schválení PR | Dvojklik z připravené `.venv`, ověření SQLite v2, oddělené soukromé uploady, rozpoznání lokálně změněných zdrojů a ukončení ověřené relace po dokončení práce. | [PR #20](https://github.com/Andrea-banas/BOM_Split/pull/20) | 405 testů a 47 podtestů, `pip check`. Ověřen Start → Stop → Start, cizí proces, dokončení rozpracovaného exportu a XLSX s cestami až 513 znaků. |
 | 1.08 | Aktualizace dokumentace | Plánováno | Návody pokryjí uživatelské postupy, integraci, data, podporované vstupy a provoz. | — | — |
 | 1.09 | Kompletní automatické a praktické testování | Plánováno | Regresní sada, kontrola závislostí a praktické scénáře se syntetickými daty projdou. | — | — |
 | 1.10 | Vydání v1.1.0 a úklid GitHubu | Plánováno | Po schválení změn vznikne vydání v1.1.0 a proběhne domluvený úklid větví. Stabilní tag v1.0.0 zůstane dostupný. | — | — |
+
+## Poznámka k regresi pro úkol 1.09
+
+- PR #19 po opravě výběru režimu obsahoval 384 testů. Novým případem je `test_switching_split_modes_preserves_group_assignments`. Počet 383 ve výsledku úplného běhu je počet úspěšných testů, který nezahrnoval jeden test s timeoutem. Před opravou výběru režimu měla sada 383 testů.
+- `test_host_identity_prefix_template_theme_csrf_and_parallel_export` překročil 30sekundový limit při souběhu regresních běhů na stejném Windows stroji. Samostatně prošel a paralelní export trval 10,06 s. V 1.09 ověřit opakovatelnost a zaznamenat podmínky a dobu běhu.
 
 ## Závazná pravidla
 

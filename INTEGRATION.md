@@ -27,6 +27,26 @@ $env:BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT = '1'
 
 Bez databáze je místní náhled dostupný s upozorněním na konfiguraci.
 
+### Windows launcher
+
+Jediný desktopový zástupce **BOM Split** spouští `scripts/windows_console_launcher.ps1` ve viditelném okně Windows PowerShell. Skript používá připravenou `.venv` a ověřený Python launcher; aplikace běží na `127.0.0.1:5000` bez debuggeru a automatického reloadu. Připravenost ověřuje místním požadavkem s autentizovanou odpovědí. Stejnou instanci rozpozná podle projektu, cest, režimu editace a otisku obsahu Python souborů, šablon, statických souborů a pomocných launcher skriptů při startu. Upravené, přidané nebo odstraněné soubory se projeví i bez Gitu. Nový server načítá Python zdroj bez použití dříve zkompilované cache. Enter v okně zástupce požádá ověřenou instanci o bezpečné ukončení.
+
+`Start_BOM_Split.cmd` a `Stop_BOM_Split.cmd` zůstávají servisními nástroji. Stop ověří projekt a konkrétní relaci běžícího serveru podepsanou výzvou přes loopback a ukončení si vyžádá přímo od této instance. Identifikace a ukončení nepoužívají PID. Ověřený server odmítne nové pracovní požadavky a dokončí přijaté požadavky včetně streamů. Při delším čekání nástroj po 60 sekundách zobrazí stav a server pokračuje v dokončování. Po úpravě kódu či konfigurace použijte **Stop → Start**. Starší launcher bez tohoto ovládacího rozhraní vyžaduje ukončení prostřednictvím jeho původního ovládání.
+
+Pokud chcete použít samostatnou testovací SQLite, uložte vedle launcheru lokální, Gitem ignorovaný soubor `bom-split.local.toml`. Použijte běžné absolutní cesty mimo projekt:
+
+```toml
+database_path = 'D:\ExampleQA\synthetic.sqlite3'
+upload_dir = 'D:\ExampleQA\private-uploads'
+allow_sourcing_edit = false
+```
+
+Jiná databáze vyžaduje samostatný adresář uploadů mimo výchozí. Launcher ověřuje existující schéma v2 bez zápisu a přidává prefix `\\?\` pouze cestě uploadů. SQLite používá běžnou cestu. Databáze pouze pro čtení se dá použít k validaci. Nastavení `allow_sourcing_edit = true` povolí lokální editaci jen tam, kde ji umožňuje souborový systém.
+
+Testy spouštějte přes `python scripts/run_tests.py`. Ve Windows runner používá krátký vyhrazený kořen `C:\BST`, jinde adresář `BST` v systémovém dočasném umístění. Chybějící kořen vytvoří při prvním spuštění a označí vlastnickou značkou. Pokud už cesta existuje, ale značka chybí nebo je neplatná, runner ji odmítne a ponechá beze změny; složku ručně nemažte bez předchozí kontroly. Pro každý běh vytvoří jediný jedinečný podadresář a odstraní pouze ten pomocí prefixu rozšířených cest, i při selhání pytestu. Nepředávejte vlastní `--basetemp` a nemažte sdílené nebo ručně pojmenované testovací složky. Prefix `\\?\` se používá pro testovací uploady stejně jako v launcheru; cesta SQLite zůstává standardní.
+
+Vývojové nastavení launcheru je určeno pro Windows. Na Linuxu lze dál spouštět lokální Flask náhled ručně s běžnými absolutními cestami.
+
 ## Příprava vydání a registrace v portálu
 
 1. Připravte oddělené testovací prostředí portálu se syntetickou databází, vlastním pracovním adresářem a testovacími identitami. Ověřte kompatibilitu závislostí a proces nasazení na konkrétním testovaném commitu.

@@ -9,12 +9,33 @@ V adresáři projektu spusťte v PowerShellu následující příkazy. Projekt v
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -B scripts\run_tests.py -q
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
+Testovací TSV a XLSX vznikají ze syntetických dat. Runner pro každý běh
+vytvoří jedinou krátkou, jedinečnou dočasnou složku a odstraní pouze ji, i když
+pytest skončí chybou. Vyhrazený kořen `C:\BST` vytvoří při prvním spuštění jen
+tehdy, pokud ještě neexistuje; existující složku bez ověřovací značky nikdy
+nepřevezme ani nesmaže.
 
-## Lokální Flask náhled
+## Spuštění ve Windows
+
+Po jednorázové přípravě `.venv` otevřete jediný desktopový zástupce **BOM Split**. Spustí konzolový PowerShell launcher z projektu a otevře `http://127.0.0.1:5000/bom-split/`. Okno zůstane otevřené; stisknutím **Enter** v něm bezpečně ukončíte aplikaci. Launcher ověří závislosti a existující SQLite v2. Opakované spuštění použije běžící instanci se stejným projektem, verzí souborů aplikace, databází, uploady a nastavením editace. Kontrola zahrnuje i změny souborů bez commitu.
+
+Skripty [Start_BOM_Split.cmd](Start_BOM_Split.cmd) a [Stop_BOM_Split.cmd](Stop_BOM_Split.cmd) zůstávají servisními nástroji. Ověřená instance dokončí již přijaté požadavky včetně exportů a stahování. Pokud Start rozpozná starší kód nebo nastavení, uložte rozepsané formuláře a použijte **Stop → Start**.
+
+Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`. Soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Editace sourcingu je ve výchozím stavu vypnutá. Pro povolení uložíte vedle launcheru místní soubor `bom-split.local.toml`:
+
+```toml
+allow_sourcing_edit = true
+```
+
+Jinou existující databázi zvolíte pomocí `database_path` a samostatného `upload_dir`. Příklad konfigurace je v [INTEGRATION.md](INTEGRATION.md#windows-launcher). Pokud port drží jiná aplikace nebo jinak nastavený BOM Split, launcher zobrazí chybu. Po chybě při startu serveru najdete podrobnosti v `%LOCALAPPDATA%\BOM_Split\launcher\server.log`.
+
+Na ploše ponechte jediný zástupce **BOM Split** s ikonou Windows PowerShell, který spouští `scripts/windows_console_launcher.ps1` z aktuálního umístění projektu. Po přesunutí projektu upravte cestu v tomto zástupci.
+
+## Ruční lokální Flask náhled
 
 Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci použijte registraci Blueprintu, provozní nastavení a postup zálohy i obnovy v [INTEGRATION.md](INTEGRATION.md). Z adresáře projektu spusťte:
 
@@ -25,8 +46,9 @@ Lokální server je určený pro vývoj a ověření na loopbacku. Pro produkci 
 Otevřete `http://127.0.0.1:5000/bom-split/`. Karta **New BOM Split** otevře nahrávání Oracle TSV a **Sourcing Database** zpřístupní katalog a audit. Karta **BOM Revision** otevře revizní dávku podle [REVISION_SPEC.md](REVISION_SPEC.md). Pro místní práci nastavte před spuštěním Flasku existující soukromou složku mimo projekt, například:
 
 ```powershell
-$env:BOM_SPLIT_UPLOAD_DIR = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
-New-Item -ItemType Directory -Force -Path $env:BOM_SPLIT_UPLOAD_DIR
+$uploads = Join-Path $env:LOCALAPPDATA 'BOM_Split\uploads'
+New-Item -ItemType Directory -Force -Path $uploads
+$env:BOM_SPLIT_UPLOAD_DIR = '\\?\' + $uploads
 ```
 
 Tlačítko **Home** v levém horním rohu podstránek vrací na úvodní stránku modulu. Při opuštění neuloženého formuláře prohlížeč zobrazí upozornění.
