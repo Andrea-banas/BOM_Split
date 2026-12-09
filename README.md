@@ -15,7 +15,9 @@ python -m venv .venv
 
 Testovací TSV a XLSX vznikají ze syntetických dat. Runner pro každý běh
 vytvoří jedinou krátkou, jedinečnou dočasnou složku a odstraní pouze ji, i když
-pytest skončí chybou.
+pytest skončí chybou. Vyhrazený kořen `C:\BST` vytvoří při prvním spuštění jen
+tehdy, pokud ještě neexistuje; existující složku bez ověřovací značky nikdy
+nepřevezme ani nesmaže.
 
 ## Spuštění ve Windows
 

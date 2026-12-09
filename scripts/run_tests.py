@@ -15,26 +15,62 @@ OWNER = "BOM Split Codex test root v1"
 REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
-def _verify_root() -> Path:
-    if os.name != "nt":
-        root = Path(tempfile.gettempdir()) / "BST"
-        root.mkdir(parents=True, exist_ok=True)
-        if root.is_symlink() or root.resolve(strict=True) != root:
-            raise RuntimeError(f"Test root is redirected: {root}")
-        return root
+def _is_reparse_point(path_stat: os.stat_result) -> bool:
+    return stat.S_ISLNK(path_stat.st_mode) or bool(
+        getattr(path_stat, "st_file_attributes", 0) & REPARSE
+    )
 
-    root = Path(PROJECT.anchor) / "BST"
+
+def _verify_existing_root(root: Path) -> Path:
     try:
-        attributes = root.lstat().st_file_attributes
-        marker = root / MARKER
-        marker_attributes = marker.lstat().st_file_attributes
-        marker_value = marker.read_text(encoding="utf-8")
+        root_stat = root.lstat()
     except OSError as error:
         raise RuntimeError(f"Cannot verify the dedicated test root {root}: {error}") from error
-    if (attributes & REPARSE or root.resolve(strict=True) != root
-            or marker_attributes & REPARSE or marker_value != OWNER):
+    try:
+        marker = root / MARKER
+        marker_stat = marker.lstat()
+        marker_value = marker.read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        raise RuntimeError(
+            f"Test root is missing its ownership marker and will not be used: {root}"
+        ) from error
+    except (OSError, UnicodeError) as error:
+        raise RuntimeError(f"Cannot verify the dedicated test root {root}: {error}") from error
+    if (
+        not stat.S_ISDIR(root_stat.st_mode)
+        or _is_reparse_point(root_stat)
+        or root.resolve(strict=True) != root
+        or not stat.S_ISREG(marker_stat.st_mode)
+        or _is_reparse_point(marker_stat)
+        or marker_value != OWNER
+    ):
         raise RuntimeError(f"Test root is not the verified BOM Split directory: {root}")
     return root
+
+
+def _ensure_root(root: Path) -> Path:
+    try:
+        root.mkdir()
+    except FileExistsError:
+        pass
+    else:
+        marker = root / MARKER
+        try:
+            with marker.open("x", encoding="utf-8") as marker_file:
+                marker_file.write(OWNER)
+        except OSError as error:
+            raise RuntimeError(
+                f"Could not initialize the new test root {root}; it was left untouched: {error}"
+            ) from error
+    return _verify_existing_root(root)
+
+
+def _verify_root() -> Path:
+    if os.name == "nt":
+        root = Path(PROJECT.anchor) / "BST"
+    else:
+        root = Path(tempfile.gettempdir()) / "BST"
+    return _ensure_root(root)
 
 
 def _test_upload_path(path: Path, run: Path) -> Path:
@@ -98,7 +134,7 @@ def _cleanup_run(run: Path, root: Path) -> None:
         shutil.rmtree(run)
         return
 
-    _verify_root()
+    _verify_existing_root(root)
     if (run.parent != root or run.lstat().st_file_attributes & REPARSE
             or run.resolve(strict=True) != run):
         raise RuntimeError(f"Cannot verify owned test directory: {run}")

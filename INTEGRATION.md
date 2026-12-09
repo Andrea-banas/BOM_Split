@@ -43,7 +43,7 @@ allow_sourcing_edit = false
 
 Jiná databáze vyžaduje samostatný adresář uploadů mimo výchozí. Launcher ověřuje existující schéma v2 bez zápisu a přidává prefix `\\?\` pouze cestě uploadů. SQLite používá běžnou cestu. Databáze pouze pro čtení se dá použít k validaci. Nastavení `allow_sourcing_edit = true` povolí lokální editaci jen tam, kde ji umožňuje souborový systém.
 
-Testy spouštějte přes `python scripts/run_tests.py`. Ve Windows runner používá krátký vyhrazený kořen `C:\BST`, jinde systémový dočasný adresář. Pro každý běh vytvoří jediný jedinečný podadresář a odstraní pouze ten pomocí prefixu rozšířených cest, i při selhání pytestu. Nepředávejte vlastní `--basetemp` a nemažte sdílené nebo ručně pojmenované testovací složky. Prefix `\\?\` se používá pro testovací uploady stejně jako v launcheru; cesta SQLite zůstává standardní.
+Testy spouštějte přes `python scripts/run_tests.py`. Ve Windows runner používá krátký vyhrazený kořen `C:\BST`, jinde adresář `BST` v systémovém dočasném umístění. Chybějící kořen vytvoří při prvním spuštění a označí vlastnickou značkou. Pokud už cesta existuje, ale značka chybí nebo je neplatná, runner ji odmítne a ponechá beze změny; složku ručně nemažte bez předchozí kontroly. Pro každý běh vytvoří jediný jedinečný podadresář a odstraní pouze ten pomocí prefixu rozšířených cest, i při selhání pytestu. Nepředávejte vlastní `--basetemp` a nemažte sdílené nebo ručně pojmenované testovací složky. Prefix `\\?\` se používá pro testovací uploady stejně jako v launcheru; cesta SQLite zůstává standardní.
 
 Vývojové nastavení launcheru je určeno pro Windows. Na Linuxu lze dál spouštět lokální Flask náhled ručně s běžnými absolutními cestami.
 

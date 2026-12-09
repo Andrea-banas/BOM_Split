@@ -1,7 +1,30 @@
 from pathlib import Path
+
 import pytest
 
 from scripts import run_tests
+
+
+def test_runner_initializes_missing_test_root(tmp_path):
+    root = tmp_path / "BST"
+
+    assert run_tests._ensure_root(root) == root
+    assert root.is_dir()
+    assert (root / run_tests.MARKER).read_text(encoding="utf-8") == run_tests.OWNER
+    assert run_tests._ensure_root(root) == root
+
+
+def test_runner_does_not_adopt_or_delete_existing_unverified_root(tmp_path):
+    root = tmp_path / "BST"
+    root.mkdir()
+    existing_file = root / "existing.txt"
+    existing_file.write_text("not owned by BOM Split", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="missing its ownership marker"):
+        run_tests._ensure_root(root)
+
+    assert existing_file.read_text(encoding="utf-8") == "not owned by BOM Split"
+    assert not (root / run_tests.MARKER).exists()
 
 
 def test_runner_cleans_its_short_directory_when_pytest_fails(monkeypatch):

@@ -11,11 +11,13 @@
   schema changes require an explicit migration and synthetic database tests.
 - Run the full suite with
   `.\.venv\Scripts\python.exe -B scripts\run_tests.py -q`, then run
-  `.\.venv\Scripts\python.exe -m pip check`. On Windows the runner uses
-  `C:\BST`; elsewhere it uses the system temporary directory. It creates one
-  unique run directory and removes only that directory with Windows extended
-  paths, including when pytest fails. Do not replace it with a shared or
-  manually cleaned test path.
+  `.\.venv\Scripts\python.exe -m pip check`. The runner creates `C:\BST` on
+  Windows (or `BST` under the system temporary directory elsewhere) only when
+  that path is absent, and writes its ownership marker before use. Never adopt,
+  alter, or delete an existing unverified directory; stop and report it instead.
+  Each run gets one unique directory, and cleanup removes only that directory
+  with Windows extended paths, including when pytest fails. Do not replace it
+  with a shared or manually cleaned test path.
 - The test runner applies the launcher's `\\?\` extended-path prefix to
   Windows upload directories under its owned run directory. Keep SQLite paths
   unprefixed so `Path.as_uri()` and SQLite URI handling remain valid.
