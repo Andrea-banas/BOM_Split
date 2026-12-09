@@ -79,6 +79,9 @@ def _project_id() -> str:
 def source_version(project: Path) -> str:
     app = project / "app"
     paths = {project / "scripts/windows_launcher.py"}
+    console_launcher = project / "scripts/windows_console_launcher.ps1"
+    if console_launcher.is_file():
+        paths.add(console_launcher)
     paths.update(app.rglob("*.py"))
     for folder in (app / "web/templates", app / "web/static"):
         paths.update(path for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.parts)

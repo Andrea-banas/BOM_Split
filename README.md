@@ -21,9 +21,9 @@ nepřevezme ani nesmaže.
 
 ## Spuštění ve Windows
 
-Po jednorázové přípravě `.venv` otevřete dvojklikem [Start_BOM_Split.cmd](Start_BOM_Split.cmd). Launcher ověří závislosti a existující SQLite v2 a otevře `http://127.0.0.1:5000/bom-split/`. Opakované spuštění použije běžící instanci se stejným projektem, verzí souborů aplikace, databází, uploady a nastavením editace. Kontrola zahrnuje i změny souborů bez commitu.
+Po jednorázové přípravě `.venv` otevřete jediný desktopový zástupce **BOM Split**. Spustí konzolový PowerShell launcher z projektu a otevře `http://127.0.0.1:5000/bom-split/`. Okno zůstane otevřené; stisknutím **Enter** v něm bezpečně ukončíte aplikaci. Launcher ověří závislosti a existující SQLite v2. Opakované spuštění použije běžící instanci se stejným projektem, verzí souborů aplikace, databází, uploady a nastavením editace. Kontrola zahrnuje i změny souborů bez commitu.
 
-Pro ukončení otevřete [Stop_BOM_Split.cmd](Stop_BOM_Split.cmd). Ověřená instance dokončí již přijaté požadavky včetně exportů a stahování. Jakmile Stop dokončí ukončení, můžete znovu použít **Start**. Pokud Start rozpozná starší kód, uložte rozepsané formuláře a použijte **Stop → Start**. Dřívější launcher bez podpory Stop ukončete po dokončení práce jeho původním ovládáním.
+Skripty [Start_BOM_Split.cmd](Start_BOM_Split.cmd) a [Stop_BOM_Split.cmd](Stop_BOM_Split.cmd) zůstávají servisními nástroji. Ověřená instance dokončí již přijaté požadavky včetně exportů a stahování. Pokud Start rozpozná starší kód nebo nastavení, uložte rozepsané formuláře a použijte **Stop → Start**.
 
 Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`. Soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Editace sourcingu je ve výchozím stavu vypnutá. Pro povolení uložíte vedle launcheru místní soubor `bom-split.local.toml`:
 
@@ -33,7 +33,7 @@ allow_sourcing_edit = true
 
 Jinou existující databázi zvolíte pomocí `database_path` a samostatného `upload_dir`. Příklad konfigurace je v [INTEGRATION.md](INTEGRATION.md#windows-launcher). Pokud port drží jiná aplikace nebo jinak nastavený BOM Split, launcher zobrazí chybu. Po chybě při startu serveru najdete podrobnosti v `%LOCALAPPDATA%\BOM_Split\launcher\server.log`.
 
-Pro zástupce na ploše klikněte pravým tlačítkem na `Start_BOM_Split.cmd` a zvolte **Zobrazit další možnosti → Odeslat → Plocha (vytvořit zástupce)**. Pokud projekt přesunete, vytvořte zástupce z nového umístění.
+Na ploše ponechte jediný zástupce **BOM Split** s ikonou Windows PowerShell, který spouští `scripts/windows_console_launcher.ps1` z aktuálního umístění projektu. Po přesunutí projektu upravte cestu v tomto zástupci.
 
 ## Ruční lokální Flask náhled
 

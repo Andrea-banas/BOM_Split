@@ -141,6 +141,8 @@ def test_readiness_proves_identity_and_edit_configuration(tmp_path, monkeypatch)
 def test_version_detects_local_edits_even_with_same_file_size_and_timestamp(tmp_path):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/windows_launcher.py").write_bytes(b"launcher")
+    console_launcher = tmp_path / "scripts/windows_console_launcher.ps1"
+    console_launcher.write_bytes(b"console launcher")
     code = tmp_path / "app/main.py"
     code.parent.mkdir()
     code.write_bytes(b"value = 1")
@@ -156,7 +158,10 @@ def test_version_detects_local_edits_even_with_same_file_size_and_timestamp(tmp_
     changed = launcher.source_version(tmp_path)
     assert changed != original
     style.unlink()
-    assert launcher.source_version(tmp_path) != changed
+    after_delete = launcher.source_version(tmp_path)
+    assert after_delete != changed
+    console_launcher.write_bytes(b"updated console launcher")
+    assert launcher.source_version(tmp_path) != after_delete
 
 
 @pytest.mark.parametrize("case", ["unverified", "legacy", "different_project"])
