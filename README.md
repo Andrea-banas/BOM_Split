@@ -9,10 +9,13 @@ V adresáři projektu spusťte v PowerShellu následující příkazy. Projekt v
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -B scripts\run_tests.py -q
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-Testovací TSV a XLSX vznikají ze syntetických dat v dočasné složce.
+Testovací TSV a XLSX vznikají ze syntetických dat. Runner pro každý běh
+vytvoří jedinou krátkou, jedinečnou dočasnou složku a odstraní pouze ji, i když
+pytest skončí chybou.
 
 ## Spuštění ve Windows
 
