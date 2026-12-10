@@ -13,6 +13,7 @@ _SUMMARY_HEADERS = (
     "Assembly", "Sourcing", "Action", "Item", "Description", "New Revision", "Old Qty", "New Qty",
     "Old value", "New value",
 )
+_FIRST_ITEM_RECORD_HEADER = "First Item Record"
 _DETAIL_HEADERS = (
     *_SUMMARY_HEADERS[:6], "Type", "Item Seq", "Quantity", "Extended Quantity", "Unit Cost", *_SUMMARY_HEADERS[6:],
 )
@@ -28,9 +29,10 @@ def write_revision_report(
     sheet: Worksheet, events: Iterable[RevisionEvent], numeric: ExcelNumericValues, *, detail: bool = False,
 ) -> tuple[ExcelPrecisionWarning, ...]:
     warnings: list[ExcelPrecisionWarning] = []
-    headers = _DETAIL_HEADERS if detail else _SUMMARY_HEADERS
+    headers = _DETAIL_HEADERS if detail else (*_SUMMARY_HEADERS, _FIRST_ITEM_RECORD_HEADER)
     _append_row(sheet, 1, headers, warnings, numeric)
     ordered = sorted(events, key=lambda event: (event.assembly, event.action == "Unit Cost change"))
+    seen_items: set[str] = set()
     for row, event in enumerate(ordered, 2):
         metadata = event.metadata
         occurrences = metadata.occurrences if metadata else ()
@@ -48,8 +50,11 @@ def write_revision_report(
                 _common(entry.quantity for entry in occurrences), metadata.total if metadata else None,
                 _common(entry.unit_cost for entry in occurrences),
             )
-        _append_row(sheet, row, (*values, event.old_quantity, event.new_quantity, event.old_value, event.new_value),
-                    warnings, numeric)
+        values += (event.old_quantity, event.new_quantity, event.old_value, event.new_value)
+        if not detail:
+            values += ("No" if event.item in seen_items else "Yes",)
+            seen_items.add(event.item)
+        _append_row(sheet, row, values, warnings, numeric)
         if event.action in _ACTION_COLORS:
             font = copy(sheet.cell(row, 3).font)
             font.color = _ACTION_COLORS[event.action]

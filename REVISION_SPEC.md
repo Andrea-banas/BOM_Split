@@ -36,11 +36,13 @@ I při nulovém počtu událostí se revize zvýší, základní listy a ceny se
 
 ### Společný Revision Report
 
-`Revision_Report.xlsx` obsahuje jediný list `Revision Report` s událostmi všech vstupních sešitů. Záhlaví obsahuje těchto deset sloupců:
+`Revision_Report.xlsx` obsahuje jediný list `Revision Report` s událostmi všech vstupních sešitů. Záhlaví obsahuje těchto jedenáct sloupců:
 
 ```text
-Assembly | Sourcing | Action | Item | Description | New Revision | Old Qty | New Qty | Old value | New value
+Assembly | Sourcing | Action | Item | Description | New Revision | Old Qty | New Qty | Old value | New value | First Item Record
 ```
+
+`First Item Record` má hodnotu `Yes` u prvního řádku daného Item ve finálním seřazení celého reportu a `No` u dalších řádků stejné položky. Pořadí reportu zůstává řazené podle `Assembly`, přičemž změny jednotkové ceny jsou na konci příslušné sestavy. Filtrování pouze na `Yes` skryje další události stejného Item, včetně odlišných typů změn; pro kontrolu všech změn ponechte zobrazené také `No`.
 
 Při nulovém počtu změn vznikne společný list se záhlavím a filtrem. Detail i souhrn se generují ze stejných událostí.
 

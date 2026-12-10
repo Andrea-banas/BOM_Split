@@ -103,17 +103,20 @@ def test_all_actions_have_separate_rows_and_history_is_reusable(tmp_path):
     with closing(load_workbook(book.path)) as detail, closing(load_workbook(result.report_path)) as report, \
             closing(load_workbook(later.workbooks[0].path)) as repeated:
         detail_rows = list(detail["Revision_A01"].values)
-        assert [(*row[:6], *row[-4:]) for row in detail_rows] == list(report.active.values)
+        assert [(*row[:6], *row[-4:]) for row in detail_rows] == [
+            row[:10] for row in report.active.values
+        ]
         assert detail_rows == list(repeated["Revision_A01"].values)
         revisions = [row for row in detail_rows[1:] if row[2] == "Document revision change"]
         assert len(revisions) == 1 and revisions[0][-2:] == ("C", None)
         assert repeated["Revision_A02"].auto_filter.ref == "A1:O1"
-        for sheet, filter_range in ((detail["Revision_A01"], "A1:O13"), (report.active, "A1:J13")):
+        for sheet, filter_range in ((detail["Revision_A01"], "A1:O13"), (report.active, "A1:K13")):
             assert sheet.auto_filter.ref == filter_range and sheet.freeze_panes == "A2"
             assert sheet.column_dimensions["F"].width >= 17
             rows = {row[2].value: row for row in list(sheet.rows)[1:]}
             assert set(rows) == ALL_ACTIONS
             assert list(rows)[-1] == "Unit Cost change"
+            value_start = next(index for index, cell in enumerate(sheet[1]) if cell.value == "Old value")
             for action, color in (("Add", "FF008000"), ("Document add", "FF008000"),
                                   ("Disable", "FFC00000"), ("Document disable", "FFC00000"),
                                   ("Quantity change", "FFC65911")):
@@ -122,9 +125,10 @@ def test_all_actions_have_separate_rows_and_history_is_reusable(tmp_path):
             for action in ("Revision change", "Document revision change"):
                 row = rows[action]
                 assert row[5].font.color.rgb == "FFFF0000" and row[5].font.bold
-            assert tuple(cell.value for cell in rows["Revision change"][-2:]) == ("C", "D")
-            assert tuple(cell.value for cell in rows["Unit Cost change"][-2:]) == (0, 1.25)
-            assert all(cell.data_type == "n" for cell in rows["Unit Cost change"][-2:])
+            assert tuple(cell.value for cell in rows["Revision change"][value_start:value_start + 2]) == ("C", "D")
+            assert tuple(cell.value for cell in rows["Unit Cost change"][value_start:value_start + 2]) == (0, 1.25)
+            assert all(cell.data_type == "n"
+                       for cell in rows["Unit Cost change"][value_start:value_start + 2])
 
 
 def test_legacy_missing_sourcing_and_cost_are_distinct_from_known_blank_and_zero(tmp_path):
