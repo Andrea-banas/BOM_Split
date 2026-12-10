@@ -1,29 +1,37 @@
-# Project development rules
+# Pravidla vývoje projektu
 
-- Preserve the behavior and constraints in `docs/ROADMAP_v1.1.0.md`,
-  `REVISION_SPEC.md`, `README.md`, and `INTEGRATION.md`. Update relevant
-  documentation when behavior changes.
-- Keep all test and QA inputs synthetic. Never use tests to write to the real
-  sourcing database, and never commit real business data, local configuration,
-  credentials, uploads, exports, or database files.
-- Treat the configured production or personal sourcing database as read-only
-  during development. Do not initialize, migrate, or modify it. Database
-  schema changes require an explicit migration and synthetic database tests.
-- Run the full suite with
-  `.\.venv\Scripts\python.exe -B scripts\run_tests.py -q`, then run
-  `.\.venv\Scripts\python.exe -m pip check`. The runner creates `C:\BST` on
-  Windows (or `BST` under the system temporary directory elsewhere) only when
-  that path is absent, and writes its ownership marker before use. Never adopt,
-  alter, or delete an existing unverified directory; stop and report it instead.
-  Each run gets one unique directory, and cleanup removes only that directory
-  with Windows extended paths, including when pytest fails. Do not replace it
-  with a shared or manually cleaned test path.
-- The test runner applies the launcher's `\\?\` extended-path prefix to
-  Windows upload directories under its owned run directory. Keep SQLite paths
-  unprefixed so `Path.as_uri()` and SQLite URI handling remain valid.
-- Keep filesystem and upload paths private. Preserve authentication, CSRF,
-  ownership checks, safe upload handling, and atomic export behavior.
-- Keep the web UI in English. Follow the existing Python style and support
-  Python 3.11 or newer.
-- Work on the requested existing branch and PR. Do not force-push or merge a PR
-  unless explicitly requested.
+- Zachovávej chování a omezení uvedená v `docs/ROADMAP_v1.1.0.md`,
+  `REVISION_SPEC.md`, `README.md` a `INTEGRATION.md`. Při změně chování
+  aktualizuj související dokumentaci.
+- Pro testy a QA používej výhradně syntetická data. Testy nesmějí zapisovat
+  do skutečné sourcingové databáze. Do Gitu nikdy nepřidávej skutečná firemní
+  data, místní konfiguraci, přihlašovací údaje, uploady, exporty ani databáze.
+- Skutečnou osobní nebo produkční sourcingovou databázi považuj při vývoji
+  pouze za zdroj pro čtení. Neinicializuj ji, nemigruj ani neupravuj. Změny
+  schématu vyžadují výslovnou migraci a testy nad syntetickou databází.
+- Spusť celou sadu příkazem
+  `.\.venv\Scripts\python.exe -B scripts\run_tests.py -q` a poté spusť
+  `.\.venv\Scripts\python.exe -m pip check`. Runner ve Windows vytvoří
+  `C:\BST` (jinde `BST` v systémovém dočasném adresáři) pouze tehdy, když
+  cesta neexistuje, a před použitím zapíše značku vlastnictví. Existující
+  neověřenou složku nikdy nepřebírej, neupravuj ani nemaž; zastav se a oznam
+  problém. Každý běh používá jedinečný podadresář a úklid odstraní pouze jej,
+  včetně případů, kdy pytest selže; ve Windows použije rozšířené cesty.
+  Nenahrazuj tento postup sdílenou ani ručně uklízenou testovací cestou.
+- Runner přidává prefix `\\?\` k cestám testovacích uploadů uvnitř vlastního
+  běhu ve Windows, stejně jako launcher. Cesty SQLite ponechá bez prefixu,
+  aby fungovalo `Path.as_uri()` i zpracování SQLite URI.
+- Cesty k souborům a uploadům udržuj soukromé. Zachovávej autentizaci, CSRF,
+  kontroly vlastnictví, bezpečné zpracování uploadů a atomický export.
+- Webové rozhraní udržuj v angličtině. Dodržuj zavedený styl Pythonu
+  a podporuj Python 3.11 nebo novější.
+- Projektovou dokumentaci piš česky; přesné anglické názvy ovládacích prvků,
+  příkazů, polí a formátů souborů ponechávej beze změny. Účel souborů
+  README, uživatelského návodu, integrace, revizní specifikace, vývojových
+  pravidel a roadmapy nezaměňuj. Podrobnosti neopakuj, odkazuj na jejich
+  autoritativní dokument.
+- Ověřuj popsané příkazy, konfigurační klíče, cesty, názvy ovládacích prvků
+  a pravidla výstupů podle aktuálního zdrojového kódu a šablon. Udržuj
+  roadmapu v souladu se skutečným stavem GitHub PR a jeho sloučení.
+- Pracuj na zadané existující větvi a PR. Bez výslovného požadavku
+  neprováděj force-push ani neslučuj PR.
