@@ -281,6 +281,10 @@ Před schválením nasazení správce potvrdí:
 - rodičovskou šablonu, CSP, same-origin statické soubory a chování motivu;
 - verze Pythonu, Flasku a SQLite, WSGI procesy/vlákna, proxy limity,
   časové limity a maximální velikosti ověřené na cílovém prostředí;
+- při nasazení na Linux ověřte dostupnost `renameat2(RENAME_NOREPLACE)`
+  v C knihovně i jeho podporu na konkrétním cílovém souborovém systému pod
+  účtem služby. Revizní export tuto operaci vyžaduje pro atomické zveřejnění
+  bez přepsání existujícího cíle; bez ověření jej na daném úložišti nenasazujte;
 - oddělené produkční a testovací cesty pro databázi, uploady, pracovní
   soubory a zálohy; oprávnění, zamykání a atomické operace cílového úložiště;
 - účet a interval úklidu, TTL, retenční pravidla, monitoring záloh,

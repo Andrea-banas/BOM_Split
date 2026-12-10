@@ -21,6 +21,8 @@ Použijte jediného desktopového zástupce **BOM Split**. Otevře aplikaci na
 `http://127.0.0.1:5000/bom-split/`; stisknutím **Enter** v jeho konzolovém
 okně požádáte aplikaci o bezpečné ukončení. Servisní skripty
 `Start_BOM_Split.cmd` a `Stop_BOM_Split.cmd` nejsou další zástupci na ploše.
+Postup vytvoření jediného zástupce na novém počítači je v
+[USER_GUIDE.md](USER_GUIDE.md#spuštění-a-ukončení).
 
 Launcher používá existující SQLite v2; databázi nezakládá ani nemigruje.
 Výchozí cesta je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`,

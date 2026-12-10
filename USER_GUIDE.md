@@ -6,13 +6,44 @@ databáze řeší [INTEGRATION.md](INTEGRATION.md).
 
 ## Spuštění a ukončení
 
-Ve Windows použijte jediného desktopového zástupce **BOM Split**. Otevře
+Na novém počítači nejprve připravte checkout a `.venv` podle
+[README.md](README.md), ověřte dostupnost existující SQLite v2 podle
+[INTEGRATION.md](INTEGRATION.md#windows-launcher) a v PowerShellu vytvořte
+jeden zástupce na ploše. V příkazu nahraďte `C:\Projects\BOM_Split`
+skutečnou cestou k checkoutu:
+
+```powershell
+$project = (Resolve-Path -LiteralPath 'C:\Projects\BOM_Split').Path
+$launcher = Join-Path $project 'scripts\windows_console_launcher.ps1'
+$python = Join-Path $project '.venv\Scripts\python.exe'
+$desktop = [Environment]::GetFolderPath('Desktop')
+$shortcutPath = Join-Path $desktop 'BOM Split.lnk'
+$powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "Launcher not found: $launcher" }
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python environment not found: $python" }
+if (Test-Path -LiteralPath $shortcutPath) { throw "Shortcut already exists; inspect it before replacing: $shortcutPath" }
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+$shortcut.TargetPath = $powerShell
+$shortcut.Arguments = '-NoLogo -NoProfile -File "' + $launcher + '"'
+$shortcut.WorkingDirectory = $project
+$shortcut.WindowStyle = 1
+$shortcut.IconLocation = '{0},0' -f $powerShell
+$shortcut.Save()
+```
+
+Tento příkaz vytvoří `BOM Split.lnk` s ikonou Windows PowerShell. Nevytvářejte
+na ploše zástupce servisních skriptů `Start_BOM_Split.cmd` ani
+`Stop_BOM_Split.cmd`. Pokud zástupce `BOM Split.lnk` už existuje, nejprve
+ověřte jeho cíl; uvedený příkaz jej záměrně nepřepíše. Neobcházejte případnou
+systémovou zásadu spouštění PowerShell skriptů.
+
+Poté používejte jediného desktopového zástupce **BOM Split**. Otevře
 konzolové okno PowerShellu, spustí aplikaci na
 `http://127.0.0.1:5000/bom-split/` a otevře ji v prohlížeči. Okno ponechte
-otevřené. Stisknutím **Enter** v něm
-požádáte aplikaci o bezpečné ukončení; probíhající požadavky a stahování se
-dokončí. Samostatný `Stop_BOM_Split.cmd` je servisní nástroj, nikoli druhý
-zástupce na ploše. Neověřený proces na portu 5000 neukončujte.
+otevřené. Stisknutím **Enter** v něm požádáte aplikaci o bezpečné ukončení;
+probíhající požadavky a stahování se dokončí. Samostatný
+`Stop_BOM_Split.cmd` je servisní nástroj, nikoli druhý zástupce na ploše.
+Neověřený proces na portu 5000 neukončujte.
 
 Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`,
 soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Sourcingové
@@ -138,7 +169,8 @@ jeden list `Revision Report` a poslední sloupec **First Item Record**:
 `Yes` označuje první řádek Item v konečném pořadí celého reportu, další
 řádky stejného Item mají `No`. Detailní listy tento sloupec nemají.
 
-Filtr **Yes** je pomůcka k nalezení prvního výskytu, nikoli filtr všech
-změněných položek: další řádky téhož Item mohou obsahovat jiné typy změn.
-Při kontrole úplné historie zobrazte také `No`. Podrobná definice všech
-12 akcí a porovnávání je v [REVISION_SPEC.md](REVISION_SPEC.md).
+Filtr **Yes** ponechá jeden řádek pro každý Item, takže položka v reportu
+zůstane zastoupená, ale může skrýt její další změny. Další řádky téhož
+normalizovaného Item mají `No` a mohou uvádět i jiné typy změn. Při kontrole
+úplné historie zahrňte také `No`. Podrobná definice všech 12 akcí
+a porovnávání je v [REVISION_SPEC.md](REVISION_SPEC.md).

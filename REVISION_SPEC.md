@@ -23,8 +23,8 @@ sestavu musí existovat právě jeden kořen `Level = 1`.
 Předchozí sešit má bezpečný název ve tvaru
 `BOM_Sourcing_Split_<základ>_rev.A00.xlsx`; písmeno a dvouciferné číslo
 označují revizi. Přípona stažené kopie, například ` (15)` před `.xlsx`,
-je přípustná a do výstupního názvu se nepřenáší. Sešit musí obsahovat osm
-základních listů v tomto pořadí:
+je přípustná a do výstupního názvu se nepřenáší. Sešit musí obsahovat všech
+osm základních listů; jejich pořadí ve vstupu není podmínkou:
 
 ```text
 Buy America
@@ -38,11 +38,13 @@ BOMs_Split
 ```
 
 Listy `BOMs` a `BOMs_Split` musí mít odpovídající záhlaví a sloupce A–R
-potřebné pro porovnání, včetně `Revision` a `Item Seq`. List `Sourcing`
+potřebné pro porovnání, včetně `Revision` a `Item Seq`. V jejich datových
+buňkách jsou povolené pouze pevné hodnoty, nikoli vzorce. List `Sourcing`
 podporuje původní sloupce A–F nebo exportní A–H včetně `Unit Cost` a
-`Total Cost`. Revizní listy `Revision_<písmeno><NN>` se zachovají. Datová
-buňka v povinných vstupních listech nesmí být vzorec. Nepodporované objekty,
-externí odkazy nebo nebezpečný obsah archivu dávku zastaví.
+`Total Cost`; ve formátu A–H smí být vzorec pouze v H (`Total Cost`), zatímco
+sloupce A–G musí obsahovat pevné hodnoty. Revizní listy
+`Revision_<písmeno><NN>` se zachovají. Nepodporované objekty, externí odkazy
+nebo nebezpečný obsah archivu dávku zastaví.
 
 Číselná část revize se zvýší o jedna, písmeno zůstane stejné:
 `A00 → A01`, `C09 → C10`, `A98 → A99`. Vstup s revizí `99`, kolize cílového
@@ -111,9 +113,10 @@ sešitů se neslučují. Akce pro Oracle Revision a dokumentaci vycházejí z
 
 ## Výstupy
 
-Každý vstupní sešit vytvoří novou revizi. Zachová se osm základních listů
-a jejich pořadí, podporovaná historie a přidá se jeden detailní list
-`Revision_<nová revize>`. Jeho 15 sloupců jsou:
+Každý vstupní sešit vytvoří novou revizi. Výstup má osm základních listů
+v kanonickém pořadí uvedeném výše, za nimi zachované podporované historické
+listy a nakonec jeden nový detailní list `Revision_<nová revize>`. Jeho
+15 sloupců jsou:
 
 ```text
 Assembly | Sourcing | Action | Item | Description | New Revision | Type | Item Seq | Quantity | Extended Quantity | Unit Cost | Old Qty | New Qty | Old value | New value
@@ -141,11 +144,12 @@ první řádek daného normalizovaného Item v konečném, celém reportu; všec
 další jeho řádky mají `No`, i když pocházejí z jiné Assembly nebo sešitu.
 Hodnota se přiřazuje až po konečném seřazení.
 
-Filtr na `Yes` proto neznamená „zobraz všechny položky, které mají změnu“.
-Může skrýt další události stejného Item, včetně jiných typů změn. Při úplné
-kontrole ponechte zobrazené také `No`. Detailní listy jednotlivých sešitů
-tento sloupec nemají. Přidání sloupce nemění žádné původní řádky ani
-nevytváří další list.
+Filtr na `Yes` ponechá jeden řádek pro každý normalizovaný Item v reportu,
+ale další řádky stejného Item mají `No` a filtrování je skryje. Tyto řádky
+mohou obsahovat další změny téhož Item, včetně jiných typů změn; `Yes` tedy
+neznamená, že jsou zobrazeny všechny jeho změny. Při úplné kontrole zahrňte
+také `No`. Detailní listy jednotlivých sešitů tento sloupec nemají. Přidání
+sloupce nemění žádné původní řádky ani nevytváří další list.
 
 ## Konzistence dávky a historie
 
