@@ -1,0 +1,144 @@
+# Uživatelský návod BOM Split
+
+Tento návod popisuje viditelné pracovní postupy. Přesná pravidla revizního
+porovnání jsou v [REVISION_SPEC.md](REVISION_SPEC.md); nasazení a správu
+databáze řeší [INTEGRATION.md](INTEGRATION.md).
+
+## Spuštění a ukončení
+
+Ve Windows použijte jediného desktopového zástupce **BOM Split**. Otevře
+konzolové okno PowerShellu, spustí aplikaci na
+`http://127.0.0.1:5000/bom-split/` a otevře ji v prohlížeči. Okno ponechte
+otevřené. Stisknutím **Enter** v něm
+požádáte aplikaci o bezpečné ukončení; probíhající požadavky a stahování se
+dokončí. Samostatný `Stop_BOM_Split.cmd` je servisní nástroj, nikoli druhý
+zástupce na ploše. Neověřený proces na portu 5000 neukončujte.
+
+Výchozí databáze je `%LOCALAPPDATA%\BOM_Split\data\sourcing.sqlite3`,
+soukromé uploady jsou v `%LOCALAPPDATA%\BOM_Split\uploads`. Sourcingové
+editace jsou ve výchozím stavu vypnuté. Oprávnění, volitelnou místní
+konfiguraci a výměnu databáze popisuje [INTEGRATION.md](INTEGRATION.md).
+
+Na úvodní stránce vyberte **New BOM Split**, **BOM Revision** nebo
+**Sourcing Database**. Odkaz **Home** v levém horním rohu vrátí na úvodní
+stránku modulu.
+
+## Vstupní soubory
+
+### Oracle BOM TSV
+
+Použijte export Oracle oddělený tabulátory s příponou `.tsv`. Aplikace čte
+UTF-8 (s BOM i bez něj) a UTF-16. Záhlaví musí mít nejméně sloupce A–R
+a každý datový řádek musí mít stejný počet sloupců jako záhlaví.
+
+| Sloupec | Obsah |
+|---|---|
+| A | `Level`, nezáporné celé číslo |
+| B | `Item` |
+| C | `Description` |
+| E | `Type` |
+| O | `Quantity`, konečné desetinné číslo |
+| R | `Extended Quantity`, konečné desetinné číslo |
+
+Pro **New BOM Split** musí export dále obsahovat právě jeden sloupec
+`Unit Cost` mimo sloupec B. Prázdná cena je přípustná, nula je platná;
+neplatná nebo rozporná cena export zastaví. **BOM Revision** vyžaduje navíc
+právě jeden pojmenovaný sloupec `Revision` a `Item Seq`. Zachovejte původní
+pořadí řádků a strukturu sestav.
+
+### Sourcingový Excel
+
+Pro **Import Excel** použijte běžný XLSX bez maker, externích odkazů a vzorců
+v importovaných polích. Hlavičky jsou v prvním řádku, jejich pořadí je
+libovolné. Povinné jsou `Item`, `Sourcing` a `Material type`; volitelné jsou
+`Description`, `Type` a `Special alert`. Zachování počátečních nul u Item
+zajistíte textovou buňkou nebo číselným formátem, například `000000`.
+Webový import přijímá soubor do 8 MiB.
+
+## New BOM Split
+
+1. Na kartě **New BOM Split** nahrajte jeden Oracle TSV a stiskněte
+   **Continue**.
+2. Zvolte způsob výběru sestav:
+   - **Full BOM Split** vybere všechny jednoznačné kořeny `Level = 1`
+     v pořadí TSV. Každý řádek musí patřit do některé z těchto sestav.
+     Výsledkem je jeden sešit.
+   - **Split by groups** otevře pracovní plochu skupin. Začíná se třemi
+     skupinami; tlačítka **New group** a **Delete** umožní upravit jejich
+     počet. Vyhledejte sestavu podle Item nebo Description, přetáhněte ji
+     do skupiny nebo ji vyberte a použijte **Place here**. **Return here**
+     ji vrátí do katalogu. Přetažením do jiné skupiny ji přesunete; při
+     přetažení se stisknutým **Ctrl** ji zkopírujete. Jeden kořen může být
+     ve více skupinách, v každé skupině však pouze jednou. Nejednoznačné
+     kořeny se vybrat nedají.
+3. V režimu skupin zkontrolujte **Expected output** a pokračujte tlačítkem
+   **Continue to validation**. **Change split mode** zachová přiřazené
+   sestavy; **Change file** nahradí vstup až po úspěšné validaci nového TSV.
+4. Ve **Sourcing validation** ověřte chybějící nebo neplatné údaje. Tabulku
+   lze hledat podle Item, Description nebo Type a filtrovat podle stavu.
+   **Details** ukáže důvod, řádky TSV a dotčené skupiny. Pokud se u
+   chybějícího záznamu liší dvojice Description a Type, vyberte v **Details**
+   jednu dvojici z odpovídajícího řádku Oracle.
+5. Uživatel s oprávněním může připravené změny odeslat tlačítkem
+   **Save all**. Číslo v tlačítku zahrnuje všechny připravené návrhy, nejen
+   řádky právě zobrazené filtrem. Dávka se uloží celá nebo vůbec; při
+   konfliktu zůstanou rozepsané hodnoty k opravě. Úspěšné změny se zapíší
+   do auditu. Po **Validation passed** zvolte **Continue**.
+6. Stáhněte sešit nebo společný ZIP na stránce **Export completed**.
+   Výstupy obsahují BOM Split + COST a osm základních listů. Ceny pocházejí
+   z aktuálního Oracle TSV; sourcing a materiálový typ z databáze.
+
+## Sourcing Database
+
+Na kartě **Database** vyhledejte Item nebo Description. **Match** přepíná
+mezi **Contains** a **Exact**; další filtry vybírají `Sourcing` a
+`Material type`. Kliknutím na záhlaví se mění řazení. Výsledky se zobrazují
+po 50 položkách.
+
+Přidání nebo úprava vyžaduje sourcingové oprávnění. Editovat lze `Sourcing`
+a `Material type`; při souběžné změně aplikace oznámí konflikt a zachová
+rozepsané hodnoty. Nové záznamy vyžadují Item, povolenou hodnotu Sourcing
+a neprázdný Material type.
+
+### Import Excel
+
+1. Zvolte **Import Excel**, nahrajte XLSX a stiskněte **Continue**.
+2. Vyberte list se sourcingovými daty a stiskněte **Preview**. Náhled
+   databázi nemění; ukáže nové, shodné, konfliktní a neplatné položky.
+3. Opravte konflikty nebo neplatné řádky ve zdrojovém sešitu, nahrajte
+   opravený soubor a vytvořte nový náhled.
+4. Po bezchybném náhledu zvolte **Import**. Webový import přidá pouze nové
+   položky. Shodné existující položky ponechá beze změny; rozdílný existující
+   Item nebo souběžná změna po náhledu zastaví celou dávku.
+
+Záložka **Audit history** umožňuje filtrovat změny podle Item, autora, akce
+a data. Časy auditu jsou v UTC. Uživatelé bez editovacího oprávnění mohou
+katalog a audit pouze číst.
+
+## BOM Revision
+
+1. Na kartě **BOM Revision** nahrajte právě jeden aktuální Oracle TSV a jeden
+   nebo více původních sešitů `BOM_Sourcing_Split` ve formátu XLSX. Každý
+   sešit může obsahovat více kořenů. Jejich názvy a nové revize aplikace
+   rozpozná automaticky.
+2. Po **Continue** zkontrolujte tabulku **Revision batch** a případné
+   **Revision issues**. Diagnostika uvádí soubor, list, řádek, nalezenou
+   hodnotu a doporučený postup.
+3. Pokud validace najde problém se sourcingem, oprávněný uživatel ho může
+   opravit stejně jako v **New BOM Split**. Zvolte **Generate revision**
+   až po úspěšné validaci.
+4. Stáhněte aktualizované sešity, společný `Revision_Report.xlsx` nebo
+   **Download all as ZIP**. Přípona revize zvýší pouze dvoumístné číslo,
+   například `rev.C00.xlsx` → `rev.C01.xlsx`; písmeno zůstane stejné.
+   Původní soubory se nepřepisují.
+
+Každý aktualizovaný sešit zachová původní základní listy i podporované
+historické listy a přidá detailní `Revision_<revize>`. Společný report má
+jeden list `Revision Report` a poslední sloupec **First Item Record**:
+`Yes` označuje první řádek Item v konečném pořadí celého reportu, další
+řádky stejného Item mají `No`. Detailní listy tento sloupec nemají.
+
+Filtr **Yes** je pomůcka k nalezení prvního výskytu, nikoli filtr všech
+změněných položek: další řádky téhož Item mohou obsahovat jiné typy změn.
+Při kontrole úplné historie zobrazte také `No`. Podrobná definice všech
+12 akcí a porovnávání je v [REVISION_SPEC.md](REVISION_SPEC.md).
