@@ -91,9 +91,13 @@ Webový import přijímá soubor do 8 MiB.
 1. Na kartě **New BOM Split** nahrajte jeden Oracle TSV a stiskněte
    **Continue**.
 2. Zvolte způsob výběru sestav:
-   - **Full BOM Split** vybere všechny jednoznačné kořeny `Level = 1`
-     v pořadí TSV. Každý řádek musí patřit do některé z těchto sestav.
-     Výsledkem je jeden sešit.
+   - **Full BOM Split** otevře náhled výběru kořenových sestav `Level = 1`.
+     Všechny sestavy začínají v **Included assemblies**. Lze je vyhledat
+     podle Item nebo Description, přetáhnout mezi oběma seznamy nebo vybrat
+     a přesunout tlačítkem **Move here**. Počítadla ukazují celé seznamy
+     i při vyhledávání. Očekávaným výstupem je jeden XLSX. V této fázi
+     náhled nespouští validaci ani export. **Back to Split Options** vrátí
+     uživatele k výběru režimu.
    - **Split by groups** otevře pracovní plochu skupin. Začíná se třemi
      skupinami; tlačítka **New group** a **Delete** umožní upravit jejich
      počet. Vyhledejte sestavu podle Item nebo Description, přetáhněte ji

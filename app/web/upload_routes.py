@@ -280,8 +280,11 @@ def register_upload_routes(
 
     @blueprint.route("/new/upload/<uuid:upload_id>/groups", methods=["GET", "POST"])
     def assembly_groups(upload_id: UUID) -> Response | tuple[str, int]:
+        show_full_preview = request.args.get("mode") == "full"
         if request.method == "POST":
             check_csrf()
+            if show_full_preview:
+                abort(405)
         show_groups = request.args.get("mode") == "groups"
         token = get_csrf_token()
         error = None
@@ -333,6 +336,7 @@ def register_upload_routes(
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
             draft=draft, previews=previews, memberships=memberships, show_groups=show_groups,
+            show_full_preview=show_full_preview,
             output_count=sum(name is not None for name in previews), error=error,
         ), status
 

@@ -1,18 +1,19 @@
 {% extends "bom_split/workflow_base.html" %}
-{% block title %}New BOM Split · {{ 'Groups' if show_groups else 'Split Options' }}{% endblock %}
+{% set step = 'Full BOM Split' if show_full_preview else ('Groups' if show_groups else 'Split Options') %}
+{% block title %}New BOM Split · {{ step }}{% endblock %}
 {% block head %}
   {{ super() }}
-  {% if show_groups %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
+  {% if show_groups or show_full_preview %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ draft.version }}">
 {% endmacro %}
-{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=()) %}
+{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=(), source_label="") %}
   {% if ambiguous %}<div class="bom-split__assembly-tile">
   {% else %}<button type="button" class="bom-split__assembly-tile" draggable="true"
                     data-assembly-item="{{ item }}" data-source="{{ source }}" aria-pressed="false"
-                    aria-label="Select {{ item }}{% if source %} from Group {{ source }}{% endif %}{% if description %}, {{ description }}{% endif %}{% for group in assigned_groups %}, Group {{ group }}{% endfor %}">
+                    aria-label="Select {{ item }}{% if source %} from {{ source_label or ('Group ' ~ source) }}{% endif %}{% if description %}, {{ description }}{% endif %}{% for group in assigned_groups %}, Group {{ group }}{% endfor %}">
   {% endif %}
     <strong class="bom-split__item" title="{{ item }}">{{ item }}</strong>
     {% if description %}<span class="bom-split__assembly-description" title="{{ description }}">{{ description }}</span>{% endif %}
@@ -29,7 +30,7 @@
     <header class="bom-split__header">
       <h1 id="bom-split-title">New BOM Split</h1>
       <ol class="bom-split__steps" aria-label="BOM Split progress">
-        <li>Upload</li><li aria-current="step">{{ 'Groups' if show_groups else 'Split Options' }}</li><li>Validation</li><li>Export</li>
+        <li>Upload</li><li aria-current="step">{{ step }}</li><li>Validation</li><li>Export</li>
       </ol>
       <div class="bom-split__card-top">
         {% set root_count = receipt.roots | length %}
@@ -40,14 +41,41 @@
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
     {% set options_url = url_for('.assembly_groups', upload_id=upload_id) %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id, mode='groups') %}
-    {% if not show_groups %}
+    {% if show_full_preview %}
+    <div data-assembly-board data-full-bom-preview>
+      <p>Drag an assembly between lists, or select it and choose a destination.</p>
+      <input type="search" aria-label="Search Item or Description" placeholder="Search Item or Description" data-assembly-search>
+      <p class="bom-split__selection-status" role="status" data-selection-status></p>
+      <div class="bom-split__group-layout">
+        {% for destination, label in (('included', 'Included assemblies'), ('excluded', 'Excluded assemblies')) %}
+        {% set items = roots if destination == 'included' else () %}
+        <section class="bom-split__card bom-split__group bom-split__drop-target" aria-labelledby="{{ destination }}-assemblies" data-destination="{{ destination }}">
+          <div class="bom-split__card-top">
+            <h2 id="{{ destination }}-assemblies">{{ label }} <span class="bom-split__status" data-assembly-count>{{ items | length }}</span></h2>
+            <button type="button" class="bom-split__action" data-place aria-label="Move to {{ label | lower }}" disabled>Move here</button>
+          </div>
+          <ul class="bom-split__assembly-list" data-preview-items>
+            {% for item, description in items %}
+            <li data-assembly-row>{{ assembly(item, description, destination, source_label=label | lower) }}</li>
+            {% endfor %}
+          </ul>
+          <p data-preview-empty{% if items %} hidden{% endif %}>Drop assemblies here</p>
+          <p data-assembly-empty role="status" hidden>No matching assemblies.</p>
+        </section>
+        {% endfor %}
+      </div>
+      <p id="full-bom-preview-note">Preview only. Validation and export are unavailable.</p>
+      <div class="bom-split__group-toolbar">
+        <a class="bom-split__action" href="{{ options_url }}">Back to Split Options</a>
+        <span><strong>Expected output:</strong> 1 XLSX</span>
+        <button type="button" class="bom-split__action bom-split__action--primary" aria-describedby="full-bom-preview-note" data-preview-continue disabled>Continue to validation</button>
+      </div>
+    </div>
+    {% elif not show_groups %}
     <section class="bom-split__card" aria-labelledby="split-mode">
       <h2 id="split-mode">Choose how to split this BOM</h2>
       <div class="bom-split__actions">
-        <form action="{{ options_url }}" method="post">
-          {{ form_fields() }}
-          <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="full">Full BOM Split</button>
-        </form>
+        <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.assembly_groups', upload_id=upload_id, mode='full') }}">Full BOM Split</a>
         <a class="bom-split__action" href="{{ action_url }}">Split by groups</a>
       </div>
     </section>

@@ -180,3 +180,29 @@ def test_switching_split_modes_preserves_group_assignments(workflow):
     grouped_validation = client.get(grouped.location, headers=OWNER)
     assert counts(grouped_validation.text).get("Checked items") == "1"
     assert f'href="{group_url}">Back to Groups</a>' in grouped_validation.text
+
+
+def test_full_bom_selection_is_a_preview_without_a_submission(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    options_url = upload(client, tsv_rows(
+        (1, "0007", "S-SA"), (2, "COMPONENT", "Part"), (1, "0004", "S-SA"),
+    )).location
+    preview_url = options_url + "?mode=full"
+    group_url = options_url + "?mode=groups"
+    options = client.get(options_url, headers=OWNER)
+    assert f'href="{preview_url}">Full BOM Split</a>' in options.text
+    assert f'href="{group_url}">Split by groups</a>' in options.text
+
+    preview = client.get(preview_url, headers=OWNER)
+    assert preview.status_code == 200
+    assert 'data-assembly-count>2<' in preview.text and 'data-assembly-count>0<' in preview.text
+    assert 'data-assembly-item="0007" data-source="included"' in preview.text
+    assert 'data-assembly-item="0004" data-source="included"' in preview.text
+    assert 'data-assembly-item="COMPONENT"' not in preview.text
+    assert f'href="{options_url}">Back to Split Options</a>' in preview.text
+    assert "data-transfer-form" not in preview.text
+    assert edit(client, preview_url, "full", 0, token="invalid").status_code == 403
+    assert edit(client, preview_url, "full", 0).status_code == 405
+    assert client.get(options_url.replace("/groups", "/validation"), headers=OWNER).location == options_url
+    assert edit(client, group_url, "assign", 0, target="2", item="0004").status_code == 303
