@@ -1,6 +1,7 @@
 """Kompatibilita ručních editací a přesných numerických zápisů Excelu."""
 
 from contextlib import closing
+from dataclasses import replace
 from decimal import Decimal
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -10,11 +11,13 @@ from openpyxl import load_workbook
 from openpyxl.styles import Font
 
 from app.core.excel_formatting import excel_numeric_value
+from app.core import revision_input
 from app.core.revision_export import export_bom_revision
 from app.core.revision_input import validate_revision_inputs
-from app.core.revision_xlsx import _sheet_members
-from cost_scope_fixtures import create_export, scope_of, transform_zip
-from test_revision_input import bom_row, make_tsv, make_workbook
+from app.core.revision_xlsx import XlsxRow, _sheet_members
+from cost_scope_fixtures import create_export, part, scope_of, synthetic_tsv, transform_zip
+from test_revision_export import _database
+from test_revision_input import HEADERS, bom_row, make_tsv, make_workbook
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -159,3 +162,131 @@ def test_structure_damage_does_not_pass_editable_price_matching(tmp_path, edit):
     result = validate_revision_inputs(oracle, [previous])
     assert not result.is_valid
     assert result.issues[0].code in {"unmatched_occurrence", "ambiguous_occurrence", "invalid_value"}
+
+
+@pytest.mark.parametrize("remove_one", [False, True])
+def test_repeated_occurrences_share_candidate_storage_and_remain_unambiguous(monkeypatch, remove_one):
+    root_values = bom_row(1, "00001")
+    child_values = bom_row(2, "00007", quantity="0.1", extended="0.1")
+    root, child = revision_input._historical_rows(iter((
+        XlsxRow(2, root_values, "00001", frozenset()), XlsxRow(3, child_values, "00007", frozenset()),
+    )), len(HEADERS), "BOMs")
+    count = 3000
+    original = (root, *(replace(child, row=replace(child.row, number=i + 3)) for i in range(count)))
+    numeric = list(child.row.values)
+    numeric[14] = numeric[17] = Decimal("0.10000000000000001")
+    kept_child = replace(child, quantity=numeric[14], extended_quantity=numeric[17],
+                         signature=(*child.signature[:14], numeric[14], *child.signature[15:17], numeric[17],
+                                    *child.signature[18:]), row=replace(child.row, values=tuple(numeric)))
+    retained = (root, *(replace(kept_child, row=replace(kept_child.row, number=i + 3))
+                        for i in range(count - int(remove_one))))
+    _, parents = revision_input._root_membership(original)
+    original_bisect = revision_input.bisect_right
+    candidate_lists = {}
+    def observe(choices, cursor):
+        candidate_lists[id(choices)] = len(choices)
+        return original_bisect(choices, cursor)
+    monkeypatch.setattr(revision_input, "bisect_right", observe)
+    if remove_one:
+        with pytest.raises(revision_input._InvalidInput) as error:
+            revision_input._match_rows(original, retained, parents)
+        assert error.value.issue.code == "ambiguous_occurrence"
+    else:
+        assert revision_input._match_rows(original, retained, parents) == tuple(range(count + 1))
+    # Měříme skutečně držené indexy, nikoli dobu závislou na vytížení stroje.
+    # Původní řešení drželo count samostatných seznamů délky count.
+    assert len(candidate_lists) <= 8
+    assert sum(candidate_lists.values()) <= 8 * len(original)
+
+
+def test_candidate_cache_does_not_confuse_text_with_numeric_wire_form(tmp_path):
+    child = bom_row(2, "00007", extended="0.1")
+    rows = (bom_row(1, "00001"), child, child)
+    oracle = make_tsv(tmp_path, rows)
+    previous = make_workbook(tmp_path, "typedcache", "A00", rows)
+    with closing(load_workbook(previous)) as book:
+        book["BOMs_Split"]["R4"] = "0.10000000000000001"
+        book.save(previous)
+    numeric_cell(previous, "BOMs_Split", "R3", "0.10000000000000001")
+    assert [issue.code for issue in validate_revision_inputs(oracle, [previous]).issues] == ["unmatched_occurrence"]
+
+
+@pytest.mark.parametrize("price", ["2.507", "0.1", "76.84941", "0", "1e-200"])
+@pytest.mark.parametrize("precision", [".16g", ".17g"])
+def test_numeric_price_save_forms_do_not_create_change_or_modify_decimal(tmp_path, price, precision):
+    oracle, previous, db = create_export(tmp_path, rows=(part(1, "000007", cost=price),))
+    wire = format(float(Decimal(price)), precision)
+    numeric_cell(previous, "Sourcing", "G2", wire)
+    before = {p: p.read_bytes() for p in (oracle, previous, db.path)}
+    loaded = validate_revision_inputs(oracle, [previous]).batch.workbooks[0].occurrences[0]
+    assert loaded.unit_cost == Decimal(wire) and loaded.unit_cost_numeric
+    result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")
+    assert not result.issues and not result.workbooks[0].events, result.issues
+    assert all(p.read_bytes() == value for p, value in before.items())
+    assert scope_of(previous) == scope_of(result.workbooks[0].path)
+
+
+@pytest.mark.parametrize("changed", ["2.5071", "2.507000000000001", "2.5070000000000006"])
+def test_real_current_price_change_including_adjacent_binary64_is_preserved(tmp_path, changed):
+    oracle, previous, db = create_export(tmp_path, rows=(part(1, "000007", cost="2.507"),))
+    old = Decimal(format(float(Decimal("2.507")), ".17g"))
+    numeric_cell(previous, "Sourcing", "G2", str(old))
+    oracle.write_bytes(synthetic_tsv(part(1, "000007", cost=changed)))
+    result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")
+    assert not result.issues, result.issues
+    event, = result.workbooks[0].events
+    assert (event.action, event.old_value, event.new_value) == ("Unit Cost change", old, Decimal(changed))
+    assert event.new.occurrences[0].unit_cost == Decimal(changed)
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+def test_manual_price_changes_remain_distinguishable_from_save_forms(tmp_path, as_text):
+    oracle, previous, db = create_export(tmp_path, rows=(part(1, "000007", cost="2.507"),))
+    changed = "2.5070000000000001" if as_text else "2.5070000000000006"
+    if as_text:
+        with closing(load_workbook(previous)) as book:
+            book["Sourcing"]["G2"] = changed
+            book.save(previous)
+    else:
+        numeric_cell(previous, "Sourcing", "G2", changed)
+    loaded = validate_revision_inputs(oracle, [previous]).batch.workbooks[0].occurrences[0]
+    assert loaded.unit_cost_numeric is not as_text
+    result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")
+    assert not result.issues, result.issues
+    event, = result.workbooks[0].events
+    assert (event.action, event.old_value, event.new_value) == ("Unit Cost change", Decimal(changed), Decimal("2.507"))
+
+
+def test_price_comparison_does_not_round_to_fifteen_digits(tmp_path):
+    oracle, previous, db = create_export(tmp_path, rows=(part(1, "000007", cost="1.12345678901235"),))
+    changed = Decimal("1.12345678901234567")
+    oracle.write_bytes(synthetic_tsv(part(1, "000007", cost=str(changed))))
+    result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")
+    assert not result.issues, result.issues
+    event, = result.workbooks[0].events
+    assert event.action == "Unit Cost change" and event.new_value == changed
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_mixed_price_save_forms_and_exact_fallback_preserve_conflict_checks(tmp_path, conflict):
+    rows = (bom_row(1, "00001"), bom_row(2, "00007", cost="2.507", seq="0010"),
+            bom_row(2, "00007", cost="2.507", seq="0020"))
+    oracle = make_tsv(tmp_path, rows)
+    previous = make_workbook(tmp_path, "fallback", "A00", rows)
+    wire = format(float(Decimal("2.508" if conflict else "2.507")), ".17g")
+    numeric_cell(previous, "BOMs_Split", "S3", wire)
+    result = export_bom_revision(oracle, [previous], _database(tmp_path, rows).path, tmp_path / "revision")
+    if conflict:
+        assert [issue.code for issue in result.issues] == ["ambiguous_parameter"]
+        assert result.issues[0].parameter == "Unit Cost" and not (tmp_path / "revision").exists()
+    else:
+        assert not result.issues and not result.workbooks[0].events, result.issues
+
+
+def test_numeric_price_underflow_is_not_compatible_with_zero(tmp_path):
+    oracle, previous, db = create_export(tmp_path, rows=(part(1, "000007", cost="0"),))
+    oracle.write_bytes(synthetic_tsv(part(1, "000007", cost="1e-310")))
+    result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")
+    assert not result.issues, result.issues
+    event, = result.workbooks[0].events
+    assert event.action == "Unit Cost change" and event.old_value == 0 and event.new_value == Decimal("1e-310")

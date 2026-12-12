@@ -90,6 +90,15 @@ Pevnou konečnou cenu lze upravit i tam; nesmí však sloužit k rozlišení
 jinak shodných výskytů. Neplatná cena nebo nejednoznačné přiřazení dávku
 zastaví. Nula zůstává platná cena, prázdná náhradní cena zůstává neznámá.
 
+Porovnání Unit Cost rozlišuje numerickou a textovou historickou buňku.
+U numerické připouští kromě přesné shody jen konkrétní 16/17místné zápisy
+stejného binary64 aktuální ceny, vznikající při Excel Save. Nezaokrouhluje
+ceny na 15 číslic, nepoužívá interval/toleranci ani nezaměňuje nenulovou
+cenu za nulu. Sousední rozlišitelná binary64 i přesně zadaný odlišný text
+zůstávají změnou. Při více hodnotách musí odpovídat obě celé množiny;
+nezamaskuje se tak skutečný konflikt. Původní i nové hodnoty Decimal,
+cenové výpočty a dosavadní pravidla pro prázdnou cenu zůstávají zachované.
+
 Pořadí, hierarchie, ostatní původní pole a množství nadále omezují párování.
 Přidaný, přesunutý nebo změněný řádek, který nemá jednoznačný protějšek,
 se nepřiřazuje odhadem. Dosavadní formát ale ukládá jen ponechanou

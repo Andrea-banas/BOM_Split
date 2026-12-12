@@ -88,15 +88,87 @@ firemní uploady, databáze a místní konfigurace nebyly součástí ověření
 
 - Podporovaná je jen přesná známá definice doplňku a prázdné datové vazby.
   Jiná verze nebo doplněk vyžaduje samostatné bezpečnostní posouzení.
-- Dosavadní přesné porovnání Unit Cost není v tomto úkolu změněno na
-  numerickou kompatibilitu O/R. Doplňkový syntetický COM test ceny 2,507
-  potvrdil, že po Excel Save může vykázat drobnou Unit Cost change pouze
-  kvůli XML zápisu ceny. Obě revize přesto bezpečně vznikly; množství,
-  nové ceny a Total Cost se tím nemění. Tato hranice je výslovně předaná,
-  nikoli zakrytá obecnou tolerancí cen.
+- Falešná Unit Cost change po Save ceny 2,507, původně doložená v commitu
+  58ea097, je opravena níže uvedenou korekcí po Code Review. Rozlišitelné
+  změny a textové přesné ceny se nadále porovnávají bez obecné tolerance.
 - Formát nemá nezávislou evidenci všech původně ponechaných výskytů;
   nelze slíbit detekci každého smazání řádku, které stále ponechá platnou
   jednoznačnou podposloupnost. Podrobnosti jsou v revizní specifikaci.
 - Souhrnná diagnostika nebyla přepracována. PR zůstává otevřený,
   bez sloučení do main. V Gitu jsou jen kód, syntetické generátory/testy
   a dokumentace, nikoli sešity, databáze, uploady nebo firemní hodnoty.
+
+## Korekce po Code Review commitu 58ea097
+
+Opraveny jsou pouze dva požadované body. Nevznikl další klon, prostředí,
+databázové schéma, exportní formát ani nový dokument QA.
+
+### Párování opakovaných výskytů
+
+Candidate cache sdílí existující seřazené indexové seznamy podle identity,
+O/R a jejich datových typů. Nevytváří sloučený seznam pro každý řádek.
+Nejlevější/nejpravější přiřazení používá binární hledání přímo v nejvýše
+čtyřech seznamech; kontrola jednoznačnosti a původního pořadí se nemění.
+Paměť nemá původní kvadratickou složku pro n shodných výskytů.
+
+Regresní test s 3000 opakovanými řádky kontroluje sdílené seznamy a odmítne
+nejednoznačnost po odstranění jednoho výskytu. Další test brání zaměnění
+textové a numerické buňky v cache. Samostatná syntetická diagnostika pro
+1000 a 4000 výskytů použila v obou případech jen dva seznamy, obsahující
+1001 a 4001 indexů; orientační časy s tracemalloc byly 0,054 a 0,2124 s.
+Nejde o časový limit testu závislý na vytížení stroje.
+
+### Unit Cost po Excel Save
+
+Původ numerické buňky se přenáší interně ze Sourcing nebo náhradní ceny
+BOMs_Split. Porovnání přijme pouze přesnou shodu nebo konkrétní 16/17místné
+zápisy téhož binary64 aktuální ceny. U textové buňky zůstává přesná shoda.
+Nevznikla obecná tolerance, zaokrouhlení na 15 číslic ani změna hodnot
+používaných ve výpočtech. Obě množiny známých cen musí odpovídat celé;
+skutečný konflikt se nadále odmítne.
+
+Testy pokrývají cenu 2,507, 0,1, 76,84941, nulu, malá čísla, oba zápisy,
+sousední binary64, rozlišitelné změny z Oracle i ruční editace, přesný
+text, zachování vícemístných Decimal, náhradní cenu a konfliktní výskyty.
+
+### Výsledky a skutečný Excel
+
+Obě opravy byly dokončeny před spuštěním kompletní regrese:
+
+- Cílená sada: **114 prošlo, 0 selhání**, 36,10 s.
+- Kompletní sada: **641 testů a 47 podtestů prošlo, 0 selhání**,
+  179,81 s, exit code 0; všech 619 dosavadních testů a 22 nových.
+- `pip check`: `No broken requirements found.`
+- Excel COM 16.0 znovu uložil cenu kořene 2,507 beze změny. Falešná
+  cenová událost nevznikla v A01 ani A02. Současné skutečné ruční změny
+  jiné ceny na 7,25 a 8,5 se správně zaznamenaly.
+- A00 → A01 → A02 zachoval historii, formátování, rozměry, vzorec,
+  jeho uložený výsledek, CostScope a nezměněné syntetické vstupy/SQLite.
+  Známý doplněk ve výsledných sešitech není. Při těchto korekcích nebyl
+  neúspěšný test ani vynechaný regresní scénář.
+
+Stejný místní runner jako výše; cílený výběr byl
+`tests/test_revision_excel_compatibility.py tests/test_revision_parameters.py tests/test_revision_input.py`.
+Logy jsou uloženy mimo Git v existujícím schváleném adresáři:
+
+```text
+%LOCALAPPDATA%\BOM_Split\manual-v1.1.1-3263849\diagnostics\
+  review-108a-targeted.log
+  review-108a-full.log
+  review-108a-excel.log
+  review-108a-performance.json
+  review-108a-runtime-verification.json
+```
+
+Vlastní dočasné adresáře `C:\BST\rj2huw8g2`, `C:\BST\rxlsv09kt` a
+`C:\BST\r108a-cn9o2_it` byly uklizeny; vlastní Excel byl ukončen.
+Skutečná databáze nebyla použita pro automatické testy. Pro ruční aplikaci
+se používá pouze čtení existující reálné databáze; kontrola předání ověřuje
+cestu pracovní kopie, commit a otisk kódu, režim ro, zakázané editace,
+HTTP dostupnost a nezměněný hash databáze. Provozní konfigurace, záznam
+instance a aplikační logy zůstávají v existujícím runtime mimo Git.
+
+Přesnost, kterou historický XLSX již předtím nevratně ztratil, nelze
+rekonstruovat. Kompatibilita číselných zápisů nepředstírá obnovení takových
+dat. Další hranice známého doplňku a evidence odstraněných řádků výše
+zůstávají beze změny.
