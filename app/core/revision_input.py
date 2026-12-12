@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 from typing import Iterable, Iterator
 from xml.etree.ElementTree import ParseError
@@ -308,37 +309,56 @@ def _root_membership(rows: tuple[_HistoryRow, ...]) -> tuple[tuple[str, ...], di
 
 def _match_rows(
     original: tuple[_HistoryRow, ...], retained: tuple[_HistoryRow, ...], parents: dict[int, tuple[str, ...]],
+    unit_cost_column: int | None = None,
 ) -> tuple[int, ...]:
     positions: dict[tuple[object, ...], list[int]] = defaultdict(list)
+
+    def identity(row: _HistoryRow) -> tuple[object, ...]:
+        # Cena není identita výskytu. Její vynechání nesmí obejít kontrolu jednoznačnosti.
+        return tuple(value for column, value in enumerate(row.signature)
+                     if column not in (14, 17, unit_cost_column))
+
+    def quantity_forms(value: Decimal) -> set[tuple[Decimal, bool]]:
+        projected = excel_numeric_value(value)
+        # Přesný zápis binary64 používaný Excelem, nikoli interval/tolerance.
+        binary = float(projected)
+        wires = {Decimal(format(binary, precision)) for precision in (".16g", ".17g")}
+        return {(value, False), (projected, False)} | {(wire, True) for wire in wires if float(wire) == binary}
+
     for index, row in enumerate(original):
-        positions[row.signature].append(index)
-        # Starší list může mít přesný zápis. Dnešní export může O a R uložit v přesnosti Excelu.
-        excel_signature = list(row.signature)
         try:
-            excel_signature[14] = excel_numeric_value(row.quantity)
-            excel_signature[17] = excel_numeric_value(row.extended_quantity)
+            forms = product(quantity_forms(row.quantity), quantity_forms(row.extended_quantity))
         except ArithmeticError:
             raise _InvalidInput("invalid_value", "Historické množství je mimo rozsah XLSX.",
                                 sheet="BOMs", row=row.row.number, item=row.item_key) from None
-        projected = tuple(excel_signature)
-        if projected != row.signature:
-            positions[projected].append(index)
+        base = identity(row)
+        for (quantity, numeric_o), (extended, numeric_r) in forms:
+            positions[(base, quantity, extended, numeric_o, numeric_r)].append(index)
+
+    def candidates(row: _HistoryRow) -> list[int]:
+        base = identity(row)
+        # Textová přesná čísla se nikdy nepovažují za výsledek uložení numerické buňky.
+        numeric_o = isinstance(row.row.values[14], Decimal)
+        numeric_r = isinstance(row.row.values[17], Decimal)
+        return sorted({index for o, r in product((False, True) if numeric_o else (False,),
+                                                 (False, True) if numeric_r else (False,))
+                       for index in positions.get((base, row.quantity, row.extended_quantity, o, r), ())})
+
+    matches = tuple(candidates(row) for row in retained)
     # Nejlevější a nejpravější úplná podposloupnost ohraničí všechna přípustná přiřazení.
     earliest = []
     cursor = -1
-    for row in retained:
-        candidates = positions[row.signature]
-        location = bisect_right(candidates, cursor)
-        if location == len(candidates):
+    for row, choices in zip(retained, matches, strict=True):
+        location = bisect_right(choices, cursor)
+        if location == len(choices):
             raise _InvalidInput("unmatched_occurrence", "Ponechaný řádek nelze v původním pořadí přiřadit k BOMs.",
                                 sheet="BOMs_Split", row=row.row.number, item=row.item_key)
-        cursor = candidates[location]
+        cursor = choices[location]
         earliest.append(cursor)
     cursor = len(original)
     latest = []
-    for row in reversed(retained):
-        candidates = positions[row.signature]
-        cursor = candidates[bisect_left(candidates, cursor) - 1]
+    for choices in reversed(matches):
+        cursor = choices[bisect_left(choices, cursor) - 1]
         latest.append(cursor)
     for row, left, right in zip(retained, earliest, reversed(latest), strict=True):
         if left != right:
@@ -429,7 +449,7 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         cost_scope = reader.cost_scope
         if cost_scope is not None:
             cost_scope.validate_roots(roots)
-        indexes = _match_rows(original, retained, parents)
+        indexes = _match_rows(original, retained, parents, columns.unit_cost)
         sourcing = _read_sourcing(reader.rows("Sourcing", 0))
 
     full_bom: FullBomIndex = {root: {} for root in roots}
@@ -454,8 +474,11 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         historical_metadata = sourcing.get((old.item_key, description, item_type))
         metadata = historical_metadata or _Sourcing(None, None, None)
         unit_cost = metadata.unit_cost
-        if unit_cost is None and columns.unit_cost is not None:
-            unit_cost = _number(values[columns.unit_cost], "Unit Cost", "BOMs", old.row.number, old.item_key, column=columns.unit_cost + 1, optional=True)
+        if columns.unit_cost is not None:
+            split_cost = _number(kept.row.values[columns.unit_cost], "Unit Cost", "BOMs_Split", kept.row.number,
+                                 old.item_key, column=columns.unit_cost + 1, optional=True)
+            if unit_cost is None:
+                unit_cost = split_cost
         occurrences.append(HistoricalOccurrence(
             assembly, old.row.item_text, old.item_key, description, oracle_revision, item_type,
             _text(values[columns.item_seq]) or None, old.quantity, old.extended_quantity,

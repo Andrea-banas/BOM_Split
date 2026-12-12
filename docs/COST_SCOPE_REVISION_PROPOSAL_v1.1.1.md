@@ -118,3 +118,10 @@ a `webextension`. Existující ochrana revizí takto uložené sešity odmítá
 jako `unsafe_workbook`; nebyla oslabena. Zachování metadat proto nelze
 zaměňovat za podporu těchto dodatečných rozšíření Excelu.
 Úplný protokol: [QA 1.07a](QA_v1.1.1_1.07a.md).
+
+Následný úkol 1.08a doplnil přísně validovaný datový snímek právě tohoto
+známého nenavázaného doplňku a kompatibilitu číselných zápisů i pasivního
+historického formátování po Excel Save. Výše uvedená blokace popisuje
+výchozí stav 1.07a. Aktuální pravidla jsou v
+[REVISION_SPEC.md](../REVISION_SPEC.md); neznámé doplňky a aktivní obsah
+zůstávají blokované a schéma CostScope se nemění.

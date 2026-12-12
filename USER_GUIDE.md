@@ -194,6 +194,20 @@ v [REVISION_SPEC.md](REVISION_SPEC.md).
    například `rev.C00.xlsx` → `rev.C01.xlsx`; písmeno zůstane stejné.
    Původní soubory se nepřepisují.
 
+Před nahráním můžete v listu **Sourcing** upravit **Unit Cost**, **Sourcing**
+a **Material type** a sešit běžně uložit v Excelu. Tyto hodnoty budou
+historickým základem porovnání; aktuální ceny se nadále čtou z nového TSV
+a sourcing z databáze. Databáze se úpravou sešitu nemění. Cenu lze upravit
+i v **BOMs_Split**, pokud výskyt zůstane jednoznačný; neprázdná cena
+z **Sourcing** má přednost. Množství, identifikátory a pořadí historických
+řádků neměňte a řádky nemažte.
+
+Běžné uložení numerických buněk a podporované formátování jsou přípustné.
+Známý nenavázaný webový doplněk Excelu se při revizi odstraní pouze
+z pracovního snímku; původní sešit se nepřepíše. Neznámá rozšíření, externí
+odkazy a aktivní obsah mohou zpracování nadále zastavit. Přesná omezení
+popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
+
 Každý aktualizovaný sešit zachová původní základní listy i podporované
 historické listy a přidá detailní `Revision_<revize>`. Společný report má
 jeden list `Revision Report` a poslední sloupec **First Item Record**:
