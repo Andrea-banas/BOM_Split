@@ -1,11 +1,12 @@
 const board = document.querySelector(".bom-split [data-assembly-board]");
 if (board) {
   const assemblySearch = board.querySelector("[data-assembly-search]");
+  const fullBom = board.hasAttribute("data-full-bom-selection");
   const rows = [...board.querySelectorAll("[data-assembly-row]")];
-  const preview = board.hasAttribute("data-full-bom-preview");
+  if (fullBom) rows.sort((left, right) => Number(left.dataset.assemblyOrder) - Number(right.dataset.assemblyOrder));
   const emptyMessages = [...board.querySelectorAll("[data-assembly-empty]")];
   const destinations = [...board.querySelectorAll("[data-destination]")];
-  const continueButton = board.querySelector("[data-preview-continue]");
+  const continueButton = board.querySelector("[data-full-continue]");
   const labels = rows.map((row) => [...row.querySelectorAll(".bom-split__item, .bom-split__assembly-description")]
     .map((label) => label.textContent).join(" ").toLowerCase());
   const filter = () => {
@@ -16,10 +17,10 @@ if (board) {
     for (const message of emptyMessages) {
       const zone = message.closest("[data-destination]");
       const items = [...zone.querySelectorAll("[data-assembly-row]")];
-      message.hidden = (preview && !items.length) || items.some((row) => !row.hidden);
-      if (preview) {
+      message.hidden = (fullBom && !items.length) || items.some((row) => !row.hidden);
+      if (fullBom) {
         zone.querySelector("[data-assembly-count]").textContent = items.length;
-        zone.querySelector("[data-preview-empty]").hidden = items.length > 0;
+        zone.querySelector("[data-full-empty]").hidden = items.length > 0;
         if (zone.dataset.destination === "included") continueButton.disabled = !items.length;
       }
     }
@@ -33,13 +34,17 @@ if (board) {
   let dragging = null;
   let submitting = false;
   window.addEventListener("pageshow", () => { submitting = false; });
-  continueButton?.addEventListener("click", () => {
-    status.textContent = "Selection complete. Validation is unavailable in this preview.";
+  if (fullBom) board.addEventListener("submit", (event) => {
+    if (submitting || continueButton.disabled) {
+      event.preventDefault();
+      return;
+    }
+    submitting = true;
   });
 
   function canPlace(tile, destination) {
     const target = destination.dataset.destination;
-    return tile.dataset.source !== target && (preview || !target ||
+    return tile.dataset.source !== target && (fullBom || !target ||
       ![...destination.querySelectorAll("[data-assembly-item]")]
         .some((existing) => existing.dataset.assemblyItem === tile.dataset.assemblyItem));
   }
@@ -58,14 +63,15 @@ if (board) {
     if (submitting || !canPlace(tile, destination)) return;
     const target = destination.dataset.destination;
     const source = tile.dataset.source;
-    if (preview) {
+    if (fullBom) {
       const row = tile.closest("[data-assembly-row]");
-      const list = destination.querySelector("[data-preview-items]");
+      const list = destination.querySelector("[data-full-items]");
       const next = rows.slice(rows.indexOf(row) + 1).find((item) => item.parentElement === list);
       const item = tile.dataset.assemblyItem;
       const description = tile.querySelector(".bom-split__assembly-description")?.textContent;
       list.insertBefore(row, next || null);
       tile.dataset.source = target;
+      row.querySelector("[data-full-item]").disabled = target !== "included";
       tile.setAttribute("aria-label", `Select ${item} from ${target} assemblies${description ? `, ${description}` : ""}`);
       selectTile(null);
       status.textContent = `Moved ${item} to ${target} assemblies.`;
@@ -92,7 +98,7 @@ if (board) {
     } else if (selected && event.target.closest("[data-place]")) {
       const tile = selected;
       transfer(tile, event.target.closest("[data-destination]"));
-      if (preview) tile.focus();
+      if (fullBom) tile.focus();
     }
   });
 
@@ -109,7 +115,7 @@ if (board) {
     if (!tile) return;
     dragging = tile;
     selectTile(null);
-    event.dataTransfer.effectAllowed = preview ? "move" : "copyMove";
+    event.dataTransfer.effectAllowed = fullBom ? "move" : "copyMove";
     event.dataTransfer.setData("application/x-bom-assembly", "assembly");
   });
   board.addEventListener("dragend", () => {
@@ -120,7 +126,7 @@ if (board) {
     zone.addEventListener("dragover", (event) => {
       if (!dragging || !canPlace(dragging, zone)) return;
       event.preventDefault();
-      const copy = !preview && zone.dataset.destination && (!dragging.dataset.source || event.ctrlKey);
+      const copy = !fullBom && zone.dataset.destination && (!dragging.dataset.source || event.ctrlKey);
       event.dataTransfer.dropEffect = copy ? "copy" : "move";
       zone.classList.add("bom-split__drop-target--active");
     });

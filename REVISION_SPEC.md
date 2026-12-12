@@ -11,6 +11,16 @@ sešitů BOM Split ve formátu XLSX. Každý sešit se zpracuje samostatně podl
 svých kořenových sestav. Stejný aktuální TSV platí pro celou dávku. Aplikace
 zdrojové soubory ani sourcingovou databázi při generování nemění.
 
+Sešity Full BOM Split v1.1.1 s vyřazenými sestavami obsahují v `BOMs` pouze
+zahrnuté kořeny a jejich původní podstromy. Revize přebírá tento rozsah
+kořenů a zachovává osm základních listů i pojmenování souboru. Její dosavadní
+oceňování ale hledá Unit Cost, měnu a cenovou jednotku v celém aktuálním TSV
+pro požadované Item. Full BOM Split v1.1.1 je hledá pouze v zahrnutých
+podstromech. Při následné revizi se proto může nově projevit cenový konflikt
+z jiného podstromu nebo se doplnit cena, která v zahrnutém rozsahu chyběla.
+Rozsah množství se tím nerozšiřuje. Sjednocení rozsahu oceňování revizí
+není součástí úkolu v1.1.1–1.06.
+
 Aktuální TSV je tab-separated Oracle export v podporovaném kódování UTF-8
 nebo UTF-16. Má nejméně sloupce A–R se záhlavími `Level`, `Item`,
 `Description`, `Type`, `Quantity` a `Extended Quantity` na stejných

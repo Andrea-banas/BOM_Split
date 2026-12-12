@@ -1,9 +1,9 @@
 {% extends "bom_split/workflow_base.html" %}
-{% set step = 'Full BOM Split' if show_full_preview else ('Groups' if show_groups else 'Split Options') %}
+{% set step = 'Full BOM Split' if show_full_bom else ('Groups' if show_groups else 'Split Options') %}
 {% block title %}New BOM Split · {{ step }}{% endblock %}
 {% block head %}
   {{ super() }}
-  {% if show_groups or show_full_preview %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
+  {% if show_groups or show_full_bom %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -41,36 +41,42 @@
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
     {% set options_url = url_for('.assembly_groups', upload_id=upload_id) %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id, mode='groups') %}
-    {% if show_full_preview %}
-    <div data-assembly-board data-full-bom-preview>
+    {% if show_full_bom %}
+    <form method="post" action="{{ url_for('.assembly_groups', upload_id=upload_id, mode='full') }}"
+          data-assembly-board data-full-bom-selection data-full-selection-form>
+      {{ form_fields() }}
+      <input type="hidden" name="action" value="confirm_full">
       <p>Drag an assembly between lists, or select it and choose a destination.</p>
       <input type="search" aria-label="Search Item or Description" placeholder="Search Item or Description" data-assembly-search>
       <p class="bom-split__selection-status" role="status" data-selection-status></p>
       <div class="bom-split__group-layout">
         {% for destination, label in (('included', 'Included assemblies'), ('excluded', 'Excluded assemblies')) %}
-        {% set items = roots if destination == 'included' else () %}
+        {% set items = roots | selectattr('0', 'in', included_items) | list if destination == 'included' else roots | rejectattr('0', 'in', included_items) | list %}
         <section class="bom-split__card bom-split__group bom-split__drop-target" aria-labelledby="{{ destination }}-assemblies" data-destination="{{ destination }}">
           <div class="bom-split__card-top">
             <h2 id="{{ destination }}-assemblies">{{ label }} <span class="bom-split__status" data-assembly-count>{{ items | length }}</span></h2>
             <button type="button" class="bom-split__action" data-place aria-label="Move to {{ label | lower }}" disabled>Move here</button>
           </div>
-          <ul class="bom-split__assembly-list" data-preview-items>
+          <ul class="bom-split__assembly-list" data-full-items>
             {% for item, description in items %}
-            <li data-assembly-row>{{ assembly(item, description, destination, source_label=label | lower) }}</li>
+            <li data-assembly-row data-assembly-order="{{ root_order[item] }}">
+              <input type="hidden" name="item" value="{{ item }}" data-full-item{% if destination == 'excluded' %} disabled{% endif %}>
+              {{ assembly(item, description, destination, source_label=label | lower) }}
+            </li>
             {% endfor %}
           </ul>
-          <p data-preview-empty{% if items %} hidden{% endif %}>Drop assemblies here</p>
+          <p data-full-empty{% if items %} hidden{% endif %}>Drop assemblies here</p>
           <p data-assembly-empty role="status" hidden>No matching assemblies.</p>
         </section>
         {% endfor %}
       </div>
-      <p id="full-bom-preview-note">Preview only. Validation and export are unavailable.</p>
+      <p>Only included assemblies and their descendants will be processed and priced.</p>
       <div class="bom-split__group-toolbar">
         <a class="bom-split__action" href="{{ options_url }}">Back to Split Options</a>
         <span><strong>Expected output:</strong> 1 XLSX</span>
-        <button type="button" class="bom-split__action bom-split__action--primary" aria-describedby="full-bom-preview-note" data-preview-continue disabled>Continue to validation</button>
+        <button type="submit" class="bom-split__action bom-split__action--primary" data-full-continue{% if not included_items %} disabled{% endif %}>Continue to validation</button>
       </div>
-    </div>
+    </form>
     {% elif not show_groups %}
     <section class="bom-split__card" aria-labelledby="split-mode">
       <h2 id="split-mode">Choose how to split this BOM</h2>

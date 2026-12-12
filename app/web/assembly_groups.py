@@ -55,15 +55,26 @@ class GroupDraft:
         return self.confirmed and (self.full_bom is not None or (bool(self.groups) and all(self.groups)))
 
 
-def confirm_full_bom(draft: GroupDraft, bom: BomImport, filename: str, upload_id: UUID) -> GroupDraft:
+def confirm_full_bom(
+    draft: GroupDraft, bom: BomImport, filename: str, upload_id: UUID, submitted: Sequence[str],
+) -> GroupDraft:
     ranges = _index_root_ranges(bom)
     if not ranges:
         raise GroupEditError("Full BOM Split requires at least one Level 1 assembly.")
+    # Výběr je povinný i bez JavaScriptu. Neznámé, prázdné a duplicitní klíče
+    # ověříme před převodem na množinu, aby se chyba neskrývala deduplikací.
+    items = tuple(normalize_item(item) for item in submitted)
+    try:
+        requested = AssemblyGroup(1, items)
+    except BomSelectionError:
+        raise GroupEditError("Include at least one assembly and select each Item exactly once.") from None
+    _validate_selection(bom, (requested,))
     stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(filename).stem).strip("_-")[:16] or "Oracle"
-    group = AssemblyGroup(1, tuple(ranges), f"{stem}_{upload_id.hex}")
-    _validate_selection(bom, (group,))
+    # Pořadí přijatého formuláře nesmí změnit původní pořadí kořenů.
+    included = set(items)
+    group = AssemblyGroup(1, tuple(item for item in ranges if item in included), f"{stem}_{upload_id.hex}")
     next_index = 0
-    for (span,) in ranges.values():
+    for span in sorted((span for spans in ranges.values() for span in spans), key=lambda span: span.start):
         if span.start != next_index:
             break
         next_index = span.stop

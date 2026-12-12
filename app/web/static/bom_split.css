@@ -277,12 +277,12 @@
 
 @container bom-split-layout (min-width: 39rem) {
   .bom-split .bom-split__group-grid,
-  .bom-split [data-full-bom-preview] .bom-split__group-layout {
+  .bom-split [data-full-bom-selection] .bom-split__group-layout {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.bom-split [data-full-bom-preview] .bom-split__group-layout {
+.bom-split [data-full-bom-selection] .bom-split__group-layout {
   align-items: stretch;
 }
 
@@ -373,7 +373,7 @@
   cursor: default;
 }
 
-.bom-split :is(.bom-split__group-layout, [data-full-bom-preview]) input[type="search"] {
+.bom-split :is(.bom-split__group-layout, [data-full-bom-selection]) input[type="search"] {
   box-sizing: border-box;
   width: 100%;
   padding: 0.35rem 0.5rem;

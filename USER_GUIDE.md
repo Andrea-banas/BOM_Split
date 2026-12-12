@@ -91,13 +91,18 @@ Webový import přijímá soubor do 8 MiB.
 1. Na kartě **New BOM Split** nahrajte jeden Oracle TSV a stiskněte
    **Continue**.
 2. Zvolte způsob výběru sestav:
-   - **Full BOM Split** otevře náhled výběru kořenových sestav `Level = 1`.
+   - **Full BOM Split** otevře výběr kořenových sestav `Level = 1`.
      Všechny sestavy začínají v **Included assemblies**. Lze je vyhledat
      podle Item nebo Description, přetáhnout mezi oběma seznamy nebo vybrat
      a přesunout tlačítkem **Move here**. Počítadla ukazují celé seznamy
-     i při vyhledávání. Očekávaným výstupem je jeden XLSX. V této fázi
-     náhled nespouští validaci ani export. **Back to Split Options** vrátí
-     uživatele k výběru režimu.
+     i při vyhledávání. **Continue to validation** potvrdí výběr na serveru;
+     alespoň jedna jednoznačná sestava musí zůstat zahrnutá. Vyřazené kořeny
+     i všichni jejich potomci se vynechají před kontrolou sourcingu a hledáním
+     cen, včetně kontrol měny a cenové jednotky. Stejný Item v zahrnutém
+     podstromu zůstává zpracován. Očekávaným výstupem je jeden XLSX.
+     **Back to Full BOM Split** z validace obnoví poslední potvrzené rozdělení;
+     změny v seznamu se ukládají až novým potvrzením. **Back to Split Options**
+     vrátí uživatele k výběru režimu.
    - **Split by groups** otevře pracovní plochu skupin. Začíná se třemi
      skupinami; tlačítka **New group** a **Delete** umožní upravit jejich
      počet. Vyhledejte sestavu podle Item nebo Description, přetáhněte ji
@@ -106,7 +111,7 @@ Webový import přijímá soubor do 8 MiB.
      přetažení se stisknutým **Ctrl** ji zkopírujete. Jeden kořen může být
      ve více skupinách, v každé skupině však pouze jednou. Nejednoznačné
      kořeny se vybrat nedají.
-3. V režimu skupin zkontrolujte **Expected output** a pokračujte tlačítkem
+3. Zkontrolujte **Expected output** a pokračujte tlačítkem
    **Continue to validation**. **Change split mode** zachová přiřazené
    sestavy; **Change file** nahradí vstup až po úspěšné validaci nového TSV.
 4. Ve **Sourcing validation** ověřte chybějící nebo neplatné údaje. Tabulku
@@ -122,6 +127,10 @@ Webový import přijímá soubor do 8 MiB.
 6. Stáhněte sešit nebo společný ZIP na stránce **Export completed**.
    Výstupy obsahují BOM Split + COST a osm základních listů. Ceny pocházejí
    z aktuálního Oracle TSV; sourcing a materiálový typ z databáze.
+   V režimu **Full BOM Split** obsahují také listy **BOMs** a **BOMs_Split**
+   pouze zahrnuté podstromy. Prázdná cena se nepřebírá z vyřazené sestavy;
+   nula je platná cena. Výpočet **Total cost** a osm výstupních listů
+   zůstávají stejné.
 
 ## Sourcing Database
 
@@ -151,6 +160,14 @@ a data. Časy auditu jsou v UTC. Uživatelé bez editovacího oprávnění mohou
 katalog a audit pouze číst.
 
 ## BOM Revision
+
+Sešit vytvořený s vyřazenými sestavami je platným vstupem revize; její kořeny
+se převezmou z listu **BOMs**. **BOM Revision** nadále hledá ceny v celém
+aktuálním TSV, zatímco nový **Full BOM Split** pouze v zahrnutých podstromech.
+Stejný Item v jiné sestavě proto může při revizi způsobit cenový konflikt
+nebo doplnit dříve prázdnou cenu. Takovou změnu je nutné posoudit při revizi;
+vyřazené sestavy se tím nevracejí do rozsahu množství. Podrobnosti jsou v
+[REVISION_SPEC.md](REVISION_SPEC.md).
 
 1. Na kartě **BOM Revision** nahrajte právě jeden aktuální Oracle TSV a jeden
    nebo více původních sešitů `BOM_Sourcing_Split` ve formátu XLSX. Každý

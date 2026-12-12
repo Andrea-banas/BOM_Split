@@ -210,7 +210,7 @@
       {% if revision_workflow %}
       <a class="bom-split__action" href="{{ url_for('.revision_upload') }}">Back to Upload</a>
       {% else %}
-      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id, mode=none if full_bom else 'groups') }}">{{ "Back to Split Options" if full_bom else "Back to Groups" }}</a>
+      <a class="bom-split__action" href="{{ url_for('.assembly_groups', upload_id=upload_id, mode='full' if full_bom else 'groups') }}">{{ "Back to Full BOM Split" if full_bom else "Back to Groups" }}</a>
       {% endif %}
       <button type="submit" class="bom-split__action bom-split__action--primary"
               {% if not ready %}disabled{% endif %}>{{ "Generate revision" if revision_workflow else "Continue" }}</button>

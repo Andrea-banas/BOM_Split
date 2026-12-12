@@ -17,7 +17,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from .bom_export import ExcelPrecisionWarning
 from .bom_import import _decode, _read_record
-from .cost_lookup import lookup_unit_costs
+from .cost_lookup import CostRowScope, included_cost_lines, lookup_unit_costs
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
 )
@@ -62,10 +62,13 @@ class CostExportResult:
     unit_costs: Mapping[str, Decimal | None] = field(default_factory=dict, compare=False, repr=False)
 
 
-def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decimal | None]) -> None:
+def _validate_price_metadata(
+    paths: tuple[Path, ...], prices: Mapping[str, Decimal | None], source_lines: CostRowScope | None = None,
+) -> None:
     # Jednotka běžného BOM množství sama o sobě neurčuje jednotku ceny.
     seen: dict[tuple[str, str], tuple[str, str, Path]] = {}
     for path in paths:
+        included = included_cost_lines(path, source_lines)
         with StringIO(_decode(path.read_bytes()), newline="") as stream:
             reader = csv.reader(stream, delimiter="\t", strict=True)
             headers = [name.strip().casefold() for name in next(reader)]
@@ -80,6 +83,8 @@ def _validate_price_metadata(paths: tuple[Path, ...], prices: Mapping[str, Decim
                 continue
             while (record := _read_record(reader)) is not None:
                 line, cells = record
+                if included is not None and line not in included:
+                    continue
                 if len(cells) <= max(1, cost_column) or not cells[cost_column].strip():
                     continue
                 item = normalize_item(cells[1])
@@ -144,7 +149,8 @@ def _extend_cost_columns(sheet: Worksheet) -> None:
 
 
 def export_cost_workbook(
-    xlsx_path: str | Path, tsv_paths: str | Path | Iterable[str | Path]
+    xlsx_path: str | Path, tsv_paths: str | Path | Iterable[str | Path],
+    *, source_lines: CostRowScope | None = None,
 ) -> CostExportResult:
     """Vytvoří nový sešit se suffixem _COST vedle původního XLSX."""
     source = Path(xlsx_path)
@@ -172,9 +178,9 @@ def export_cost_workbook(
                 for (cell,) in sheet.iter_rows(min_row=2, max_col=1)
                 if (item := normalize_item(_item_text(cell)))
             }
-            lookup = lookup_unit_costs(paths, items.values())
+            lookup = lookup_unit_costs(paths, items.values(), source_lines=source_lines)
             if any(price is not None for price in lookup.prices.values()):
-                _validate_price_metadata(paths, lookup.prices)
+                _validate_price_metadata(paths, lookup.prices, source_lines)
             numeric = ExcelNumericValues()
             numeric.preserve_from(source)
             _extend_cost_columns(sheet)
