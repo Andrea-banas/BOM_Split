@@ -24,6 +24,7 @@ from .bom_export import (
 from .bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
 from .cost_export import CostDataError, CostExportError, export_cost_workbook
 from .cost_lookup import UnitCostLookupError, UnitCostValidationError
+from .cost_scope import CostScope, CostScopeError, verify_saved_cost_scope
 from .database import DatabaseSchemaError, ItemDatabase
 from .excel_numeric_xml import ExcelNumericValues
 from .item_normalization import normalize_item
@@ -225,8 +226,15 @@ def _render_batch(
         work.mkdir()
         try:
             original = work / "BOM_Sourcing_Split_current.xlsx"
-            warnings = _save_workbook(original, group.group, group.split, group.aggregation)
-            cost = export_cost_workbook(original, oracle.path)
+            scope = CostScope.for_bom(group.group.bom) if previous.cost_scope is not None else None
+            if scope is None:
+                warnings = _save_workbook(original, group.group, group.split, group.aggregation)
+                cost = export_cost_workbook(original, oracle.path)
+            else:
+                warnings = _save_workbook(original, group.group, group.split, group.aggregation, cost_scope=scope)
+                cost = export_cost_workbook(original, oracle.path, source_lines={
+                    oracle.path: frozenset(row.line_number for row in group.group.bom.rows),
+                })
             split = compare_split(previous, group, cost.unit_costs, oracle.original.name)
             if split.issues:
                 issues.extend(split.issues)
@@ -244,13 +252,14 @@ def _render_batch(
                 target = output / previous.output_name
                 numeric.save(book, target, sheet_payloads=history_xml)
                 _verify_workbook(target, tuple(book.sheetnames))
+                verify_saved_cost_scope(target, scope)
             results.append(WorkbookRevisionResult(
                 previous.path.name, destination / target.name, events,
                 warnings + cost.precision_warnings + detail_warnings,
             ))
         except UnitCostValidationError as error:
             issues.extend(_price_issues(error, previous.path.name))
-        except RevisionXlsxError as error:
+        except (RevisionXlsxError, CostScopeError) as error:
             issues.append(RevisionIssue(
                 error.code, str(error), previous.path.name, error.sheet, error.row, cell=error.cell,
                 found=error.found, expected=error.expected, user_reason=error.user_reason, remedy=error.remedy,

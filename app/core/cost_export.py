@@ -9,6 +9,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Iterable, Mapping
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.cell import get_column_letter, range_boundaries
@@ -16,8 +17,10 @@ from openpyxl.worksheet.table import TableColumn
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .bom_export import ExcelPrecisionWarning
-from .bom_import import _decode, _read_record
+from .bom_import import _decode, _read_record, import_bom
+from .bom_selection import AssemblyGroup, select_assembly_groups
 from .cost_lookup import CostRowScope, included_cost_lines, lookup_unit_costs
+from .cost_scope import read_cost_scope, validate_workbook_scope, verify_saved_cost_scope
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
 )
@@ -164,9 +167,21 @@ def export_cost_workbook(
         raise CostExportError("Zadejte alespoň jeden Oracle TSV se sloupcem Unit Cost.")
 
     warnings: list[ExcelPrecisionWarning] = []
+    with ZipFile(source) as archive:
+        scope = read_cost_scope(archive)
     with source.open("rb") as stream:
         book = load_workbook(stream)
         try:
+            if scope is not None:
+                validate_workbook_scope(book, scope)
+                # Značka platí i při samostatném přecenění přes CLI.
+                expected_lines = {}
+                for path in paths:
+                    selected, = select_assembly_groups(import_bom(path), (AssemblyGroup(1, scope.roots),))
+                    expected_lines[path] = frozenset(row.line_number for row in selected.bom.rows)
+                if source_lines is not None and source_lines != expected_lines:
+                    raise CostExportError("Rozsah řádků COST neodpovídá metadatům zahrnutých sestav.")
+                source_lines = expected_lines
             if "Sourcing" not in {sheet.title for sheet in book.worksheets}:
                 raise CostExportError("Chybí list Sourcing.")
             sheet = book["Sourcing"]
@@ -220,6 +235,7 @@ def export_cost_workbook(
             with TemporaryDirectory(prefix=".bom-cost-", dir=target.parent) as staging:
                 pending = Path(staging) / target.name
                 numeric.save(book, pending)
+                verify_saved_cost_scope(pending, scope)
                 if os.name == "nt":
                     os.rename(pending, target)
                 else:

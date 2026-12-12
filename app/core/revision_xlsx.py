@@ -15,6 +15,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.workbook.workbook import Workbook
 
 from .sourcing_import import _item_text
+from .cost_scope import CostScope, read_cost_scope
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _OFFICE_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -154,10 +155,11 @@ class XlsxRow:
 
 
 class RevisionXlsxReader:
-    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid]) -> None:
+    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid], cost_scope: CostScope | None = None) -> None:
         self._workbook = workbook
         self._grids = grids
         self.sheetnames = tuple(workbook.sheetnames)
+        self.cost_scope = cost_scope
 
     def rows(self, sheet_name: str, item_column: int) -> Iterator[XlsxRow]:
         if sheet_name not in self._grids:
@@ -185,11 +187,12 @@ def read_revision_xlsx(path: Path, limits: RevisionInputLimits) -> Iterator[Revi
             raise RevisionXlsxError("xlsx_limit", "XLSX překračuje povolenou velikost souboru.")
         with ZipFile(source) as archive:
             _check_archive(archive, limits)
+            cost_scope = read_cost_scope(archive)
             members = _sheet_members(archive)
             grids = {name: _read_grid(archive, members[name], limits, name) for name in _READ_SHEETS if name in members}
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
-            yield RevisionXlsxReader(workbook, grids)
+            yield RevisionXlsxReader(workbook, grids, cost_scope)
         finally:
             workbook.close()

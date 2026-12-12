@@ -17,6 +17,7 @@ from ..core.bom_export import BomExportCellError
 from ..core.bom_import import import_bom
 from ..core.cost_export import CostDataError, CostExportError
 from ..core.cost_lookup import UnitCostValidationError
+from ..core.cost_scope import CostScopeError
 from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
@@ -450,6 +451,8 @@ def register_upload_routes(
                                 batch = generate_export(directory, draft, report, receipt.expires_at)
                             except UnitCostValidationError as failure:
                                 error, status = _price_error(failure, receipt.filename), 422
+                            except CostScopeError as failure:
+                                error, status = f"{receipt.filename}: {failure.user_reason} {failure.remedy}", 422
                             except BomExportCellError as failure:
                                 error, status = input_error(
                                     failure.user_reason, file=receipt.filename, sheet=failure.sheet, cell=failure.cell,

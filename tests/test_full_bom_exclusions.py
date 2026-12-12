@@ -283,6 +283,7 @@ def test_output_remains_revision_compatible_with_long_xlsx_paths(workflow, tmp_p
 
 @pytest.mark.parametrize("included_price", ["2.5", ""])
 def test_revision_retains_legacy_whole_tsv_cost_scope_and_exposes_limitation(workflow, tmp_path, included_price):
+    from cost_scope_fixtures import without_scope_property
     app_for, db = workflow
     for item in ("KEEP", "SHARED"):
         seed(db, item)
@@ -292,7 +293,8 @@ def test_revision_retains_legacy_whole_tsv_cost_scope_and_exposes_limitation(wor
     _, validation = start(client, content)
     name, data = download(client, validation, 1)
     previous = tmp_path / name
-    previous.write_bytes(data)
+    # Historický sešit z doby před zavedením manifestu, nikoli nový Full BOM.
+    previous.write_bytes(without_scope_property(data))
     oracle = tmp_path / "synthetic_current.tsv"
     oracle.write_bytes(content)
     result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")

@@ -165,13 +165,19 @@ katalog a audit pouze číst.
 
 ## BOM Revision
 
-Sešit vytvořený s vyřazenými sestavami je platným vstupem revize; její kořeny
-se převezmou z listu **BOMs**. **BOM Revision** nadále hledá ceny v celém
-aktuálním TSV, zatímco nový **Full BOM Split** pouze v zahrnutých podstromech.
-Stejný Item v jiné sestavě proto může při revizi způsobit cenový konflikt
-nebo doplnit dříve prázdnou cenu. Takovou změnu je nutné posoudit při revizi;
-vyřazené sestavy se tím nevracejí do rozsahu množství. Podrobnosti jsou v
-[REVISION_SPEC.md](REVISION_SPEC.md).
+Nový **Full BOM Split** ukládá rozsah cen do neviditelné vlastnosti XLSX
+**BOMSplit.CostScope**, i když žádné sestavy nevyřadíte. **BOM Revision**
+zachová oceňování pouze zahrnutých podstromů i v dalších revizích. Stejný
+Item ve vyřazené sestavě neovlivní cenu, měnu ani cenovou jednotku. Osm
+základních listů a jejich vzhled zůstávají stejné.
+
+Starší sešity a **Split by groups** bez značky dál hledají ceny v celém
+aktuálním TSV. V jedné dávce mohou být oba typy; název souboru politiku
+neurčuje. Poškozená či nepodporovaná metadata zastaví celou dávku s uvedením
+problematického sešitu. Metadata nemažte ani ručně neupravujte: jejich
+úplné odstranění nelze rozlišit od starého sešitu. Dřívější neoznačené
+Full BOM exporty je pro nový režim nutné znovu vytvořit. Podrobnosti jsou
+v [REVISION_SPEC.md](REVISION_SPEC.md).
 
 1. Na kartě **BOM Revision** nahrajte právě jeden aktuální Oracle TSV a jeden
    nebo více původních sešitů `BOM_Sourcing_Split` ve formátu XLSX. Každý

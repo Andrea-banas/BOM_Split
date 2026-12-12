@@ -11,15 +11,29 @@ sešitů BOM Split ve formátu XLSX. Každý sešit se zpracuje samostatně podl
 svých kořenových sestav. Stejný aktuální TSV platí pro celou dávku. Aplikace
 zdrojové soubory ani sourcingovou databázi při generování nemění.
 
-Sešity Full BOM Split v1.1.1 s vyřazenými sestavami obsahují v `BOMs` pouze
-zahrnuté kořeny a jejich původní podstromy. Revize přebírá tento rozsah
-kořenů a zachovává osm základních listů i pojmenování souboru. Její dosavadní
-oceňování ale hledá Unit Cost, měnu a cenovou jednotku v celém aktuálním TSV
-pro požadované Item. Full BOM Split v1.1.1 je hledá pouze v zahrnutých
-podstromech. Při následné revizi se proto může nově projevit cenový konflikt
-z jiného podstromu nebo se doplnit cena, která v zahrnutém rozsahu chyběla.
-Rozsah množství se tím nerozšiřuje. Sjednocení rozsahu oceňování revizí
-není součástí úkolu v1.1.1–1.06.
+Nové Full BOM exporty od úkolu v1.1.1–1.07a obsahují vlastnost dokumentu
+`BOMSplit.CostScope`, i když nebyla vyřazena žádná sestava. Její JSON
+manifest v1 určuje `workflow=full-bom`, `cost_scope=included_subtrees`
+a neprázdný seznam textových `roots`. Kořeny a jejich pořadí musí přesně
+odpovídat normalizovaným kořenům Level 1 v historickém listu `BOMs`.
+Manifest smí mít nejvýše 64 KiB v UTF-8; čtené XML části metadat a jejich
+vazeb mají limit 256 KiB. Neplatný JSON/XML, duplicity, rozporné nebo vnější
+OPC vazby, neznámá verze a neshoda kořenů zastaví celou dávku s diagnostikou.
+
+U označeného sešitu revize hledá Unit Cost, její konflikty, měnu i cenovou
+jednotku pouze v příslušných podstromech aktuálního TSV, před odstraněním
+dokumentace a sourcingovým splitem. Používá fyzické řádky nového TSV,
+nikoli staré pozice ani pouze Item. Prázdná zahrnutá cena se nedoplní
+z jiného podstromu; nula je platná. Total cost a rozsah množství se nemění.
+Metadata se zachovávají v A01, A02 i dalších revizích; při změně pořadí
+aktuálních kořenů se pořadí manifestu přizpůsobí novému listu `BOMs`.
+
+Sešity bez vlastnosti, včetně starších Full BOM a Split by groups,
+zachovají hledání cen v celém aktuálním TSV. Smíšená dávka používá politiku
+po jednotlivých sešitech. Název souboru nerozhoduje. Dřívější neoznačené
+exporty se automaticky nepřeklasifikují. Metadata nejsou podpis a jejich
+úplné odstranění nelze bez další evidence původu odlišit od starého sešitu.
+Podrobnosti jsou v [popisu CostScope](docs/COST_SCOPE_REVISION_PROPOSAL_v1.1.1.md).
 
 Aktuální TSV je tab-separated Oracle export v podporovaném kódování UTF-8
 nebo UTF-16. Má nejméně sloupce A–R se záhlavími `Level`, `Item`,

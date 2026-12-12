@@ -18,6 +18,7 @@ from .bom_export import _split_headers
 from .bom_import import BomImport, BomImportError, _parse_level, _parse_quantity, import_bom
 from .bom_selection import _index_root_ranges
 from .cost_lookup import UnitCostLookupError, find_unit_cost_column
+from .cost_scope import CostScope, CostScopeError
 from .excel_formatting import excel_numeric_value
 from .item_normalization import normalize_item
 from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, XlsxRow, read_revision_xlsx
@@ -98,6 +99,7 @@ class PreviousWorkbook:
     occurrences: tuple[HistoricalOccurrence, ...]
     full_bom: FullBomIndex
     revision_column: int
+    cost_scope: CostScope | None = None
 
     @property
     def next_sheet(self) -> str:
@@ -424,6 +426,9 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
         original = _historical_rows(raw_rows, width, "BOMs")
         retained = _historical_rows(split_rows, width, "BOMs_Split")
         roots, parents = _root_membership(original)
+        cost_scope = reader.cost_scope
+        if cost_scope is not None:
+            cost_scope.validate_roots(roots)
         indexes = _match_rows(original, retained, parents)
         sourcing = _read_sourcing(reader.rows("Sourcing", 0))
 
@@ -458,7 +463,7 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
             unit_cost, old.row.number, kept.row.number, parents[old.row.number], historical_metadata is not None,
         ))
     return PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
-                            full_bom, columns.revision)
+                            full_bom, columns.revision, cost_scope)
 
 
 def _read_oracle(path: Path, limits: RevisionInputLimits) -> BomImport:
@@ -543,7 +548,7 @@ def validate_revision_inputs(
             workbooks.append(_read_previous(path, limits))
         except _InvalidInput as error:
             issues.append(replace(error.issue, workbook=path.name))
-        except RevisionXlsxError as error:
+        except (RevisionXlsxError, CostScopeError) as error:
             issues.append(RevisionIssue(
                 error.code, str(error), path.name, error.sheet, error.row, cell=error.cell,
                 found=error.found, expected=error.expected, user_reason=error.user_reason, remedy=error.remedy,
