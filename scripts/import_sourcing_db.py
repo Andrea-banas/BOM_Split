@@ -17,7 +17,7 @@ from app.core.sourcing_db_import import import_sourcing_to_database
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xlsx", type=Path, help="Sourcingový XLSX")
-    parser.add_argument("database", type=Path, help="Cesta k SQLite databázi v2")
+    parser.add_argument("database", type=Path, help="Cesta k SQLite databázi v3")
     parser.add_argument("--author", required=True, help="Autor změn pro audit")
     parser.add_argument("--sheet", help="Název listu, jinak se použije aktivní list")
     parser.add_argument("--update-existing", action="store_true", help="Výslovně povolí aktualizaci odlišných položek")
@@ -42,6 +42,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Řádek Excelu {invalid.row_number}{item}: {' '.join(invalid.problems)}", file=sys.stderr)
     for entry in result.conflicts:
         conflict = entry.conflict
+        if conflict.deleted:
+            print(f"Řádek Excelu {entry.row_number}, Item {conflict.item_key!r}: položka je odstraněná; nejprve ji výslovně reaktivujte.", file=sys.stderr)
+            continue
         different = ", ".join(
             field.name for field in fields(ItemData)
             if getattr(conflict.existing, field.name) != getattr(conflict.incoming, field.name)

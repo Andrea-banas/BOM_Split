@@ -1,13 +1,14 @@
 """Katalog a audit sourcingu uvnitř autorizovaného Blueprintu."""
 
 import ntpath
+import json
 import sqlite3
 from datetime import date
 from typing import Callable
 
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
-from ..core.database import ITEM_SORT_COLUMNS, ItemAuditEntry, ItemData, ItemDatabase, ItemVersionConflict
+from ..core.database import ITEM_SORT_COLUMNS, ItemAuditEntry, ItemData, ItemDatabase, ItemVersionConflict, ItemStateChange
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditor, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
@@ -16,12 +17,19 @@ from .diagnostics import input_error, sourcing_form_error
 from .sourcing_import_routes import IMPORT_ENDPOINTS
 from .sourcing_validation import sourcing_database_is_writable
 
-SOURCING_ENDPOINTS = IMPORT_ENDPOINTS | {"sourcing_catalog", "sourcing_audit", "sourcing_add", "sourcing_edit"}
+SOURCING_ENDPOINTS = IMPORT_ENDPOINTS | {"sourcing_catalog", "sourcing_audit", "sourcing_add", "sourcing_edit", "sourcing_state"}
 _FIELDS = {
     "item": "Item", "description": "Description", "type": "Type", "sourcing": "Sourcing",
     "material_type": "Material type", "special_alert": "Special alert",
 }
 _SOURCE = "BOM Split sourcing database"
+
+
+def _selection_object(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate selection field.")
+    return data
 
 
 def _page_number() -> int:
@@ -45,6 +53,9 @@ def _source_name(source: str | None) -> str | None:
 
 
 def _audit_rows(entry: ItemAuditEntry) -> tuple[tuple[str, str | None, str | None], ...]:
+    if entry.operation in {"delete", "reactivate"}:
+        return (("Status", "Active" if entry.operation == "delete" else "Deleted",
+                 "Deleted" if entry.operation == "delete" else "Active"),)
     changed = []
     for field, label in _FIELDS.items():
         before = getattr(entry.before, field, None)
@@ -75,10 +86,10 @@ def register_sourcing_routes(
     def sourcing_catalog() -> tuple[str, int]:
         number = _page_number()
         args = {name: request.args.get(name, default) for name, default in (
-            ("q", ""), ("match", "partial"), ("sourcing", ""), ("material", ""), ("sort", "item"), ("direction", "asc"),
+            ("q", ""), ("match", "partial"), ("sourcing", ""), ("material", ""), ("sort", "item"), ("direction", "asc"), ("status", "active"),
         )}
         allowed = {"match": ("partial", "exact"), "direction": ("asc", "desc"),
-                   "sort": tuple(ITEM_SORT_COLUMNS), "sourcing": ("", *choices)}
+                   "sort": tuple(ITEM_SORT_COLUMNS), "sourcing": ("", *choices), "status": ("active", "deleted")}
         for parameter, values in allowed.items():
             if args[parameter] not in values:
                 return page("sourcing_catalog", status=400, args=args, error=input_error(
@@ -92,11 +103,56 @@ def register_sourcing_routes(
                 query=args["q"], exact=args["match"] == "exact", sourcing=args["sourcing"],
                 material_type=args["material"].strip(), sort=args["sort"], descending=args["direction"] == "desc",
                 page=number,
+                deleted=args["status"] == "deleted",
             )
             editable = may_write(current_actor(), database)
         except (ValueError, sqlite3.Error, OSError):
             return page("sourcing_catalog", status=503, args=args, error="The sourcing database is unavailable.")
-        return page("sourcing_catalog", results=results, args=args, fields=_FIELDS, editable=editable)
+        return page("sourcing_catalog", results=results, args=args, fields=_FIELDS, editable=editable,
+                    csrf_token=get_csrf_token() if editable else None)
+
+    @blueprint.post("/sourcing/state")
+    def sourcing_state():
+        actor = current_actor()
+        if not csrf_available or not can_edit(actor):
+            abort(403)
+        check_csrf()
+        actions, steps = request.form.getlist("action"), request.form.getlist("step")
+        if len(actions) != 1 or actions[0] not in {"delete", "reactivate"} or len(steps) != 1 or steps[0] not in {"preview", "confirm"}:
+            abort(400, description="Choose a valid catalog operation.")
+        action, step = actions[0], steps[0]
+        deleted = action == "delete"
+        try:
+            selected = request.form.getlist("selection")
+            if not 1 <= len(selected) <= 100:
+                raise ValueError("Select between 1 and 100 items on the current page.")
+            changes = []
+            for value in selected:
+                data = json.loads(value, object_pairs_hook=_selection_object)
+                if not isinstance(data, dict) or set(data) != {"item", "version"}:
+                    raise ValueError("Invalid selection.")
+                if not all(isinstance(v, str) for v in data.values()):
+                    raise ValueError("Invalid selection.")
+                changes.append(ItemStateChange(data["item"], data["version"]))
+            database = get_database()
+            if not may_write(actor, database):
+                abort(403)
+            if step == "confirm":
+                database.change_state(changes, deleted=deleted, actor=actor, source=_SOURCE)
+                return redirect(url_for(".sourcing_catalog", status="active" if deleted else "deleted"), code=303)
+            rows = database.preview_state(changes, deleted=deleted)
+            return page("sourcing_state_confirm", rows=rows, action=action, csrf_token=get_csrf_token())
+        except ItemVersionConflict:
+            return page("sourcing_state_confirm", status=409, rows=(), action=action,
+                        error="A selected item changed or its status is no longer current. No items were changed. Reload the catalog.")
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return page("sourcing_state_confirm", status=400, rows=(), action=action,
+                        error="The selection is invalid or contains unknown items. No items were changed. Reload the catalog.")
+        except sqlite3.Error as error:
+            if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
+                abort(403)
+            return page("sourcing_state_confirm", status=503, rows=(), action=action,
+                        error="The operation could not be saved. No items were changed.")
 
     @blueprint.get("/sourcing/audit")
     def sourcing_audit() -> tuple[str, int]:
@@ -117,9 +173,9 @@ def register_sourcing_routes(
                 "The audit dates are reversed.", found=f"{since} to {until}",
                 expected="From date on or before To date", remedy="Swap the dates or choose a new date range.",
             ))
-        if args["action"] not in {"", "insert", "update"}:
+        if args["action"] not in {"", "insert", "update", "delete", "reactivate"}:
             return page("sourcing_audit", status=400, args=args, error=input_error(
-                "The audit action is invalid.", found=args["action"], expected="All actions, Add or Update",
+                "The audit action is invalid.", found=args["action"], expected="All actions, Add, Update, Delete or Reactivate",
                 remedy="Choose an action from the filter controls.",
             ))
         try:
@@ -150,7 +206,9 @@ def register_sourcing_routes(
             if not sourcing_database_is_writable(database.path):
                 abort(403, description="The sourcing database is read-only.")
             editor = SourcingEditor(database)
-            stored = None if adding else editor.get(key)
+            stored = None if adding else database.get(key, include_deleted=True)
+            if stored is not None and stored.is_deleted:
+                abort(409, description="This Item was deleted. Reactivate it explicitly before editing.")
         except (ValueError, sqlite3.Error, OSError):
             return page("sourcing_edit", status=503, adding=adding, error="The sourcing database is unavailable.")
         if not adding and stored is None:
@@ -186,7 +244,7 @@ def register_sourcing_routes(
                         )
                 except DuplicateSourcingItemError as failure:
                     error, status = input_error(
-                        "This Item already exists.", item=failure.item_key, found=draft.item,
+                        "This Item already exists. Deleted items require explicit reactivation in the Deleted catalog.", item=failure.item_key, found=draft.item,
                         expected="An unused Item key", remedy="Open the existing item in the Database tab and edit it.",
                     ), 409
                 except ItemVersionConflict as failure:

@@ -161,7 +161,7 @@ a `Add`.
 
 Description a Type pocházejí z odpovídajících řádků Oracle. Historické
 Sourcing a Material type se berou z historického listu `Sourcing`; nové
-hodnoty z jediného aktuálního snímku sourcingové SQLite v2. Unit Cost se
+hodnoty z jediného aktuálního snímku sourcingové SQLite v3. Unit Cost se
 porovnává podle dostupných historických údajů a aktuální ceny z Oracle TSV.
 Nula je platná cena. Pokud některá strana cenu nemá, cenová změna se
 nepotvrdí.

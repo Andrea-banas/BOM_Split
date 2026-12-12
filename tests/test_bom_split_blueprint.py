@@ -147,7 +147,7 @@ def test_database_configuration_issues_are_readable_safe_and_nonmutating(tmp_pat
     expected = {
         "absent": "Configure an absolute path", "relative": "Configure an absolute path",
         "missing": "database is unavailable", "corrupt": "database is unavailable",
-        "v1": "schema version 2", "deployment": "outside the deployment directory",
+        "v1": "schema version 3", "deployment": "outside the deployment directory",
     }
     assert expected[problem] in response.text
     assert (path.read_bytes() if path.exists() else None) == before

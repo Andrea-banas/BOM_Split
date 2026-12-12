@@ -507,6 +507,12 @@
   white-space: nowrap;
 }
 
+.bom-split .bom-split__catalog-table input[type="checkbox"] {
+  width: 1.125rem;
+  min-width: 0;
+  height: 1.125rem;
+}
+
 .bom-split .bom-split__sourcing-warning {
   margin-inline-start: 0.25rem;
   color: #825308;

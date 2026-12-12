@@ -1,4 +1,4 @@
-# Ověření v1.1.1 – úkol 1.08a
+# Ověření v1.1.1 – úkol 1.08a a navazující 1.08b
 
 Datum: 12. 12. 2026. Existující větev
 `feature/v1.1.1-full-bom-exclusions`, [PR #24](https://github.com/Andrea-banas/BOM_Split/pull/24).
@@ -172,3 +172,128 @@ Přesnost, kterou historický XLSX již předtím nevratně ztratil, nelze
 rekonstruovat. Kompatibilita číselných zápisů nepředstírá obnovení takových
 dat. Další hranice známého doplňku a evidence odstraněných řádků výše
 zůstávají beze změny.
+
+## Navazující úkol 1.08b – Soft Delete
+
+Výchozí commit `d0b453f`, stejná větev a PR #24. Vývoj, migrace a všechny
+zápisové testy používají výhradně syntetická data. Skutečná databáze v2
+nebyla migrována ani upravena; její integrita se kontroluje porovnáním hashe.
+
+### Rozsah a pravidla
+
+- Schéma v3 doplňuje stav odstranění, čas a autora. Operace delete/reactivate
+  rozšiřují audit; existující ID a přesné JSON snímky v2 zůstávají zachované.
+- Aktivní katalog, vyhledávání a sourcingové kontroly vynechávají odstraněné
+  položky. Data a historie zůstávají přístupné v Deleted a Audit history.
+- Individuální checkboxy a Select all vybírají aktuální stránku. Počet je
+  na Delete selected / Reactivate selected. Zápis následuje po jediné
+  serverové potvrzovací stránce. Zachovávají se CSRF, oprávnění a verze.
+- Všechny položky a verze se ověří pod write lockem před změnami; položky
+  i jejich audit se uloží celé, nebo se celá transakce vrátí.
+- Import odmítne odstraněný Item i se shodnými údaji či --update-existing.
+  Vyžaduje samostatnou potvrzenou reaktivaci a nový importní náhled.
+- Web nepřevádí existující v2 automaticky. Explicitní migrace vyžaduje
+  novou ověřenou zálohu a --confirm-v3; cizí auditní objekty se nepřepíší.
+
+Uživatelský postup je pouze v [USER_GUIDE.md](../USER_GUIDE.md), provozní
+migrace a omezení pouze v [INTEGRATION.md](../INTEGRATION.md#migrace-sourcingu-v2--v3).
+Pojmenování exportů a mechanismus souhrnné diagnostiky se nemění.
+
+### Testy a průběžná selhání
+
+- Nová cílená sada: **35 testů**, v aktuálním cíleném běhu společně
+  s revizními parametry **46 prošlo, 0 selhání**, 9,93 s. Zahrnuje audit,
+  rollback při chybě druhého řádku, souběžné zapisovatele, oprávnění/CSRF,
+  stavové a verzovací konflikty, Noble parts ve sourcingové kontrole,
+  webový import, multipart dávku 50 položek, migraci, WAL zálohu a rollback DDL.
+  Stavové operace navíc zachovávají i neplatný legacy sourcing, prázdné
+  hodnoty a bílé znaky v auditních snímcích; nepoužívají čištění dat.
+- Prvních 45 dosavadních testů databáze/katalogu/importu prošlo.
+- V nové testovací fixture byl nejprve chybný název argumentu: 9 selhání,
+  19 prošlo. Dva další cílené běhy měly vždy jedno selhání testu importu
+  kvůli rozdílným syntetickým metadatům (90, resp. 92 prošlo). Fixture byla
+  opravena na skutečně shodné údaje; funkční konflikt importu nebyl oslaben.
+- První úplná regrese: **673 prošlo, 2 selhání, 47 podtestů prošlo**.
+  Test budoucí nepodporované verze musel po zavedení v3 používat v4.
+  Druhé selhání bylo při prvním revizním exportu; test přistoupil k prázdnému
+  výsledku bez vypsání issues. Doplněn diagnostický assert, žádný retry ani
+  vynechání testu. Příčina tohoto jednorázového selhání nebyla zachycena.
+- Následná cílená sada revizního exportu a SQLite exportu: **63 prošlo**,
+  37,17 s. Případ prvního exportu se zde neopakoval.
+- Další úplný běh před posledním testem legacy hodnot: **675 prošlo,
+  0 selhání, 47 podtestů prošlo**, 186,60 s.
+- Úplný běh s poslední opravou: **675 prošlo, 1 selhání**, 175,57 s.
+  Stávající test `test_each_split_parameter_is_one_event[Sourcing change-…]`
+  vrátil `publication_failed`: adresář revizní dávky se nepodařilo atomicky
+  zveřejnit. Systémová výjimka se v aplikační diagnostice neuchovává.
+  Následný cílený běh 46 testů použil pouze lokální pozorování případného
+  OSError, které původní výjimku znovu vyvolá; problém se neopakoval.
+  Aplikační publikace, runner, retry ani souhrnná diagnostika se neměnily.
+  První pomocný výpis tohoto logu navíc narazil na rozdíl cp1250/UTF-8;
+  původní log zůstal zachován, další logování používá explicitně UTF-8.
+- Závěrečná úplná regrese nezměněným oficiálním runnerem:
+  **676 prošlo, 0 selhání, 47 podtestů prošlo**, 174,27 s.
+  Zůstává všech 641 dosavadních testů a přibylo 35 cílených testů soft delete.
+  Obě dřívější ojedinělá selhání revizního exportu se zde neopakovala;
+  přesná systémová příčina nezdařené publikace zůstává neprokázaná.
+- `pip check`: `No broken requirements found.`
+
+Ve skutečném samostatném Chrome byly ověřeny checkboxy, Select all,
+počítadlo, hromadné smazání s jedním potvrzením, reaktivace, audit a celý
+Import Excel včetně uploadu, read-only náhledu a potvrzeného zápisu.
+Zkontrolována i finální šířka checkboxů. První kontrolní CDP klient měl
+příliš přísnou kontrolu slovního označení HTTP 101; klient byl opraven,
+aplikace se kvůli tomu neměnila. Vlastní procesy a profily byly uklizeny.
+
+### Předané syntetické prostředí
+
+Existující pracovní kopie a venv, loopback port 5002; syntetická editace je
+povolená. Prohlížeč má samostatný název session cookie, takže neovlivní
+relace ostatních lokálních instancí. Stabilní aplikace ani dosavadní
+read-only instance na portu 5001 nebyly přenastaveny nebo migrovány.
+
+Předaný runtime je záměrně ponechán pro uživatele:
+
+```text
+C:\BST\r108b-manual-8ilxj_n4\
+  synthetic.sqlite3                 syntetická v3 databáze
+  uploads\                         soukromé syntetické uploady
+  demo-import.xlsx                  nový Item pro ruční import
+  demo-deleted-import.xlsx          konflikt s odstraněným Item
+  serve_demo.py, config.json        lokální bootstrap a jeho konfigurace
+  synthetic-only.marker            označení vlastnictví
+  instance.json                    verze a identita běžící aplikace
+  real-database-protection.json    neveřejný hash skutečné databáze
+  targeted-results.log
+  full-regression.log
+  full-regression-final.log
+  full-regression-verified.log
+  full-regression-release.log
+  targeted-final.log, pip-check.log
+  verification.json                ověření finální instance a úklidu
+  cleanup-verification.json        seznam uklizených vlastních běhů
+  browser-results.log, visual-results.log
+  server.stdout.log, server.stderr.log
+  catalog.png, import.png
+```
+
+Lokální odkazy:
+`http://127.0.0.1:5002/bom-split/sourcing` a
+`http://127.0.0.1:5002/bom-split/sourcing/import`.
+Bootstrap se při předání restartuje z finálního commitu a ověří se jeho
+PID, port, cesta modulu, otisk kódu, schéma a editovací režim.
+
+Ukončení pouze této syntetické instance:
+
+```powershell
+& '..\.venv\Scripts\python.exe' -B 'C:\BST\r108b-manual-8ilxj_n4\serve_demo.py' --stop
+```
+
+Databáze, logy a předané ukázky se při ukončení automaticky nemažou.
+Ostatní jednorázové pytest a browserové podadresáře pod C:\BST byly
+uklízeny ve finally, včetně selhání; přesný seznam potvrzuje lokální
+ověření předání. V Gitu nejsou databáze, sešity, logy ani skutečná data.
+
+Pro nasazení je nutné administrátorsky schválit a provést migraci v2 → v3;
+starší aplikaci v1.1.0 nepřipojovat k migrované databázi. Hromadný výběr
+se týká aktuální stránky (50 položek; serverový limit 100 na požadavek).

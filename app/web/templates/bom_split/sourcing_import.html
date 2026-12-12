@@ -76,6 +76,7 @@
           {% endfor %}
           {% for conflict in plan.conflicts[:100] %}
             <li>Row {{ prepared.lines[conflict.item_key] }} · Item {{ conflict.item_key | truncate(160) }}
+              {% if conflict.deleted %}<p>Deleted item. Reactivate it explicitly in the <a href="{{ url_for('.sourcing_catalog', status='deleted', q=conflict.item_key, match='exact') }}">Deleted catalog</a>, then create a new preview. Import cannot restore deleted items.</p>{% endif %}
               <ul>
                 {% for field, label in field_labels.items() %}
                   {% if conflict.existing[field] != conflict.incoming[field] %}

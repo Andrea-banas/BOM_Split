@@ -148,6 +148,22 @@ a `Material type`; při souběžné změně aplikace oznámí konflikt a zachov�
 rozepsané hodnoty. Nové záznamy vyžadují Item, povolenou hodnotu Sourcing
 a neprázdný Material type.
 
+### Delete selected a reaktivace
+
+Ve filtru **Status** je výchozí **Active**. Checkboxy vybírají jednotlivé
+položky; horní checkbox vybírá všechny položky na aktuální stránce.
+Tlačítko **Delete selected (n)** uvádí počet vybraných položek. Změna
+stránky nebo filtrů výběr vymaže. Po kliknutí se zobrazí jediná potvrzovací
+stránka; **Confirm delete** provede celou dávku najednou. **Cancel** nic
+nezapíše. Při souběžné změně byť jedné položky se nezmění žádná z nich.
+
+Odstranění je logické: položka zmizí z aktivního katalogu a sourcingových
+kontrol, její data a audit zůstanou. Ve **Status → Deleted** lze položky
+vybrat a potvrdit **Reactivate selected → Confirm reactivation**.
+Obnoví se jejich původní hodnoty; neplatný sourcing je poté stále nutné
+opravit běžnou editací. Mazání i reaktivace vyžadují stejné sourcingové
+oprávnění jako editace a zaznamenávají skutečného autora, čas a operaci.
+
 ### Import Excel
 
 1. Zvolte **Import Excel**, nahrajte XLSX a stiskněte **Continue**.
@@ -158,6 +174,10 @@ a neprázdný Material type.
 4. Po bezchybném náhledu zvolte **Import**. Webový import přidá pouze nové
    položky. Shodné existující položky ponechá beze změny; rozdílný existující
    Item nebo souběžná změna po náhledu zastaví celou dávku.
+
+Odstraněný Item je konflikt i při shodě všech údajů. Import jej sám
+neobnoví, a to ani s CLI přepínačem **--update-existing**. Nejprve jej
+výslovně reaktivujte v **Deleted**, zkontrolujte údaje a vytvořte nový náhled.
 
 Záložka **Audit history** umožňuje filtrovat změny podle Item, autora, akce
 a data. Časy auditu jsou v UTC. Uživatelé bez editovacího oprávnění mohou

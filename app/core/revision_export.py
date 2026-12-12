@@ -192,7 +192,7 @@ def _render_batch(
         records = ItemDatabase(database).read_sourcing_records()
     except (OSError, DatabaseSchemaError, sqlite3.Error):
         return RevisionExportResult(issues=(RevisionIssue(
-            "sourcing_database", "Sourcingovou databázi SQLite v2 nelze bezpečně načíst.", source=database.name,
+            "sourcing_database", "Sourcingovou databázi SQLite v3 nelze bezpečně načíst.", source=database.name,
         ),))
     groups = tuple(AssemblyGroup(index, book.roots) for index, book in enumerate(batch.workbooks, 1))
     selected = select_assembly_groups(batch.oracle, groups)

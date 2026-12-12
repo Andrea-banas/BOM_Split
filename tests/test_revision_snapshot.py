@@ -142,6 +142,7 @@ def test_passive_excel_history_attributes_are_preserved_but_extensions_remain_cl
 def test_excel_direct_style_flags_only_accept_preservable_application(tmp_path, flag, enabled):
     oracle, original, db = create_export(tmp_path)
     first = export_bom_revision(oracle, [original], db.path, tmp_path / "A01")
+    assert not first.issues, first.issues
     previous = first.workbooks[0].path
     with closing(load_workbook(previous)) as book:
         styles = tuple(tuple((copy(c.font), copy(c.fill), copy(c.border), c.number_format)
