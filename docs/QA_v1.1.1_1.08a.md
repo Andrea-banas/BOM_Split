@@ -181,6 +181,9 @@ nebyla migrována ani upravena; její integrita se kontroluje porovnáním hashe
 
 ### Rozsah a pravidla
 
+Následující body zachycují původní předání `ba67fe8`; navazující úpravy
+rozhraní a aktuální chování jsou v závěrečném oddílu tohoto protokolu.
+
 - Schéma v3 doplňuje stav odstranění, čas a autora. Operace delete/reactivate
   rozšiřují audit; existující ID a přesné JSON snímky v2 zůstávají zachované.
 - Aktivní katalog, vyhledávání a sourcingové kontroly vynechávají odstraněné
@@ -297,3 +300,83 @@ ověření předání. V Gitu nejsou databáze, sešity, logy ani skutečná dat
 Pro nasazení je nutné administrátorsky schválit a provést migraci v2 → v3;
 starší aplikaci v1.1.0 nepřipojovat k migrované databázi. Hromadný výběr
 se týká aktuální stránky (50 položek; serverový limit 100 na požadavek).
+
+## Dokončení rozhraní 1.08b po praktickém testování
+
+Výchozí commit `ba67fe8`, stejný checkout, venv, PR #24 a syntetická
+instance na portu 5002. Databázové schéma, výpočty a jádro soft delete
+se nemění. Aktuální uživatelský postup je v [USER_GUIDE.md](../USER_GUIDE.md).
+
+- Odstraněno duplicitní Back to BOM Split; společné Home zůstává.
+  Add item a Import Excel jsou vlevo v jedné liště, destruktivní Delete
+  selected vpravo. Deleted obsahuje na stejném místě Reactivate selected;
+  nepotřebné přidávání a import jsou skryté. Prázdný výběr je deaktivovaný.
+- Samostatná potvrzovací šablona byla odstraněna. POST katalogu provede
+  operaci přímo a zobrazí katalog s počtem zpracovaných položek. Zachová
+  všechny filtry, řazení i dostupnou stránku; zaniklá poslední stránka se
+  omezí na nejbližší existující. Není zavedena nová závislost na Flask session
+  ani změna integračního kontraktu. Opakování starého POST chrání verze.
+- Staré formuláře s krokem preview/confirm jsou odmítnuté, aby zastaralá
+  potvrzovací stránka nemohla po aktualizaci spustit jinou operaci.
+  Obě POST adresy zachovávají CSRF, oprávnění, validaci výběru a atomický
+  zápis s auditem. Kontext katalogu se ověří ještě před změnami.
+- Právě jeden vhodný importní list se při načtení automaticky zkontroluje
+  proti databázi a zobrazí. Více vhodných listů vyžaduje výběr a Preview.
+  Soukromí, vlastnictví, digest, limity, expirace, konflikty i snapshot před
+  konečným Import zůstávají. Reload umožní obnovit zastaralý jedno-listový
+  náhled. Náhled nemění databázi; import dál vyžaduje výslovný Import.
+
+### Ověření a průběžné problémy UI
+
+- První cílený běh: **103 prošlo, 1 selhání**. Nový test nesprávně očekával
+  HTTP 409 při importu bez výběru listu. Dosavadní validace jej odmítá jako
+  HTTP 400; opraveno pouze očekávání. Databáze zůstala beze změny.
+- Následující cílený běh: **105 prošlo, 0 selhání**, 12,38 s. Zahrnuje
+  oba POST endpointy, CSRF, oprávnění, prázdný/duplicitní/stale výběr,
+  starý formulář, zachování filtrů a stránkování, multipart 50 položek,
+  automatický náhled, nesouvisející listy, více vhodných listů a zastaralý
+  importní snapshot.
+- První browserový pokus čekal na aktivní položky, ale uživatel při svém
+  praktickém testování mezitím všechny původní syntetické položky odstranil.
+  Nebyla to chyba UI. Původní stavy byly ponechány; pro další ověření byly
+  přidány čtyři vyhrazené syntetické UI-DEMO položky.
+- Skutečný Chrome následně ověřil rozložení, světlý/tmavý režim, checkboxy,
+  počet a disabled stav, přímé mazání, reaktivaci, filtry, přesně jeden audit
+  na operaci, automatický náhled jediného vhodného listu, konečný Import
+  i výběr z více listů a Cancel bez zápisu. Vstupní syntetická XLSX cesta
+  přesahovala 260 znaků a používala prefix `\\?\`.
+- Závěrečné vizuální měření více-listového importu nejprve nedočkalo na
+  úplné načtení stránky. Kontrola po `document.readyState === 'complete'`
+  nad stejným kódem prošla: spodní okraje Worksheet a Preview jsou shodně
+  314,078125 px, deaktivovaný Import má opacity 0,55. Náhled jediného listu
+  běžně zobrazuje pouze Cancel a Import; Reload se nabízí při obnově chyby.
+  Nové screenshoty byly znovu vizuálně zkontrolovány.
+- `pip check`: `No broken requirements found.`
+
+Nové logy a screenshoty jsou ve stávajícím runtime
+`C:\BST\r108b-manual-8ilxj_n4`, mimo Git:
+
+```text
+ui-targeted.log, ui-targeted-final.log
+ui-full-regression.log, ui-pip-check.log
+ui-browser-initial.log, ui-browser.log
+ui-browser-final.log, ui-visual-final.log
+ui-browser-cleanup-initial.json, ui-browser-cleanup.json
+ui-browser-cleanup-final.json, ui-visual-cleanup.json
+ui-server*.log, ui-verification.json
+ui-catalog-active.png, ui-catalog-dark.png
+ui-catalog-deleted.png, ui-catalog-deleted-feedback.png
+ui-import-upload.png, ui-import-auto-preview.png
+ui-import-multiple-sheets.png
+```
+
+Jednorázové testovací adresáře a Chrome profily se uklízejí ve finally.
+Předaný runtime, syntetická databáze a screenshoty zůstávají záměrně
+k ručnímu testování. Skutečná databáze se nemigruje ani neupravuje.
+
+Závěrečná úplná regrese tohoto UI doplnění přes nezměněný
+`C:\BST\Run-Pytest.py -q`: **696 testů a 47 podtestů prošlo, 0 selhání**,
+248,02 s. Oproti výchozí sadě přibylo 20 scénářů. Zdrojový kód testovaných
+funkcí se po zahájení této regrese neměnil. Finální instance se po commitu
+znovu načte ze stejné pracovní kopie a venv; kontrolují se commit, otisk,
+PID/port, syntetická SQLite, editace, HTTP, CSRF a nezměněný hash reálné DB.

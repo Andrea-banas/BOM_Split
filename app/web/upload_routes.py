@@ -169,7 +169,7 @@ def register_upload_routes(
             limit = 1024 * 1024
         if name == "sourcing_import":
             limit = IMPORT_MAX_BYTES + _MULTIPART_OVERHEAD
-        if name == "sourcing_state":
+        if name in {"sourcing_state", "sourcing_catalog"}:
             max_parts = 104
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)

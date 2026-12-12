@@ -57,10 +57,59 @@ def submit(client, location, action, actor=OWNER, **fields):
 def preview(client, content, sheet="Materials"):
     response = upload(client, content)
     assert response.status_code == 303, response.text
-    result = submit(client, response.location, "preview", sheet=sheet)
+    result = client.get(response.location, headers=OWNER)
+    if 'name="sheet"' in result.text:
+        result = submit(client, response.location, "preview", sheet=sheet)
     assert result.status_code == 200 and result.cache_control.no_store
     token, = re.findall(r'name="preview_id" value="([^"]*)"', result.text)
     return response.location, result.text, token
+
+
+def test_only_suitable_sheet_is_automatically_previewed_without_database_writes(workflow):
+    app_for, db = workflow
+    client = app_for().test_client()
+    content = BytesIO(workbook(row('00007')))
+    from openpyxl import load_workbook
+    with closing(load_workbook(content)) as book:
+        book.create_sheet('Notes').append(['Unrelated sheet'])
+        content = BytesIO()
+        book.save(content)
+    before = db.path.read_bytes()
+    loaded = upload(client, content.getvalue())
+    page = client.get(loaded.location, headers=OWNER)
+    assert page.status_code == 200 and counts(page.text)['New items'] == '1'
+    assert '00007' in page.text and 'name="sheet"' not in page.text and 'value="preview"' not in page.text
+    assert 'value="import"' in page.text and 'Back to BOM Split' not in page.text
+    assert db.path.read_bytes() == before
+    token, = re.findall(r'name="preview_id" value="([^"]+)"', page.text)
+    assert submit(client, loaded.location, 'import', preview_id=token).status_code == 200
+    assert db.get('00007').data.item == '00007'
+
+
+def test_multiple_suitable_sheets_wait_for_explicit_choice(workflow):
+    app_for, db = workflow
+    client = app_for().test_client()
+    loaded = upload(client, workbook(row('LEFT'), other=[row('RIGHT')]))
+    page = client.get(loaded.location, headers=OWNER)
+    assert 'name="sheet"' in page.text and 'value="preview"' in page.text
+    assert 'Loaded items' not in page.text
+    assert submit(client, loaded.location, 'import', preview_id='forged').status_code == 400
+    assert db.read_sourcing_items() == ()
+
+
+def test_single_sheet_reload_revalidates_conflict_and_rejects_old_import_token(workflow):
+    app_for, db = workflow
+    client = app_for().test_client()
+    location, _, token = preview(client, workbook(row('NEW')))
+    db.insert(ItemData('NEW', sourcing='Buy Secheron', material_type='Other'))
+    stale = submit(client, location, 'import', preview_id=token)
+    assert stale.status_code == 409 and 'Reload' in stale.text
+    assert 'name="preview_id" value=""' in stale.text
+    page = client.get(location, headers=OWNER)
+    assert counts(page.text)['Conflicts'] == '1'
+    assert 'value="preview"' not in page.text
+    assert submit(client, location, 'import', preview_id=token).status_code == 409
+    assert len(db.history('NEW')) == 1
 
 
 def counts(text):

@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+from html import unescape
+from urllib.parse import parse_qs, urlencode, urlsplit
 from contextlib import closing
 from dataclasses import replace
 
@@ -28,13 +30,13 @@ def change(db, *items, deleted=True):
     return db.change_state(selection(*items), deleted=deleted, actor='synthetic-editor', source='synthetic state test')
 
 
-def post(client, *items, action='delete', step='preview', headers=OWNER, **fields):
-    data = MultiDict([('csrf_token', TOKEN), ('action', action), ('step', step)])
+def post(client, *items, action='delete', headers=OWNER, target=STATE, **fields):
+    data = MultiDict([('csrf_token', TOKEN), ('action', action)])
     for item in items:
         data.add('selection', json.dumps({'item': item.item_key, 'version': item.updated_at}))
     for key, value in fields.items():
         data.setlist(key, value if isinstance(value, list) else [value])
-    return client.post(STATE, data=data, headers=headers)
+    return client.post(target, data=data, headers=headers)
 
 
 def test_delete_excludes_active_sources_and_preserves_every_original_value(workflow):
@@ -163,7 +165,7 @@ def test_web_import_requires_explicit_catalog_reactivation_and_new_preview(workf
     assert token == '' and 'Deleted item.' in html and 'Reactivate it explicitly' in html
     assert submit(client, location, 'import', preview_id='forged').status_code == 409
     assert db.get('NEW') is None
-    assert post(client, deleted, action='reactivate', step='confirm').status_code == 303
+    assert post(client, deleted, action='reactivate').status_code == 200
     location, _, token = preview(client, content)
     assert token and submit(client, location, 'import', preview_id=token).status_code == 200
     assert db.get('NEW') is not None
@@ -185,43 +187,47 @@ def test_bom_sourcing_checks_ignore_deleted_noble_parts_until_reactivated(workfl
     assert counts(client.get(confirmed.location, headers=OWNER).text)['Missing'] == '0'
 
 
-def test_batch_with_fifty_rows_is_supported_as_multipart(workflow):
+@pytest.mark.parametrize('target', [STATE, CATALOG])
+def test_batch_with_fifty_rows_is_supported_as_multipart(workflow, target):
     app_for, db = workflow
     rows = tuple(seed(db, f'SYNTHETIC-{i:03}') for i in range(50))
-    data = MultiDict([('csrf_token', TOKEN), ('action', 'delete'), ('step', 'confirm')])
+    data = MultiDict([('csrf_token', TOKEN), ('action', 'delete')])
     for row in rows:data.add('selection', json.dumps({'item':row.item_key, 'version':row.updated_at}))
-    result = app_for().test_client().post(STATE, data=data, headers=OWNER, content_type='multipart/form-data')
-    assert result.status_code == 303 and db.item_page().total == 0 and db.item_page(deleted=True).total == 50
+    result = app_for().test_client().post(target, data=data, headers=OWNER, content_type='multipart/form-data')
+    assert result.status_code == 200 and db.item_page().total == 0 and db.item_page(deleted=True).total == 50
 
 
-def test_catalog_uses_one_confirmation_and_read_only_preview(workflow):
+def test_catalog_performs_direct_operation_and_keeps_catalog_with_feedback(workflow):
     app_for, db = workflow
     rows = seed(db, '000007'), seed(db, '<SYNTHETIC>')
     client = app_for().test_client()
     page = client.get(CATALOG, headers=OWNER)
     assert b'data-catalog-all' in page.data and b'Delete selected' in page.data
     assert b'sourcing_catalog.js' in page.data
-    before = db.path.read_bytes()
-    preview = post(client, *rows)
-    assert preview.status_code == 200 and b'Confirm delete' in preview.data
-    assert b'2 selected items' in preview.data and b'&lt;SYNTHETIC&gt;' in preview.data
-    assert db.path.read_bytes() == before
-    result = post(client, *rows, step='confirm', actor='forged')
-    assert result.status_code == 303 and db.item_page().total == 0
+    assert b'Back to BOM Split' not in page.data and b'data-bom-home' in page.data
+    assert b'data-catalog-submit disabled' in page.data and b'bom-split__action--danger' in page.data
+    result = post(client, *rows, target=CATALOG, actor='forged')
+    assert result.status_code == 200 and db.item_page().total == 0
+    assert b'2 items deleted.' in result.data and b'Filter database' in result.data
+    assert b'Confirm delete' not in result.data and b'name="step"' not in result.data
     assert all(db.history(i.item_key)[-1].actor == 'user-a' for i in rows)
     deleted = client.get(CATALOG+'?status=deleted', headers=OWNER)
     assert b'Reactivate selected' in deleted.data and b'000007' in deleted.data
+    assert b'Add item' not in deleted.data and b'Import Excel' not in deleted.data
+    assert b'&lt;SYNTHETIC&gt;' in deleted.data
     assert client.get(CATALOG+'/edit?item=000007', headers=OWNER).status_code == 409
     current = db.get('000007', include_deleted=True)
-    assert post(client, current, action='reactivate').status_code == 200
-    assert post(client, current, action='reactivate', step='confirm').status_code == 303
+    restored = post(client, current, action='reactivate', target=CATALOG+'?status=deleted')
+    assert restored.status_code == 200 and b'1 item reactivated.' in restored.data
+    assert b'Reactivate selected' in restored.data and b'Add item' not in restored.data
     audit = client.get(CATALOG+'/audit?action=reactivate', headers=OWNER)
     assert b'<td>Status</td><td>Deleted</td><td>Active</td>' in audit.data
     assert db.get('000007') is not None
 
 
-@pytest.mark.parametrize('fault', ['csrf', 'reader', 'anonymous', 'duplicate', 'stale', 'action', 'bad_json', 'duplicate_json', 'get'])
-def test_state_endpoint_preserves_authorization_csrf_and_concurrency(workflow, fault):
+@pytest.mark.parametrize('target', [STATE, CATALOG])
+@pytest.mark.parametrize('fault', ['csrf', 'reader', 'anonymous', 'duplicate', 'stale', 'action', 'bad_json', 'duplicate_json', 'empty', 'legacy_form'])
+def test_state_endpoint_preserves_authorization_csrf_and_concurrency(workflow, fault, target):
     app_for, db = workflow
     original = seed(db, '000007')
     client = app_for(permission=fault != 'reader').test_client()
@@ -234,10 +240,43 @@ def test_state_endpoint_preserves_authorization_csrf_and_concurrency(workflow, f
     if fault == 'action': fields['action'] = ['delete', 'reactivate']
     if fault == 'bad_json': fields['selection'] = '[1,2]'
     if fault == 'duplicate_json': fields['selection'] = '{"item":"000007","item":"OTHER","version":"x"}'
+    if fault == 'empty': items = ()
+    if fault == 'legacy_form': fields['step'] = 'preview'
     before = db.path.read_bytes()
-    result = client.get(STATE, headers=headers) if fault == 'get' else post(client, *items, step='confirm', headers=headers, **fields)
+    result = post(client, *items, target=target, headers=headers, **fields)
     assert result.status_code == {'csrf':403, 'reader':403, 'anonymous':403, 'duplicate':400, 'stale':409,
-                                  'action':400, 'bad_json':400, 'duplicate_json':400, 'get':405}[fault]
+                                  'action':400, 'bad_json':400, 'duplicate_json':400, 'empty':400, 'legacy_form':400}[fault]
+    assert db.path.read_bytes() == before
+
+
+def test_catalog_keeps_all_filters_and_clamps_only_unavailable_page(workflow):
+    import re
+    app_for, db = workflow
+    for number in range(52): seed(db, f'SYNTH-{number:04}')
+    client = app_for().test_client()
+    args = dict(q='SYNTH-', match='partial', sourcing='Buy America', material='Synthetic',
+                sort='description', direction='desc', status='active', page='2')
+    target = CATALOG+'?'+urlencode(args)
+    first, second = db.item_page(page=2).rows
+    response = post(client, first, target=target)
+    assert response.status_code == 200 and b'Page 2 of 2' in response.data
+    assert b'1 item deleted.' in response.data and db.item_page().total == 51
+    def context(html):
+        action, = re.findall(r'action="([^"]+)" data-catalog-selection', html)
+        return parse_qs(urlsplit(unescape(action)).query)
+    assert context(response.text) == {key:[value] for key,value in args.items()}
+    response = post(client, second, target=target)
+    assert response.status_code == 200 and b'Page 2 of' not in response.data
+    assert context(response.text) == {key:[value] for key,value in (args | {'page':'1'}).items()}
+    assert client.get(STATE, headers=OWNER).status_code == 405
+
+
+@pytest.mark.parametrize('query', ['page=bad', 'status=unknown', 'sort=unknown', 'direction=sideways'])
+def test_invalid_catalog_context_cannot_change_state(workflow, query):
+    app_for, db = workflow
+    original = seed(db, '000007')
+    before = db.path.read_bytes()
+    assert post(app_for().test_client(), original, target=CATALOG+'?'+query).status_code == 400
     assert db.path.read_bytes() == before
 
 

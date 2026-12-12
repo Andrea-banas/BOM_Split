@@ -153,13 +153,17 @@ a neprázdný Material type.
 Ve filtru **Status** je výchozí **Active**. Checkboxy vybírají jednotlivé
 položky; horní checkbox vybírá všechny položky na aktuální stránce.
 Tlačítko **Delete selected (n)** uvádí počet vybraných položek. Změna
-stránky nebo filtrů výběr vymaže. Po kliknutí se zobrazí jediná potvrzovací
-stránka; **Confirm delete** provede celou dávku najednou. **Cancel** nic
-nezapíše. Při souběžné změně byť jedné položky se nezmění žádná z nich.
+stránky nebo filtrů výběr vymaže. **Add item** a **Import Excel** jsou vlevo
+nad tabulkou; červené **Delete selected** vpravo provede odstranění přímo,
+bez další potvrzovací stránky. Bez výběru je deaktivované. Katalog po
+operaci zachová filtry, řazení a dostupnou stránku a oznámí počet položek.
+Pokud poslední stránka zanikne, zobrazí nejbližší dostupnou. Při souběžné
+změně byť jedné položky se nezmění žádná z nich.
 
 Odstranění je logické: položka zmizí z aktivního katalogu a sourcingových
 kontrol, její data a audit zůstanou. Ve **Status → Deleted** lze položky
-vybrat a potvrdit **Reactivate selected → Confirm reactivation**.
+vybrat a přímo obnovit pomocí **Reactivate selected** na stejném místě
+vpravo. **Add item** a **Import Excel** jsou v tomto pohledu skryté.
 Obnoví se jejich původní hodnoty; neplatný sourcing je poté stále nutné
 opravit běžnou editací. Mazání i reaktivace vyžadují stejné sourcingové
 oprávnění jako editace a zaznamenávají skutečného autora, čas a operaci.
@@ -167,13 +171,16 @@ oprávnění jako editace a zaznamenávají skutečného autora, čas a operaci.
 ### Import Excel
 
 1. Zvolte **Import Excel**, nahrajte XLSX a stiskněte **Continue**.
-2. Vyberte list se sourcingovými daty a stiskněte **Preview**. Náhled
-   databázi nemění; ukáže nové, shodné, konfliktní a neplatné položky.
+2. Pokud právě jeden list obsahuje potřebné hlavičky, jeho náhled se zobrazí
+   automaticky. Výběr **Worksheet** a **Preview** se zobrazí jen při více
+   vhodných listech. Náhled databázi nemění; ukáže nové, shodné, konfliktní
+   a neplatné položky. Nesouvisející listy se do výběru nezapočítávají.
 3. Opravte konflikty nebo neplatné řádky ve zdrojovém sešitu, nahrajte
    opravený soubor a vytvořte nový náhled.
 4. Po bezchybném náhledu zvolte **Import**. Webový import přidá pouze nové
    položky. Shodné existující položky ponechá beze změny; rozdílný existující
    Item nebo souběžná změna po náhledu zastaví celou dávku.
+   Při zastaralém náhledu jediného listu použijte **Reload** pro nové ověření.
 
 Odstraněný Item je konflikt i při shodě všech údajů. Import jej sám
 neobnoví, a to ani s CLI přepínačem **--update-existing**. Nejprve jej

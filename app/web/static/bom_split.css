@@ -11,6 +11,8 @@
   --_bom-border: #d7e1da;
   --_bom-accent: #186348;
   --_bom-accent-bg: #e8f4ec;
+  --_bom-danger: #a32626;
+  --_bom-danger-bg: #fff0ef;
   background: var(--bom-split-background, var(--_bom-bg));
   color: var(--bom-split-text, var(--_bom-text));
   font-family: var(--bom-split-font, system-ui, sans-serif);
@@ -26,6 +28,8 @@
     --_bom-border: #374b3f;
     --_bom-accent: #89d8ae;
     --_bom-accent-bg: #243d30;
+    --_bom-danger: #ffb4ab;
+    --_bom-danger-bg: #3d2424;
   }
 }
 
@@ -37,6 +41,8 @@
   --_bom-border: #374b3f;
   --_bom-accent: #89d8ae;
   --_bom-accent-bg: #243d30;
+  --_bom-danger: #ffb4ab;
+  --_bom-danger-bg: #3d2424;
 }
 
 [data-theme="light"] .bom-split {
@@ -47,6 +53,8 @@
   --_bom-border: #d7e1da;
   --_bom-accent: #186348;
   --_bom-accent-bg: #e8f4ec;
+  --_bom-danger: #a32626;
+  --_bom-danger-bg: #fff0ef;
 }
 
 .bom-split-preview > .bom-split {
@@ -240,6 +248,12 @@
 
 .bom-split button.bom-split__action:not(.bom-split__action--primary) {
   background: transparent;
+}
+
+.bom-split button.bom-split__action.bom-split__action--danger {
+  color: var(--_bom-danger);
+  background: var(--_bom-danger-bg);
+  border-color: currentColor;
 }
 
 .bom-split .bom-split__receipt {
@@ -599,13 +613,13 @@
   align-items: end;
 }
 
-.bom-split :is(.bom-split__catalog-filters, .bom-split__catalog-edit) label {
+.bom-split :is(.bom-split__catalog-filters, .bom-split__catalog-edit, .bom-split__sourcing-import-controls) label {
   display: grid;
   gap: 0.2rem;
   font-size: 0.875rem;
 }
 
-.bom-split :is(.bom-split__catalog-filters, .bom-split__catalog-edit) :is(input, select) {
+.bom-split :is(.bom-split__catalog-filters, .bom-split__catalog-edit, .bom-split__sourcing-import-controls) :is(input, select) {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -616,6 +630,42 @@
   background: var(--bom-split-surface, var(--_bom-panel));
   color: inherit;
   font: inherit;
+}
+
+.bom-split .bom-split__catalog-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+}
+
+.bom-split .bom-split__catalog-toolbar .bom-split__actions {
+  margin: 0;
+}
+
+.bom-split .bom-split__catalog-toolbar > button {
+  margin-inline-start: auto;
+}
+
+.bom-split .bom-split__catalog-toolbar button:disabled,
+.bom-split .bom-split__sourcing-import button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.bom-split .bom-split__sourcing-import-controls {
+  align-items: end;
+}
+
+.bom-split .bom-split__sourcing-import input[type="file"]::file-selector-button {
+  border: 1px solid var(--bom-split-border, var(--_bom-border));
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  color: var(--bom-split-accent, var(--_bom-accent));
+  background: var(--bom-split-surface, var(--_bom-panel));
+  cursor: pointer;
 }
 
 .bom-split :is(.bom-split__catalog-table, .bom-split__audit-table) {

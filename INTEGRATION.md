@@ -225,7 +225,7 @@ bez schváleného provozního postupu:
 Příkaz může vytvořit schéma v3 v nové prázdné databázi, jejíž rodičovská
 složka existuje. Databáze v1/v2 se importem nemigruje automaticky.
 Odstraněný Item vždy zablokuje celou dávku, i s `--update-existing`;
-reaktivace je samostatná výslovně potvrzená katalogová operace.
+reaktivace je samostatná výslovná operace v katalogu.
 
 Zálohu vytvářejte do nového souboru v existující neveřejné složce. Skript
 ověří schéma v2 nebo v3 a integritu, použije SQLite Backup API včetně potvrzených

@@ -82,9 +82,7 @@ def register_sourcing_routes(
     def may_write(actor: str, database: ItemDatabase) -> bool:
         return csrf_available and can_edit(actor) and sourcing_database_is_writable(database.path)
 
-    @blueprint.get("/sourcing")
-    def sourcing_catalog() -> tuple[str, int]:
-        number = _page_number()
+    def catalog_args() -> dict[str, str]:
         args = {name: request.args.get(name, default) for name, default in (
             ("q", ""), ("match", "partial"), ("sourcing", ""), ("material", ""), ("sort", "item"), ("direction", "asc"), ("status", "active"),
         )}
@@ -92,11 +90,16 @@ def register_sourcing_routes(
                    "sort": tuple(ITEM_SORT_COLUMNS), "sourcing": ("", *choices), "status": ("active", "deleted")}
         for parameter, values in allowed.items():
             if args[parameter] not in values:
-                return page("sourcing_catalog", status=400, args=args, error=input_error(
+                abort(400, description=input_error(
                     f"The {parameter} filter is invalid.", found=args[parameter],
                     expected=", ".join(value or "(blank)" for value in values),
                     remedy="Select a value from the filter controls and search again.",
                 ))
+        return args
+
+    def catalog_page(*, status: int = 200, error: str | None = None, message: str | None = None) -> tuple[str, int]:
+        number = _page_number()
+        args = catalog_args()
         try:
             database = get_database()
             results = database.item_page(
@@ -109,7 +112,11 @@ def register_sourcing_routes(
         except (ValueError, sqlite3.Error, OSError):
             return page("sourcing_catalog", status=503, args=args, error="The sourcing database is unavailable.")
         return page("sourcing_catalog", results=results, args=args, fields=_FIELDS, editable=editable,
-                    csrf_token=get_csrf_token() if editable else None)
+                    csrf_token=get_csrf_token() if editable else None, status=status, error=error, message=message)
+
+    @blueprint.route("/sourcing", methods=["GET", "POST"])
+    def sourcing_catalog() -> tuple[str, int]:
+        return sourcing_state() if request.method == "POST" else catalog_page()
 
     @blueprint.post("/sourcing/state")
     def sourcing_state():
@@ -117,10 +124,13 @@ def register_sourcing_routes(
         if not csrf_available or not can_edit(actor):
             abort(403)
         check_csrf()
-        actions, steps = request.form.getlist("action"), request.form.getlist("step")
-        if len(actions) != 1 or actions[0] not in {"delete", "reactivate"} or len(steps) != 1 or steps[0] not in {"preview", "confirm"}:
+        # Starý potvrzovací formulář se nesmí po aktualizaci změnit v přímé smazání.
+        actions = request.form.getlist("action")
+        if len(actions) != 1 or actions[0] not in {"delete", "reactivate"} or "step" in request.form:
             abort(400, description="Choose a valid catalog operation.")
-        action, step = actions[0], steps[0]
+        catalog_args()
+        _page_number()
+        action = actions[0]
         deleted = action == "delete"
         try:
             selected = request.form.getlist("selection")
@@ -137,22 +147,20 @@ def register_sourcing_routes(
             database = get_database()
             if not may_write(actor, database):
                 abort(403)
-            if step == "confirm":
-                database.change_state(changes, deleted=deleted, actor=actor, source=_SOURCE)
-                return redirect(url_for(".sourcing_catalog", status="active" if deleted else "deleted"), code=303)
-            rows = database.preview_state(changes, deleted=deleted)
-            return page("sourcing_state_confirm", rows=rows, action=action, csrf_token=get_csrf_token())
+            rows = database.change_state(changes, deleted=deleted, actor=actor, source=_SOURCE)
         except ItemVersionConflict:
-            return page("sourcing_state_confirm", status=409, rows=(), action=action,
+            return catalog_page(status=409,
                         error="A selected item changed or its status is no longer current. No items were changed. Reload the catalog.")
         except (ValueError, KeyError, TypeError, RecursionError):
-            return page("sourcing_state_confirm", status=400, rows=(), action=action,
+            return catalog_page(status=400,
                         error="The selection is invalid or contains unknown items. No items were changed. Reload the catalog.")
-        except sqlite3.Error as error:
+        except (sqlite3.Error, OSError) as error:
             if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
                 abort(403)
-            return page("sourcing_state_confirm", status=503, rows=(), action=action,
+            return catalog_page(status=503,
                         error="The operation could not be saved. No items were changed.")
+        operation = "deleted" if deleted else "reactivated"
+        return catalog_page(message=f"{len(rows)} {'item' if len(rows) == 1 else 'items'} {operation}.")
 
     @blueprint.get("/sourcing/audit")
     def sourcing_audit() -> tuple[str, int]:
