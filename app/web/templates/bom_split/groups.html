@@ -1,18 +1,19 @@
 {% extends "bom_split/workflow_base.html" %}
-{% block title %}New BOM Split · {{ 'Groups' if show_groups else 'Split Options' }}{% endblock %}
+{% set step = 'Full BOM Split' if show_full_bom else ('Groups' if show_groups else 'Split Options') %}
+{% block title %}New BOM Split · {{ step }}{% endblock %}
 {% block head %}
   {{ super() }}
-  {% if show_groups %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
+  {% if show_groups or show_full_bom %}<script type="module" src="{{ url_for('.static', filename='groups.js') }}"></script>{% endif %}
 {% endblock %}
 {% macro form_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ draft.version }}">
 {% endmacro %}
-{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=()) %}
+{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=(), source_label="", warn_ambiguous=false) %}
   {% if ambiguous %}<div class="bom-split__assembly-tile">
   {% else %}<button type="button" class="bom-split__assembly-tile" draggable="true"
                     data-assembly-item="{{ item }}" data-source="{{ source }}" aria-pressed="false"
-                    aria-label="Select {{ item }}{% if source %} from Group {{ source }}{% endif %}{% if description %}, {{ description }}{% endif %}{% for group in assigned_groups %}, Group {{ group }}{% endfor %}">
+                    aria-label="Select {{ item }}{% if source %} from {{ source_label or ('Group ' ~ source) }}{% endif %}{% if description %}, {{ description }}{% endif %}{% for group in assigned_groups %}, Group {{ group }}{% endfor %}">
   {% endif %}
     <strong class="bom-split__item" title="{{ item }}">{{ item }}</strong>
     {% if description %}<span class="bom-split__assembly-description" title="{{ description }}">{{ description }}</span>{% endif %}
@@ -21,7 +22,8 @@
       {% for group in assigned_groups %}<span class="bom-split__status">Group {{ group }}</span>{% endfor %}
     </span>
     {% endif %}
-    {% if ambiguous %}<span class="bom-split__status">Ambiguous</span></div>{% else %}</button>{% endif %}
+    {% if ambiguous or warn_ambiguous %}<span class="bom-split__status">Ambiguous</span>{% endif %}
+    {% if ambiguous %}</div>{% else %}</button>{% endif %}
 {% endmacro %}
 {% block bom_split_content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
@@ -29,7 +31,7 @@
     <header class="bom-split__header">
       <h1 id="bom-split-title">New BOM Split</h1>
       <ol class="bom-split__steps" aria-label="BOM Split progress">
-        <li>Upload</li><li aria-current="step">{{ 'Groups' if show_groups else 'Split Options' }}</li><li>Validation</li><li>Export</li>
+        <li>Upload</li><li aria-current="step">{{ step }}</li><li>Validation</li><li>Export</li>
       </ol>
       <div class="bom-split__card-top">
         {% set root_count = receipt.roots | length %}
@@ -40,14 +42,59 @@
     {% if error %}<p class="bom-split__notice" role="alert">{{ error }}</p>{% endif %}
     {% set options_url = url_for('.assembly_groups', upload_id=upload_id) %}
     {% set action_url = url_for('.assembly_groups', upload_id=upload_id, mode='groups') %}
-    {% if not show_groups %}
+    {% if show_full_bom %}
+    <form method="post" action="{{ url_for('.assembly_groups', upload_id=upload_id, mode='full') }}"
+          data-assembly-board data-full-bom-selection data-full-selection-form>
+      {{ form_fields() }}
+      <input type="hidden" name="action" value="confirm_full">
+      {% set included_ambiguous = receipt.ambiguous_roots | select('in', included_items) | list %}
+      {% if ambiguous_lines %}
+      <section class="bom-split__notice" aria-labelledby="full-root-ambiguity">
+        <h2 id="full-root-ambiguity">Ambiguous root assemblies</h2>
+        <p>These Items occur more than once at Level 1 after removing leading spaces and dashes.
+          Exclude every occurrence of each listed Item, or upload a corrected TSV with unique roots.</p>
+        <ul>{% for item, lines in ambiguous_lines.items() %}
+          <li><strong>{{ item }}</strong> · TSV rows {{ lines | join(', ') }}</li>
+        {% endfor %}</ul>
+      </section>
+      {% endif %}
+      <p>Drag an assembly between lists, or select it and choose a destination.</p>
+      <input type="search" aria-label="Search Item or Description" placeholder="Search Item or Description" data-assembly-search>
+      <p class="bom-split__selection-status" role="status" data-selection-status></p>
+      <div class="bom-split__group-layout">
+        {% for destination, label in (('included', 'Included assemblies'), ('excluded', 'Excluded assemblies')) %}
+        {% set items = root_rows | selectattr('1', 'in', included_items) | list if destination == 'included' else root_rows | rejectattr('1', 'in', included_items) | list %}
+        <section class="bom-split__card bom-split__group bom-split__drop-target" aria-labelledby="{{ destination }}-assemblies" data-destination="{{ destination }}">
+          <div class="bom-split__card-top">
+            <h2 id="{{ destination }}-assemblies">{{ label }} <span class="bom-split__status" data-assembly-count>{{ items | length }}</span></h2>
+            <button type="button" class="bom-split__action" data-place aria-label="Move to {{ label | lower }}" disabled>Move here</button>
+          </div>
+          <ul class="bom-split__assembly-list" data-full-items>
+            {% for order, item, description, line in items %}
+            <li data-assembly-row data-assembly-order="{{ order }}" data-source-row="{{ line }}"{% if item in ambiguous_lines %} data-full-ambiguous{% endif %}>
+              <input type="hidden" name="item" value="{{ item }}" data-full-item{% if destination == 'excluded' %} disabled{% endif %}>
+              {{ assembly(item, description, destination, source_label=label | lower, warn_ambiguous=item in ambiguous_lines) }}
+            </li>
+            {% endfor %}
+          </ul>
+          <p data-full-empty{% if items %} hidden{% endif %}>Drop assemblies here</p>
+          <p data-assembly-empty role="status" hidden>No matching assemblies.</p>
+        </section>
+        {% endfor %}
+      </div>
+      <p role="status" data-full-ambiguity-blocker{% if not included_ambiguous %} hidden{% endif %}>Exclude all Ambiguous occurrences before continuing.</p>
+      <p>Only included assemblies and their descendants will be processed and priced.</p>
+      <div class="bom-split__group-toolbar">
+        <a class="bom-split__action" href="{{ options_url }}">Back to Split Options</a>
+        <span><strong>Expected output:</strong> 1 XLSX</span>
+        <button type="submit" class="bom-split__action bom-split__action--primary" data-full-continue{% if not included_items or included_ambiguous %} disabled{% endif %}>Continue to validation</button>
+      </div>
+    </form>
+    {% elif not show_groups %}
     <section class="bom-split__card" aria-labelledby="split-mode">
       <h2 id="split-mode">Choose how to split this BOM</h2>
       <div class="bom-split__actions">
-        <form action="{{ options_url }}" method="post">
-          {{ form_fields() }}
-          <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="full">Full BOM Split</button>
-        </form>
+        <a class="bom-split__action bom-split__action--primary" href="{{ url_for('.assembly_groups', upload_id=upload_id, mode='full') }}">Full BOM Split</a>
         <a class="bom-split__action" href="{{ action_url }}">Split by groups</a>
       </div>
     </section>

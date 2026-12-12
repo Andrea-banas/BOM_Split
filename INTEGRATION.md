@@ -19,7 +19,7 @@ python -m venv .venv
 ```
 
 `app.web.dev:create_app` je pouze lokální vývojový náhled. Před spuštěním
-nastavte `BOM_SPLIT_DATABASE_PATH` na existující testovací SQLite v2
+nastavte `BOM_SPLIT_DATABASE_PATH` na existující testovací SQLite v3
 a `BOM_SPLIT_UPLOAD_DIR` na existující soukromou složku. Volitelně lze
 nastavit `BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT=1`; používejte jen se syntetickou
 databází. Vývojová identita je dostupná jen na loopbacku. Tato továrna
@@ -99,7 +99,7 @@ případného prefixu proxy a ochranu statických souborů.
 ## Databáze, cesty a oprávnění
 
 `BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující sourcingové
-SQLite v2. Databáze musí být mimo checkout aplikace, kořen nasazení
+SQLite v3. Databáze musí být mimo checkout aplikace, kořen nasazení
 a veřejné statické soubory. Web při startu databázi neinicializuje ani
 nemigruje. V režimu čtení stačí oprávnění ke čtení; zápis vyžaduje oprávnění
 modulu, zvláštní sourcingové oprávnění, platný CSRF token a zapisovatelnou
@@ -143,7 +143,7 @@ Zástupce ponechá konzoli otevřenou; **Enter** požádá ověřenou instanci
 o bezpečné ukončení. `Start_BOM_Split.cmd` a `Stop_BOM_Split.cmd` jsou
 servisní nástroje.
 
-Launcher používá existující SQLite v2 a její schéma ověřuje bez zápisu.
+Launcher používá existující SQLite v3 a její schéma ověřuje bez zápisu.
 Výchozí cesty jsou:
 
 ```text
@@ -205,7 +205,7 @@ SQLite cesty zůstávají bez prefixu.
 ## Import a záloha sourcingové databáze
 
 Ve webu je **Import Excel** dostupný pouze uživateli s editovacím
-oprávněním nad existující SQLite v2. Náhled databázi nemění. Import proběhne
+oprávněním nad existující SQLite v3. Náhled databázi nemění. Import proběhne
 v jedné transakci jen po validaci celé dávky, přidává nové položky a
 připisuje audit. Rozdílný existující záznam nebo změna relevantního záznamu
 po náhledu dávku odmítne.
@@ -222,11 +222,13 @@ bez schváleného provozního postupu:
   --author 'tester'
 ```
 
-Příkaz může vytvořit schéma v2 v nové prázdné databázi, jejíž rodičovská
-složka existuje. Databázi v1 neimportuje ani nemigruje automaticky.
+Příkaz může vytvořit schéma v3 v nové prázdné databázi, jejíž rodičovská
+složka existuje. Databáze v1/v2 se importem nemigruje automaticky.
+Odstraněný Item vždy zablokuje celou dávku, i s `--update-existing`;
+reaktivace je samostatná výslovná operace v katalogu.
 
 Zálohu vytvářejte do nového souboru v existující neveřejné složce. Skript
-ověří schéma v2 a integritu, použije SQLite Backup API včetně potvrzených
+ověří schéma v2 nebo v3 a integritu, použije SQLite Backup API včetně potvrzených
 transakcí z WAL, a zdroj otevře jen pro čtení. Existující cílový soubor
 nepřepisuje:
 
@@ -249,6 +251,38 @@ Rodičovské složky cíle musí předem existovat a cíl včetně souborů SQLi
 žurnálu nesmí existovat. Nekopírujte prostě živý SQLite soubor. Ostrou
 obnovu provádějte až po zastavení zápisů, ověření kandidáta a schválení
 odpovědným správcem.
+
+## Migrace sourcingu v2 → v3
+
+Nový kód vyžaduje schéma v3. Web ani launcher existující v2 automaticky
+nemigrují; stabilní vydání v1.1.0 používá svou původní v2. Migraci nejprve
+nacvičte na syntetických datech. Ostrá změna vyžaduje schválený provozní
+postup, odstavení zapisovatelů a ověřenou zálohu; při tomto vývoji nebyla
+skutečná databáze migrována ani upravena.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.migrate_sourcing_db `
+  'D:\ExampleData\synthetic-v2.sqlite3' `
+  --backup 'D:\ExampleBackups\synthetic-before-v3.sqlite3' --confirm-v3
+```
+
+Oba rodičovské adresáře musejí existovat. Záloha musí být nový soubor;
+existující cíl se nepřepíše. Backup API zachová i potvrzené transakce WAL.
+Migrace kontroluje identitu, strukturu a integritu v2 a v jediné transakci
+přidá `is_deleted`, `deleted_at`, `deleted_by`, rozšíří auditní operace o
+`delete` a `reactivate` a nastaví user_version=3. Stávající položky zůstanou
+aktivní, s původním Item, údaji a časovými značkami. ID, autor, časy,
+zdroj a přesný obsah všech starých JSON snímků auditu se zachovají.
+Chyba vrátí všechny změny schématu i dat; ověřená záloha zůstane dostupná.
+Neznámé vlastní auditní indexy/triggery se neodstraňují potichu: migrace
+se zastaví a vyžádá samostatné posouzení. Chybějící databázi nezaloží.
+
+Soft delete i reaktivace běží pod `BEGIN IMMEDIATE`, ověří všechny
+`updated_at` verze před zápisem a uloží stav i audit celé dávky atomicky.
+Výběr je omezen na 100 položek na požadavek; katalog zobrazuje stránku po
+50. Aktivní čtení, exporty a sourcingové kontroly vynechávají odstraněné
+záznamy. Historie a pohled Deleted jsou dostupné dál podle stávajících
+oprávnění. Hromadný import nesmí automaticky reaktivovat položku.
 
 ## Úklid uploadů
 

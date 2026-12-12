@@ -13,9 +13,21 @@ from openpyxl.utils import get_column_letter
 from .bom_import import BomImportError, _decode, _parse_quantity, _read_record
 from .item_normalization import normalize_item
 
+CostRowScope = Mapping[Path, frozenset[int]]
+
 
 class UnitCostLookupError(ValueError):
     """Zdroj jednotkových cen nelze jednoznačně zpracovat."""
+
+
+def included_cost_lines(path: Path, scope: CostRowScope | None) -> frozenset[int] | None:
+    """Rozsah patří fyzickým řádkům zdroje, nikdy pouze kódům Item."""
+    if scope is None:
+        return None
+    try:
+        return scope[path]
+    except KeyError:
+        raise UnitCostLookupError(f"{path.name}: chybí rozsah řádků pro ocenění.") from None
 
 
 @dataclass(frozen=True)
@@ -88,7 +100,9 @@ def find_unit_cost_column(headers: tuple[str, ...]) -> int:
     return columns[0]
 
 
-def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[str, int, str, str]]:
+def _read_cost_cells(
+    path: Path, requested: Container[str], lines: frozenset[int] | None = None,
+) -> Iterator[tuple[str, int, str, str]]:
     try:
         with StringIO(_decode(path.read_bytes()), newline="") as stream:
             reader = csv.reader(stream, delimiter="\t", strict=True)
@@ -98,6 +112,8 @@ def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[st
             label = get_column_letter(column + 1) if column < 16384 else f"column {column + 1}, row "
             while (record := _read_record(reader)) is not None:
                 line_number, cells = record
+                if lines is not None and line_number not in lines:
+                    continue
                 if len(cells) < 2:
                     continue
                 item = normalize_item(cells[1])
@@ -108,7 +124,8 @@ def _read_cost_cells(path: Path, requested: Container[str]) -> Iterator[tuple[st
 
 
 def lookup_unit_costs(
-    tsv_paths: str | Path | Iterable[str | Path], requested_items: Iterable[str]
+    tsv_paths: str | Path | Iterable[str | Path], requested_items: Iterable[str],
+    *, source_lines: CostRowScope | None = None,
 ) -> UnitCostLookupResult:
     """Vrátí ceny podle normalizovaných Item a odmítne neplatné nebo konfliktní vstupy."""
     candidates: dict[str, dict[Decimal, dict[Path, str]]] = {
@@ -121,7 +138,7 @@ def lookup_unit_costs(
     invalid: list[InvalidUnitCost] = []
     for source in paths:
         path = Path(source)
-        for item, line_number, value, cell in _read_cost_cells(path, candidates):
+        for item, line_number, value, cell in _read_cost_cells(path, candidates, included_cost_lines(path, source_lines)):
             if not value.strip():
                 continue
             try:

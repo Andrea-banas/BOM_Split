@@ -1,4 +1,4 @@
-"""Validace a transakční import sourcingového Excelu do SQLite v2."""
+"""Validace a transakční import sourcingového Excelu do SQLite v3."""
 
 from dataclasses import dataclass
 from io import BytesIO

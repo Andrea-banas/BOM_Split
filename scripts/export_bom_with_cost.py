@@ -18,7 +18,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tsv", type=Path, help="Oracle TSV s kusovníkem a sloupcem Unit Cost")
     parser.add_argument("xlsx", nargs="?", type=Path, help="Sourcingová databáze XLSX")
-    parser.add_argument("--sqlite", type=Path, help="Cesta k sourcingové databázi SQLite v2 pouze pro čtení")
+    parser.add_argument("--sqlite", type=Path, help="Cesta k sourcingové databázi SQLite v3 pouze pro čtení")
     parser.add_argument("--groups", required=True, help="Item oddělené čárkami, jedna skupina na řádek")
     parser.add_argument("--output", default=Path("output"), type=Path, help="Složka pro finální sešity (výchozí: output)")
     parser.add_argument("--sheet", help="Název sourcingového listu, jinak se použije aktivní list")

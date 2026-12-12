@@ -1,4 +1,4 @@
-"""Vytvoří ověřený snímek sourcingové SQLite v2 do nového souboru."""
+"""Vytvoří ověřený snímek sourcingové SQLite v2/v3 do nového souboru."""
 
 import argparse
 import os
@@ -19,7 +19,7 @@ def backup_sourcing_database(source: Path, destination: Path) -> None:
                               for suffix in ("-wal", "-shm", "-journal")))
     if any(path.exists() or path.is_symlink() for path in related):
         raise FileExistsError("Cílový soubor nebo jeho doprovodné soubory již existují.")
-    ItemDatabase(source).check_schema()
+    ItemDatabase(source).check_schema(allow_v2=True)
 
     # SQLite Backup API zahrne potvrzené transakce i z WAL a nezmění zdrojovou databázi.
     with TemporaryDirectory(prefix=".sourcing-backup-", dir=destination.parent) as work:
@@ -31,7 +31,7 @@ def backup_sourcing_database(source: Path, destination: Path) -> None:
                 if (writer.execute("PRAGMA quick_check").fetchall() != [("ok",)]
                         or writer.execute("PRAGMA foreign_key_check").fetchone() is not None):
                     raise ValueError("Záloha neprošla kontrolou integrity SQLite.")
-        ItemDatabase(snapshot).check_schema()
+        ItemDatabase(snapshot).check_schema(allow_v2=True)
         if os.name == "nt":
             snapshot.rename(destination)
         else:
@@ -40,7 +40,7 @@ def backup_sourcing_database(source: Path, destination: Path) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="Existující SQLite databáze v2")
+    parser.add_argument("source", type=Path, help="Existující SQLite databáze v2 nebo v3")
     parser.add_argument("destination", type=Path, help="Nový soubor v existující soukromé složce")
     args = parser.parse_args(argv)
     try:
@@ -48,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"Záloha nebyla vytvořena. {error}", file=sys.stderr)
         return 1
-    print(f"Ověřený snímek SQLite v2: {args.destination}")
+    print(f"Ověřený snímek SQLite: {args.destination}")
     return 0
 
 

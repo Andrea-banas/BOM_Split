@@ -244,7 +244,7 @@ def test_existing_final_output_is_protected(inputs: tuple[Path, Path, ItemDataba
     assert list(output.iterdir()) == [target]
 
 
-@pytest.mark.parametrize("case", ["missing", "corrupt", "v1", "v3"])
+@pytest.mark.parametrize("case", ["missing", "corrupt", "v1", "v4"])
 def test_refuses_unusable_database_without_creating_or_migrating_it(
     inputs: tuple[Path, Path, ItemDatabase], tmp_path: Path, case: str,
 ) -> None:
@@ -257,7 +257,7 @@ def test_refuses_unusable_database_without_creating_or_migrating_it(
     else:
         path = database.path
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("PRAGMA user_version = 1" if case == "v1" else "PRAGMA user_version = 3")
+            db.execute("PRAGMA user_version = 1" if case == "v1" else "PRAGMA user_version = 4")
     before = path.read_bytes() if path.exists() else None
     output = tmp_path / "output"
 

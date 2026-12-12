@@ -19,6 +19,7 @@ from .bom_filtering import filter_documentation
 from .bom_import import BomRow, import_bom
 from .bom_selection import AssemblyGroup, SelectedAssemblyGroup, parse_assembly_groups, select_assembly_groups
 from .bom_split import BomSplitResult, split_bom
+from .cost_scope import CostScope, verify_saved_cost_scope, write_cost_scope
 from .excel_formatting import DATA_BORDER, excel_numeric_value, number_format, style_header
 from .excel_numeric_xml import ExcelNumericValues
 from .hsbt_filtering import filter_hsbt
@@ -258,12 +259,18 @@ def _raw_sheet(
 
 
 def _save_workbook(
-    path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult
+    path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult,
+    *, cost_scope: CostScope | None = None,
 ) -> tuple[ExcelPrecisionWarning, ...]:
     warnings: list[ExcelPrecisionWarning] = []
     numeric = ExcelNumericValues()
     workbook = Workbook()
     try:
+        if cost_scope is None and group.group.full_bom_id is not None:
+            cost_scope = CostScope.for_bom(group.bom)
+        if cost_scope is not None:
+            cost_scope.validate_roots(tuple(row.item for row in group.bom.rows if row.level == 1))
+            write_cost_scope(workbook, cost_scope)
         workbook.remove(workbook.active)
         for category in aggregation.categories:
             _summary_sheet(workbook.create_sheet(category.name), category.items, warnings, numeric)
@@ -276,6 +283,7 @@ def _save_workbook(
             warnings, numeric, normalize=True,
         )
         numeric.save(workbook, path)
+        verify_saved_cost_scope(path, cost_scope)
     finally:
         workbook.close()
     return tuple(warnings)

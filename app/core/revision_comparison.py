@@ -8,6 +8,7 @@ from typing import Literal, Mapping
 from .bom_aggregation import quantity_context
 from .bom_export import PreparedBomGroup
 from .bom_filtering import _DOCUMENTATION_TYPE
+from .excel_formatting import excel_binary64_forms
 from .item_normalization import normalize_item
 from .revision_input import FullBomIndex, FullBomOccurrence, PreviousWorkbook, RevisionIssue, _bom_columns
 
@@ -41,6 +42,7 @@ class RevisionOccurrence:
     unit_cost: Decimal | None
     source_row: int
     sourcing_available: bool = True
+    unit_cost_numeric: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,19 @@ def _snapshot(rows: list[RevisionOccurrence]) -> RevisionItemSnapshot:
         return RevisionItemSnapshot(sum(quantities, _ZERO), tuple(rows))
 
 
+def _same_price_values(old: RevisionItemSnapshot, new: RevisionItemSnapshot) -> bool:
+    """Připustí jen konkrétní zápis uložené numerické buňky, bez tolerance cen."""
+    new_values = {row.unit_cost for row in new.occurrences if row.unit_cost is not None}
+    forms = {value: excel_binary64_forms(value) for value in new_values}
+    known = {(row.unit_cost, row.unit_cost_numeric) for row in old.occurrences if row.unit_cost is not None}
+
+    def matches(price: Decimal, value: Decimal, numeric: bool) -> bool:
+        return price == value or (numeric and price in forms[value])
+
+    return (all(any(matches(price, value, numeric) for value in new_values) for price, numeric in known)
+            and all(any(matches(price, value, numeric) for price, numeric in known) for value in new_values))
+
+
 def compare_split(
     previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None], source: str,
 ) -> SplitComparison:
@@ -116,7 +131,7 @@ def compare_split(
         old_rows[row.assembly][row.item_key].append(RevisionOccurrence(
             row.assembly, row.item, row.item_key, row.ancestors, row.description, row.oracle_revision, row.type, row.item_seq,
             row.quantity, row.extended_quantity, row.sourcing, row.material_type, row.unit_cost, row.bom_row,
-            row.sourcing_available,
+            row.sourcing_available, row.unit_cost_numeric,
         ))
 
     bom = prepared.group.bom
@@ -170,6 +185,8 @@ def compare_split(
                     if field == "unit_cost" and (None in old_values or None in new_values):
                         continue
                     if set(old_values) == set(new_values):
+                        continue
+                    if field == "unit_cost" and _same_price_values(old, new):
                         continue
                     if len(old_values) == len(new_values) == 1:
                         events.append(RevisionEvent(*identity, action, "BOM Split", old_values[0], new_values[0]))

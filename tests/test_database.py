@@ -22,12 +22,12 @@ def test_initialize_creates_versioned_schema(database: ItemDatabase) -> None:
     database.initialize()
 
     with closing(sqlite3.connect(database.path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
         names = db.execute("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").fetchall()
         assert names == [("item_audit",), ("items",)]
         assert [row[1] for row in db.execute("PRAGMA table_info(items)")] == [
             "item_key", "item", "description", "type", "sourcing", "material_type", "special_alert",
-            "created_at", "updated_at",
+            "created_at", "updated_at", "is_deleted", "deleted_at", "deleted_by",
         ]
     assert database.get("MISSING") is None
 
@@ -137,7 +137,7 @@ def test_initialize_rejects_foreign_or_newer_schema_without_modifying_it(databas
     foreign = ItemDatabase(database.path.with_name("newer.sqlite3"))
     foreign.initialize()
     with closing(sqlite3.connect(foreign.path)) as db, db:
-        db.execute("PRAGMA user_version = 3")
+        db.execute("PRAGMA user_version = 4")
     with pytest.raises(DatabaseSchemaError):
         foreign.initialize()
     with pytest.raises(DatabaseSchemaError):
@@ -211,7 +211,7 @@ def test_v1_migration_removes_prices_preserving_items_and_audit_history(legacy: 
     assert history[1].after == history[2].before == history[2].after == stored.data
     assert tuple(entry.changed_at for entry in history) == (stored.created_at, stored.updated_at, stored.updated_at)
     with closing(sqlite3.connect(legacy.path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
         price_fields = {"unit_cost", "cost_currency", "cost_unit"}
         assert not price_fields.intersection(row[1] for row in db.execute("PRAGMA table_info(items)"))
         raw_audit = db.execute("SELECT id, before_json, after_json FROM item_audit ORDER BY id").fetchall()

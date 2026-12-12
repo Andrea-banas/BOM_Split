@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from posixpath import normpath
-from typing import Iterator
+from typing import BinaryIO, Iterator
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -15,6 +15,8 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.workbook.workbook import Workbook
 
 from .sourcing_import import _item_text
+from .cost_scope import CostScope, read_cost_scope
+from .revision_snapshot import RevisionXlsxError, data_snapshot
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _OFFICE_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -38,18 +40,6 @@ class RevisionInputLimits:
             self.tsv_bytes, self.xlsx_bytes, self.unpacked_bytes, self.archive_members, self.sheet_cells, self.quantity_digits,
         )):
             raise ValueError("Limity vstupů musejí být kladná celá čísla.")
-
-
-class RevisionXlsxError(ValueError):
-    def __init__(self, code: str, reason: str, *, sheet: str | None = None, row: int | None = None,
-                 cell: str | None = None, found: object | None = None, expected: object | None = None,
-                 user_reason: str | None = None, remedy: str | None = None) -> None:
-        super().__init__(reason)
-        self.code = code
-        self.sheet = sheet
-        self.row = row
-        self.cell, self.found, self.expected = cell, found, expected
-        self.user_reason, self.remedy = user_reason, remedy
 
 
 def _check_archive(archive: ZipFile, limits: RevisionInputLimits) -> None:
@@ -154,10 +144,11 @@ class XlsxRow:
 
 
 class RevisionXlsxReader:
-    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid]) -> None:
+    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid], cost_scope: CostScope | None = None) -> None:
         self._workbook = workbook
         self._grids = grids
         self.sheetnames = tuple(workbook.sheetnames)
+        self.cost_scope = cost_scope
 
     def rows(self, sheet_name: str, item_column: int) -> Iterator[XlsxRow]:
         if sheet_name not in self._grids:
@@ -179,17 +170,32 @@ class RevisionXlsxReader:
 
 
 @contextmanager
-def read_revision_xlsx(path: Path, limits: RevisionInputLimits) -> Iterator[RevisionXlsxReader]:
+def validated_revision_source(path: Path, limits: RevisionInputLimits) -> Iterator[BinaryIO]:
+    """Vrátí pouze bezpečný datový proud; známý doplněk odstraní výhradně v paměti."""
     with path.open("rb") as source:
         if source.seek(0, 2) > limits.xlsx_bytes:
             raise RevisionXlsxError("xlsx_limit", "XLSX překračuje povolenou velikost souboru.")
         with ZipFile(source) as archive:
             _check_archive(archive, limits)
+            snapshot = data_snapshot(archive)
+        if snapshot is not None:
+            with snapshot:
+                yield snapshot
+        else:
+            source.seek(0)
+            yield source
+
+
+@contextmanager
+def read_revision_xlsx(path: Path, limits: RevisionInputLimits) -> Iterator[RevisionXlsxReader]:
+    with validated_revision_source(path, limits) as source:
+        with ZipFile(source) as archive:
+            cost_scope = read_cost_scope(archive)
             members = _sheet_members(archive)
             grids = {name: _read_grid(archive, members[name], limits, name) for name in _READ_SHEETS if name in members}
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
-            yield RevisionXlsxReader(workbook, grids)
+            yield RevisionXlsxReader(workbook, grids, cost_scope)
         finally:
             workbook.close()

@@ -17,6 +17,7 @@ from ..core.bom_export import BomExportCellError
 from ..core.bom_import import import_bom
 from ..core.cost_export import CostDataError, CostExportError
 from ..core.cost_lookup import UnitCostValidationError
+from ..core.cost_scope import CostScopeError
 from ..core.database import ItemDatabase, ItemVersionConflict
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
@@ -168,6 +169,8 @@ def register_upload_routes(
             limit = 1024 * 1024
         if name == "sourcing_import":
             limit = IMPORT_MAX_BYTES + _MULTIPART_OVERHEAD
+        if name in {"sourcing_state", "sourcing_catalog"}:
+            max_parts = 104
         existing_limit = request.max_content_length
         request.max_content_length = limit if existing_limit is None else min(existing_limit, limit)
         parts_limit = request.max_form_parts
@@ -280,6 +283,7 @@ def register_upload_routes(
 
     @blueprint.route("/new/upload/<uuid:upload_id>/groups", methods=["GET", "POST"])
     def assembly_groups(upload_id: UUID) -> Response | tuple[str, int]:
+        show_full_bom = request.args.get("mode") == "full"
         if request.method == "POST":
             check_csrf()
         show_groups = request.args.get("mode") == "groups"
@@ -297,13 +301,19 @@ def register_upload_routes(
                 bom = import_bom(source)
                 draft = GroupDraft.read(directory)
                 if request.method == "POST":
-                    if request.form.get("version") != str(draft.version):
+                    if request.form.getlist("version") != [str(draft.version)]:
                         error, status = "The groups changed in another request. Review the current selection.", 409
                     else:
                         try:
                             action = request.form.get("action", "")
                             if action == "full":
-                                updated = confirm_full_bom(draft, bom, receipt.filename, upload_id)
+                                raise GroupEditError("Open Full BOM Split and confirm the included assemblies.")
+                            if show_full_bom:
+                                if request.args.getlist("mode") != ["full"] or request.form.getlist("action") != ["confirm_full"]:
+                                    raise GroupEditError("Confirm the included assemblies using Full BOM Split.")
+                                updated = confirm_full_bom(
+                                    draft, bom, receipt.filename, upload_id, request.form.getlist("item"),
+                                )
                             else:
                                 updated = edit_groups(
                                     draft, bom, action, request.form.get("target", ""),
@@ -322,7 +332,14 @@ def register_upload_routes(
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             return page(error="The assembly groups are unavailable. Contact your administrator.", status=503)
-        roots = [(normalize_item(row.item), row.values[2]) for row in bom.rows if row.level == 1]
+        root_rows = [(index, normalize_item(row.item), row.values[2], row.line_number)
+                     for index, row in enumerate(bom.rows) if row.level == 1]
+        roots = [(item, description) for _, item, description, _ in root_rows]
+        ambiguous_lines: dict[str, list[int]] = {item: [] for item in receipt.ambiguous_roots}
+        for _, item, _, line in root_rows:
+            if item in ambiguous_lines:
+                ambiguous_lines[item].append(line)
+        included_items = set(draft.full_bom.root_items) if draft.full_bom is not None else {item for item, _ in roots}
         previews = [expected_name(items, number) for number, items in enumerate(draft.groups, start=1)]
         memberships: dict[str, list[int]] = {}
         for number, items in enumerate(draft.groups, start=1):
@@ -333,6 +350,8 @@ def register_upload_routes(
             parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
             draft=draft, previews=previews, memberships=memberships, show_groups=show_groups,
+            show_full_bom=show_full_bom, included_items=included_items,
+            root_rows=root_rows, ambiguous_lines=ambiguous_lines,
             output_count=sum(name is not None for name in previews), error=error,
         ), status
 
@@ -434,6 +453,8 @@ def register_upload_routes(
                                 batch = generate_export(directory, draft, report, receipt.expires_at)
                             except UnitCostValidationError as failure:
                                 error, status = _price_error(failure, receipt.filename), 422
+                            except CostScopeError as failure:
+                                error, status = f"{receipt.filename}: {failure.user_reason} {failure.remedy}", 422
                             except BomExportCellError as failure:
                                 error, status = input_error(
                                     failure.user_reason, file=receipt.filename, sheet=failure.sheet, cell=failure.cell,

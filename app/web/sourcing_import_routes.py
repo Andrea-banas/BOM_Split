@@ -151,19 +151,23 @@ def register_sourcing_import_routes(blueprint, actor_for_request, csrf_token, ch
                     abort(404)
                 directory, receipt = opened
                 context["receipt"] = receipt
-                if request.method == "GET":
+                automatic = request.method == "GET" and len(receipt.sheets) == 1
+                if request.method == "GET" and not automatic:
                     return sourcing_import_page(**context)
-                action = request.form.get("action")
+                action = "preview" if automatic else request.form.get("action")
                 if action == "cancel":
                     store.retire_replaced_upload(directory)
                     return redirect(url_for(".sourcing_catalog"), code=303)
                 if action not in {"preview", "import"}:
                     raise UploadError("Choose Preview or Import.")
-                sheet = request.form.get("sheet") if action == "preview" else receipt.sheet
+                sheet = next(iter(receipt.sheets)) if automatic else (
+                    request.form.get("sheet") if action == "preview" else receipt.sheet
+                )
                 if sheet not in receipt.sheets:
                     raise UploadError("Choose a sheet with the required sourcing columns.")
                 if action == "import" and (not receipt.preview_id or not receipt.snapshot
                                            or request.form.get("preview_id") != receipt.preview_id):
+                    context["receipt"] = replace(receipt, preview_id=None, snapshot=None)
                     return sourcing_import_page(status=409, error="Create a new preview before importing.", **context)
 
                 content = store.read_content(directory, receipt)
@@ -195,6 +199,8 @@ def register_sourcing_import_routes(blueprint, actor_for_request, csrf_token, ch
                     current_app.logger.warning("BOM Split could not remove a completed sourcing upload.")
                 return sourcing_import_page(inserted=result.inserted, **context)
         except ImportSnapshotChanged:
+            if context.get("receipt"):
+                context["receipt"] = replace(context["receipt"], preview_id=None, snapshot=None)
             return sourcing_import_page(status=409, error="Sourcing changed after preview. Create a new preview.", **context)
         except ItemBatchWriteError as error:
             return sourcing_import_page(

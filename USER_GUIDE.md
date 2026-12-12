@@ -91,9 +91,22 @@ Webový import přijímá soubor do 8 MiB.
 1. Na kartě **New BOM Split** nahrajte jeden Oracle TSV a stiskněte
    **Continue**.
 2. Zvolte způsob výběru sestav:
-   - **Full BOM Split** vybere všechny jednoznačné kořeny `Level = 1`
-     v pořadí TSV. Každý řádek musí patřit do některé z těchto sestav.
-     Výsledkem je jeden sešit.
+   - **Full BOM Split** otevře výběr kořenových sestav `Level = 1`.
+     Všechny sestavy začínají v **Included assemblies**. Lze je vyhledat
+     podle Item nebo Description, přetáhnout mezi oběma seznamy nebo vybrat
+     a přesunout tlačítkem **Move here**. Počítadla ukazují celé seznamy
+     i při vyhledávání. **Continue to validation** potvrdí výběr na serveru;
+     alespoň jedna jednoznačná sestava musí zůstat zahrnutá. Vyřazené kořeny
+     i všichni jejich potomci se vynechají před kontrolou sourcingu a hledáním
+     cen, včetně kontrol měny a cenové jednotky. Stejný Item v zahrnutém
+     podstromu zůstává zpracován. Očekávaným výstupem je jeden XLSX.
+     **Back to Full BOM Split** z validace obnoví poslední potvrzené rozdělení;
+     změny v seznamu se ukládají až novým potvrzením. **Back to Split Options**
+     vrátí uživatele k výběru režimu.
+     Opakované kořeny jsou označené **Ambiguous**; upozornění uvádí Item
+     a řádky TSV. Dokud některý jejich výskyt zůstává v **Included assemblies**,
+     nelze pokračovat, ani když jej vyhledávací filtr skryje. Vyřaďte všechny
+     výskyty daného Item nebo nahrajte opravený TSV s jednoznačnými kořeny.
    - **Split by groups** otevře pracovní plochu skupin. Začíná se třemi
      skupinami; tlačítka **New group** a **Delete** umožní upravit jejich
      počet. Vyhledejte sestavu podle Item nebo Description, přetáhněte ji
@@ -102,7 +115,7 @@ Webový import přijímá soubor do 8 MiB.
      přetažení se stisknutým **Ctrl** ji zkopírujete. Jeden kořen může být
      ve více skupinách, v každé skupině však pouze jednou. Nejednoznačné
      kořeny se vybrat nedají.
-3. V režimu skupin zkontrolujte **Expected output** a pokračujte tlačítkem
+3. Zkontrolujte **Expected output** a pokračujte tlačítkem
    **Continue to validation**. **Change split mode** zachová přiřazené
    sestavy; **Change file** nahradí vstup až po úspěšné validaci nového TSV.
 4. Ve **Sourcing validation** ověřte chybějící nebo neplatné údaje. Tabulku
@@ -118,6 +131,10 @@ Webový import přijímá soubor do 8 MiB.
 6. Stáhněte sešit nebo společný ZIP na stránce **Export completed**.
    Výstupy obsahují BOM Split + COST a osm základních listů. Ceny pocházejí
    z aktuálního Oracle TSV; sourcing a materiálový typ z databáze.
+   V režimu **Full BOM Split** obsahují také listy **BOMs** a **BOMs_Split**
+   pouze zahrnuté podstromy. Prázdná cena se nepřebírá z vyřazené sestavy;
+   nula je platná cena. Výpočet **Total cost** a osm výstupních listů
+   zůstávají stejné.
 
 ## Sourcing Database
 
@@ -131,22 +148,63 @@ a `Material type`; při souběžné změně aplikace oznámí konflikt a zachov�
 rozepsané hodnoty. Nové záznamy vyžadují Item, povolenou hodnotu Sourcing
 a neprázdný Material type.
 
+### Delete selected a reaktivace
+
+Ve filtru **Status** je výchozí **Active**. Checkboxy vybírají jednotlivé
+položky; horní checkbox vybírá všechny položky na aktuální stránce.
+Tlačítko **Delete selected (n)** uvádí počet vybraných položek. Změna
+stránky nebo filtrů výběr vymaže. **Add item** a **Import Excel** jsou vlevo
+nad tabulkou; červené **Delete selected** vpravo provede odstranění přímo,
+bez další potvrzovací stránky. Bez výběru je deaktivované. Katalog po
+operaci zachová filtry, řazení a dostupnou stránku a oznámí počet položek.
+Pokud poslední stránka zanikne, zobrazí nejbližší dostupnou. Při souběžné
+změně byť jedné položky se nezmění žádná z nich.
+
+Odstranění je logické: položka zmizí z aktivního katalogu a sourcingových
+kontrol, její data a audit zůstanou. Ve **Status → Deleted** lze položky
+vybrat a přímo obnovit pomocí **Reactivate selected** na stejném místě
+vpravo. **Add item** a **Import Excel** jsou v tomto pohledu skryté.
+Obnoví se jejich původní hodnoty; neplatný sourcing je poté stále nutné
+opravit běžnou editací. Mazání i reaktivace vyžadují stejné sourcingové
+oprávnění jako editace a zaznamenávají skutečného autora, čas a operaci.
+
 ### Import Excel
 
 1. Zvolte **Import Excel**, nahrajte XLSX a stiskněte **Continue**.
-2. Vyberte list se sourcingovými daty a stiskněte **Preview**. Náhled
-   databázi nemění; ukáže nové, shodné, konfliktní a neplatné položky.
+2. Pokud právě jeden list obsahuje potřebné hlavičky, jeho náhled se zobrazí
+   automaticky. Výběr **Worksheet** a **Preview** se zobrazí jen při více
+   vhodných listech. Náhled databázi nemění; ukáže nové, shodné, konfliktní
+   a neplatné položky. Nesouvisející listy se do výběru nezapočítávají.
 3. Opravte konflikty nebo neplatné řádky ve zdrojovém sešitu, nahrajte
    opravený soubor a vytvořte nový náhled.
 4. Po bezchybném náhledu zvolte **Import**. Webový import přidá pouze nové
    položky. Shodné existující položky ponechá beze změny; rozdílný existující
    Item nebo souběžná změna po náhledu zastaví celou dávku.
+   Při zastaralém náhledu jediného listu použijte **Reload** pro nové ověření.
+
+Odstraněný Item je konflikt i při shodě všech údajů. Import jej sám
+neobnoví, a to ani s CLI přepínačem **--update-existing**. Nejprve jej
+výslovně reaktivujte v **Deleted**, zkontrolujte údaje a vytvořte nový náhled.
 
 Záložka **Audit history** umožňuje filtrovat změny podle Item, autora, akce
 a data. Časy auditu jsou v UTC. Uživatelé bez editovacího oprávnění mohou
 katalog a audit pouze číst.
 
 ## BOM Revision
+
+Nový **Full BOM Split** ukládá rozsah cen do neviditelné vlastnosti XLSX
+**BOMSplit.CostScope**, i když žádné sestavy nevyřadíte. **BOM Revision**
+zachová oceňování pouze zahrnutých podstromů i v dalších revizích. Stejný
+Item ve vyřazené sestavě neovlivní cenu, měnu ani cenovou jednotku. Osm
+základních listů a jejich vzhled zůstávají stejné.
+
+Starší sešity a **Split by groups** bez značky dál hledají ceny v celém
+aktuálním TSV. V jedné dávce mohou být oba typy; název souboru politiku
+neurčuje. Poškozená či nepodporovaná metadata zastaví celou dávku s uvedením
+problematického sešitu. Metadata nemažte ani ručně neupravujte: jejich
+úplné odstranění nelze rozlišit od starého sešitu. Dřívější neoznačené
+Full BOM exporty je pro nový režim nutné znovu vytvořit. Podrobnosti jsou
+v [REVISION_SPEC.md](REVISION_SPEC.md).
 
 1. Na kartě **BOM Revision** nahrajte právě jeden aktuální Oracle TSV a jeden
    nebo více původních sešitů `BOM_Sourcing_Split` ve formátu XLSX. Každý
@@ -162,6 +220,20 @@ katalog a audit pouze číst.
    **Download all as ZIP**. Přípona revize zvýší pouze dvoumístné číslo,
    například `rev.C00.xlsx` → `rev.C01.xlsx`; písmeno zůstane stejné.
    Původní soubory se nepřepisují.
+
+Před nahráním můžete v listu **Sourcing** upravit **Unit Cost**, **Sourcing**
+a **Material type** a sešit běžně uložit v Excelu. Tyto hodnoty budou
+historickým základem porovnání; aktuální ceny se nadále čtou z nového TSV
+a sourcing z databáze. Databáze se úpravou sešitu nemění. Cenu lze upravit
+i v **BOMs_Split**, pokud výskyt zůstane jednoznačný; neprázdná cena
+z **Sourcing** má přednost. Množství, identifikátory a pořadí historických
+řádků neměňte a řádky nemažte.
+
+Běžné uložení numerických buněk a podporované formátování jsou přípustné.
+Známý nenavázaný webový doplněk Excelu se při revizi odstraní pouze
+z pracovního snímku; původní sešit se nepřepíše. Neznámá rozšíření, externí
+odkazy a aktivní obsah mohou zpracování nadále zastavit. Přesná omezení
+popisuje [REVISION_SPEC.md](REVISION_SPEC.md).
 
 Každý aktualizovaný sešit zachová původní základní listy i podporované
 historické listy a přidá detailní `Revision_<revize>`. Společný report má

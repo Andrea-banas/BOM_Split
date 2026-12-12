@@ -11,6 +11,30 @@ sešitů BOM Split ve formátu XLSX. Každý sešit se zpracuje samostatně podl
 svých kořenových sestav. Stejný aktuální TSV platí pro celou dávku. Aplikace
 zdrojové soubory ani sourcingovou databázi při generování nemění.
 
+Nové Full BOM exporty od úkolu v1.1.1–1.07a obsahují vlastnost dokumentu
+`BOMSplit.CostScope`, i když nebyla vyřazena žádná sestava. Její JSON
+manifest v1 určuje `workflow=full-bom`, `cost_scope=included_subtrees`
+a neprázdný seznam textových `roots`. Kořeny a jejich pořadí musí přesně
+odpovídat normalizovaným kořenům Level 1 v historickém listu `BOMs`.
+Manifest smí mít nejvýše 64 KiB v UTF-8; čtené XML části metadat a jejich
+vazeb mají limit 256 KiB. Neplatný JSON/XML, duplicity, rozporné nebo vnější
+OPC vazby, neznámá verze a neshoda kořenů zastaví celou dávku s diagnostikou.
+
+U označeného sešitu revize hledá Unit Cost, její konflikty, měnu i cenovou
+jednotku pouze v příslušných podstromech aktuálního TSV, před odstraněním
+dokumentace a sourcingovým splitem. Používá fyzické řádky nového TSV,
+nikoli staré pozice ani pouze Item. Prázdná zahrnutá cena se nedoplní
+z jiného podstromu; nula je platná. Total cost a rozsah množství se nemění.
+Metadata se zachovávají v A01, A02 i dalších revizích; při změně pořadí
+aktuálních kořenů se pořadí manifestu přizpůsobí novému listu `BOMs`.
+
+Sešity bez vlastnosti, včetně starších Full BOM a Split by groups,
+zachovají hledání cen v celém aktuálním TSV. Smíšená dávka používá politiku
+po jednotlivých sešitech. Název souboru nerozhoduje. Dřívější neoznačené
+exporty se automaticky nepřeklasifikují. Metadata nejsou podpis a jejich
+úplné odstranění nelze bez další evidence původu odlišit od starého sešitu.
+Podrobnosti jsou v [popisu CostScope](docs/COST_SCOPE_REVISION_PROPOSAL_v1.1.1.md).
+
 Aktuální TSV je tab-separated Oracle export v podporovaném kódování UTF-8
 nebo UTF-16. Má nejméně sloupce A–R se záhlavími `Level`, `Item`,
 `Description`, `Type`, `Quantity` a `Extended Quantity` na stejných
@@ -46,6 +70,64 @@ sloupce A–G musí obsahovat pevné hodnoty. Revizní listy
 `Revision_<písmeno><NN>` se zachovají. Nepodporované objekty, externí odkazy
 nebo nebezpečný obsah archivu dávku zastaví.
 
+### Běžné uložení a povolené ruční úpravy v Excelu
+
+Párování ponechaných výskytů připouští pro O/R přesný původní zápis,
+15místnou projekci produkčního exportéru a konkrétní 16/17místné zápisy
+stejného binary64 po uložení v Excelu. Poslední možnost platí jen pro
+numerické buňky, nikoli libovolný text připomínající číslo. Nejde o
+interval ani obecnou toleranci. Výpočty dál používají původní `Decimal`
+z `BOMs`; při párování se nezaokrouhlují data pro výpočet. Item, Item Seq,
+Revision a ostatní identifikační pole se na čísla nepřevádějí.
+
+V historickém listu `Sourcing` lze upravit Unit Cost, Sourcing, Material
+type a formátování. Upravené hodnoty představují historický základ pro
+porovnání; nové hodnoty nadále pocházejí z aktuálního Oracle a SQLite.
+Nejde o zápis do databáze ani o trvalé cenové přepsání dalších exportů.
+Neprázdná Unit Cost ze `Sourcing` má přednost. Pokud není dostupná,
+náhradní cena se čte z jednoznačně spárovaného řádku `BOMs_Split`.
+Pevnou konečnou cenu lze upravit i tam; nesmí však sloužit k rozlišení
+jinak shodných výskytů. Neplatná cena nebo nejednoznačné přiřazení dávku
+zastaví. Nula zůstává platná cena, prázdná náhradní cena zůstává neznámá.
+
+Porovnání Unit Cost rozlišuje numerickou a textovou historickou buňku.
+U numerické připouští kromě přesné shody jen konkrétní 16/17místné zápisy
+stejného binary64 aktuální ceny, vznikající při Excel Save. Nezaokrouhluje
+ceny na 15 číslic, nepoužívá interval/toleranci ani nezaměňuje nenulovou
+cenu za nulu. Sousední rozlišitelná binary64 i přesně zadaný odlišný text
+zůstávají změnou. Při více hodnotách musí odpovídat obě celé množiny;
+nezamaskuje se tak skutečný konflikt. Původní i nové hodnoty Decimal,
+cenové výpočty a dosavadní pravidla pro prázdnou cenu zůstávají zachované.
+
+Pořadí, hierarchie, ostatní původní pole a množství nadále omezují párování.
+Přidaný, přesunutý nebo změněný řádek, který nemá jednoznačný protějšek,
+se nepřiřazuje odhadem. Dosavadní formát ale ukládá jen ponechanou
+podposloupnost, nikoli nezávislý podepsaný seznam všech jejích výskytů.
+Samotné odstranění řádku, po němž stále zbývá jednoznačná přípustná
+podposloupnost, nelze obecně prokázat. Řádky proto ručně nemažte; úplná
+detekce takové manipulace by vyžadovala další evidenci původního splitu.
+
+Při revizi se před načtením dat ověřuje celý archiv a jeho vztahy. Pouze
+přesně identifikovaný interní doplněk z lokální diagnostiky lze odstranit
+z datového snímku v paměti. Kontrola zahrnuje otisk celé definice reference
+včetně verze, přesné části a typy, uzavřený graf vztahů, limity 16 KiB
+obou XML částí doplňku a prázdné properties, bindings, alternateReferences
+a snapshot. Nesmí existovat vazba z listů či jiných částí na doplněk.
+Odstraní se jeho tři části, dva vztahy a dvě deklarace ContentType;
+ostatní části včetně CostScope a historie zůstávají obsahově zachované.
+Vstup se nemění, doplněk se nespouští ani nestahuje. Neznámý doplněk,
+verze či neprázdná datová vazba, externí vztahy, VBA, ActiveX a OLE nadále
+zastaví celou dávku. Nejde o obecné povolení webových rozšíření.
+
+U historických listů se připouští pouze shodné téma s jinou serializací XML,
+shodná výchozí paleta uložená jinou reprezentací a přesně vymezené pasivní
+atributy Excelu `xr:uid`, `x14ac:dyDescent` a `mc:Ignorable`. Jejich hodnoty
+se validují; používané atributy se zachovají s platnými namespace deklaracemi.
+Zapnuté přímé formáty applyFont/Fill/Border/NumberFormat se přenesou;
+jejich vypnutí, neznámé atributy, objekty, změna barev/písem nebo datumového
+systému zůstávají blokující. Podporované historické vzorce a cache se
+zachovávají podle dosavadních pravidel.
+
 Číselná část revize se zvýší o jedna, písmeno zůstane stejné:
 `A00 → A01`, `C09 → C10`, `A98 → A99`. Vstup s revizí `99`, kolize cílového
 názvu nebo již existující list pro následující revizi dávku zastaví.
@@ -79,7 +161,7 @@ a `Add`.
 
 Description a Type pocházejí z odpovídajících řádků Oracle. Historické
 Sourcing a Material type se berou z historického listu `Sourcing`; nové
-hodnoty z jediného aktuálního snímku sourcingové SQLite v2. Unit Cost se
+hodnoty z jediného aktuálního snímku sourcingové SQLite v3. Unit Cost se
 porovnává podle dostupných historických údajů a aktuální ceny z Oracle TSV.
 Nula je platná cena. Pokud některá strana cenu nemá, cenová změna se
 nepotvrdí.

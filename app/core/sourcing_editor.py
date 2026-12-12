@@ -37,7 +37,7 @@ def _validate_manual_change(
 
 
 class SourcingEditor:
-    """Správa sourcingu nad existující databází v2."""
+    """Správa sourcingu nad existující databází v3."""
 
     def __init__(self, database: ItemDatabase) -> None:
         self._database = database
