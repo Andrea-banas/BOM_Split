@@ -329,7 +329,13 @@ def register_upload_routes(
             return page(error=str(failure), status=409)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             return page(error="The assembly groups are unavailable. Contact your administrator.", status=503)
-        roots = [(normalize_item(row.item), row.values[2]) for row in bom.rows if row.level == 1]
+        root_rows = [(index, normalize_item(row.item), row.values[2], row.line_number)
+                     for index, row in enumerate(bom.rows) if row.level == 1]
+        roots = [(item, description) for _, item, description, _ in root_rows]
+        ambiguous_lines: dict[str, list[int]] = {item: [] for item in receipt.ambiguous_roots}
+        for _, item, _, line in root_rows:
+            if item in ambiguous_lines:
+                ambiguous_lines[item].append(line)
         included_items = set(draft.full_bom.root_items) if draft.full_bom is not None else {item for item, _ in roots}
         previews = [expected_name(items, number) for number, items in enumerate(draft.groups, start=1)]
         memberships: dict[str, list[int]] = {}
@@ -342,7 +348,7 @@ def register_upload_routes(
             csrf_token=token, upload_id=upload_id, receipt=receipt, roots=roots, descriptions=dict(roots),
             draft=draft, previews=previews, memberships=memberships, show_groups=show_groups,
             show_full_bom=show_full_bom, included_items=included_items,
-            root_order={item: index for index, (item, _) in enumerate(roots)},
+            root_rows=root_rows, ambiguous_lines=ambiguous_lines,
             output_count=sum(name is not None for name in previews), error=error,
         ), status
 

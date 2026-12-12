@@ -21,7 +21,11 @@ if (board) {
       if (fullBom) {
         zone.querySelector("[data-assembly-count]").textContent = items.length;
         zone.querySelector("[data-full-empty]").hidden = items.length > 0;
-        if (zone.dataset.destination === "included") continueButton.disabled = !items.length;
+        if (zone.dataset.destination === "included") {
+          const ambiguous = items.some((row) => row.hasAttribute("data-full-ambiguous"));
+          continueButton.disabled = !items.length || ambiguous;
+          board.querySelector("[data-full-ambiguity-blocker]").hidden = !ambiguous;
+        }
       }
     }
   };

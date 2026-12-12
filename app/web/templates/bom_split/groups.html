@@ -9,7 +9,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ draft.version }}">
 {% endmacro %}
-{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=(), source_label="") %}
+{% macro assembly(item, description, source="", ambiguous=false, assigned_groups=(), source_label="", warn_ambiguous=false) %}
   {% if ambiguous %}<div class="bom-split__assembly-tile">
   {% else %}<button type="button" class="bom-split__assembly-tile" draggable="true"
                     data-assembly-item="{{ item }}" data-source="{{ source }}" aria-pressed="false"
@@ -22,7 +22,8 @@
       {% for group in assigned_groups %}<span class="bom-split__status">Group {{ group }}</span>{% endfor %}
     </span>
     {% endif %}
-    {% if ambiguous %}<span class="bom-split__status">Ambiguous</span></div>{% else %}</button>{% endif %}
+    {% if ambiguous or warn_ambiguous %}<span class="bom-split__status">Ambiguous</span>{% endif %}
+    {% if ambiguous %}</div>{% else %}</button>{% endif %}
 {% endmacro %}
 {% block bom_split_content %}
 <section class="bom-split" aria-labelledby="bom-split-title">
@@ -46,22 +47,33 @@
           data-assembly-board data-full-bom-selection data-full-selection-form>
       {{ form_fields() }}
       <input type="hidden" name="action" value="confirm_full">
+      {% set included_ambiguous = receipt.ambiguous_roots | select('in', included_items) | list %}
+      {% if ambiguous_lines %}
+      <section class="bom-split__notice" aria-labelledby="full-root-ambiguity">
+        <h2 id="full-root-ambiguity">Ambiguous root assemblies</h2>
+        <p>These Items occur more than once at Level 1 after removing leading spaces and dashes.
+          Exclude every occurrence of each listed Item, or upload a corrected TSV with unique roots.</p>
+        <ul>{% for item, lines in ambiguous_lines.items() %}
+          <li><strong>{{ item }}</strong> · TSV rows {{ lines | join(', ') }}</li>
+        {% endfor %}</ul>
+      </section>
+      {% endif %}
       <p>Drag an assembly between lists, or select it and choose a destination.</p>
       <input type="search" aria-label="Search Item or Description" placeholder="Search Item or Description" data-assembly-search>
       <p class="bom-split__selection-status" role="status" data-selection-status></p>
       <div class="bom-split__group-layout">
         {% for destination, label in (('included', 'Included assemblies'), ('excluded', 'Excluded assemblies')) %}
-        {% set items = roots | selectattr('0', 'in', included_items) | list if destination == 'included' else roots | rejectattr('0', 'in', included_items) | list %}
+        {% set items = root_rows | selectattr('1', 'in', included_items) | list if destination == 'included' else root_rows | rejectattr('1', 'in', included_items) | list %}
         <section class="bom-split__card bom-split__group bom-split__drop-target" aria-labelledby="{{ destination }}-assemblies" data-destination="{{ destination }}">
           <div class="bom-split__card-top">
             <h2 id="{{ destination }}-assemblies">{{ label }} <span class="bom-split__status" data-assembly-count>{{ items | length }}</span></h2>
             <button type="button" class="bom-split__action" data-place aria-label="Move to {{ label | lower }}" disabled>Move here</button>
           </div>
           <ul class="bom-split__assembly-list" data-full-items>
-            {% for item, description in items %}
-            <li data-assembly-row data-assembly-order="{{ root_order[item] }}">
+            {% for order, item, description, line in items %}
+            <li data-assembly-row data-assembly-order="{{ order }}" data-source-row="{{ line }}"{% if item in ambiguous_lines %} data-full-ambiguous{% endif %}>
               <input type="hidden" name="item" value="{{ item }}" data-full-item{% if destination == 'excluded' %} disabled{% endif %}>
-              {{ assembly(item, description, destination, source_label=label | lower) }}
+              {{ assembly(item, description, destination, source_label=label | lower, warn_ambiguous=item in ambiguous_lines) }}
             </li>
             {% endfor %}
           </ul>
@@ -70,11 +82,12 @@
         </section>
         {% endfor %}
       </div>
+      <p role="status" data-full-ambiguity-blocker{% if not included_ambiguous %} hidden{% endif %}>Exclude all Ambiguous occurrences before continuing.</p>
       <p>Only included assemblies and their descendants will be processed and priced.</p>
       <div class="bom-split__group-toolbar">
         <a class="bom-split__action" href="{{ options_url }}">Back to Split Options</a>
         <span><strong>Expected output:</strong> 1 XLSX</span>
-        <button type="submit" class="bom-split__action bom-split__action--primary" data-full-continue{% if not included_items %} disabled{% endif %}>Continue to validation</button>
+        <button type="submit" class="bom-split__action bom-split__action--primary" data-full-continue{% if not included_items or included_ambiguous %} disabled{% endif %}>Continue to validation</button>
       </div>
     </form>
     {% elif not show_groups %}

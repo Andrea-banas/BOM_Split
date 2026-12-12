@@ -103,6 +103,10 @@ Webový import přijímá soubor do 8 MiB.
      **Back to Full BOM Split** z validace obnoví poslední potvrzené rozdělení;
      změny v seznamu se ukládají až novým potvrzením. **Back to Split Options**
      vrátí uživatele k výběru režimu.
+     Opakované kořeny jsou označené **Ambiguous**; upozornění uvádí Item
+     a řádky TSV. Dokud některý jejich výskyt zůstává v **Included assemblies**,
+     nelze pokračovat, ani když jej vyhledávací filtr skryje. Vyřaďte všechny
+     výskyty daného Item nebo nahrajte opravený TSV s jednoznačnými kořeny.
    - **Split by groups** otevře pracovní plochu skupin. Začíná se třemi
      skupinami; tlačítka **New group** a **Delete** umožní upravit jejich
      počet. Vyhledejte sestavu podle Item nebo Description, přetáhněte ji

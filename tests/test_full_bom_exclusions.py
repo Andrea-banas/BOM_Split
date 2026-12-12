@@ -107,6 +107,40 @@ def test_last_confirmation_survives_reload_and_restores_both_lists(workflow, tmp
     assert 'name="action" value="confirm_full"' in restored.text
 
 
+def test_full_ui_explains_ambiguous_roots_before_submission(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    url = upload(client, synthetic_tsv(part(1, " - 000007"), part(2, "CHILD"),
+                                     part(1, "KEEP"), part(1, "---000007"))).location
+    page = client.get(url + "?mode=full", headers=OWNER)
+    assert page.status_code == 200
+    assert "Ambiguous root assemblies" in page.text
+    assert "Exclude every occurrence" in page.text and "TSV rows 2, 5" in page.text
+    assert page.text.count('<span class="bom-split__status">Ambiguous</span>') == 2
+    assert 'data-full-continue disabled' in page.text
+    assert 'data-full-ambiguity-blocker hidden' not in page.text
+    # Každý fyzický výskyt má vlastní původní pozici i při shodě Item.
+    assert re.findall(r'data-assembly-order="(\d+)"', page.text) == ["0", "2", "3"]
+    assert re.findall(r'data-source-row="(\d+)"', page.text) == ["2", "4", "5"]
+    assert confirm_full(client, url, 0, items=("000007",)).status_code == 400
+
+
+def test_full_ui_allows_only_unique_roots_after_excluding_all_ambiguous_occurrences(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    url, _ = start(client, synthetic_tsv(part(1, "DUP"), part(1, "KEEP"), part(1, "--DUP")))
+    page = client.get(url + "?mode=full", headers=OWNER)
+    assert 'data-full-continue disabled' not in page.text
+    assert 'data-full-ambiguity-blocker hidden' in page.text
+    excluded = re.search(r'data-destination="excluded">(.*?)</section>', page.text, re.S).group(1)
+    assert excluded.count('value="DUP" data-full-item disabled') == 2
+    assert excluded.count('data-full-ambiguous') == 2
+    # Skupinový režim dál označuje stejné nejednoznačné kořeny jako nevolitelné.
+    grouped = client.get(url + "?mode=groups", headers=OWNER)
+    assert 'data-assembly-item="DUP"' not in grouped.text
+    assert 'data-assembly-item="KEEP"' in grouped.text
+
+
 @pytest.mark.parametrize("items", [(), ("UNKNOWN",), ("KEEP", "KEEP"), ("KEEP", "--KEEP"), ("",), ("DUP",)])
 def test_server_rejects_empty_unknown_duplicate_and_ambiguous_selection(workflow, items):
     app_for, _ = workflow
