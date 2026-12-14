@@ -1,13 +1,14 @@
 import csv
-import re
 from contextlib import closing
 from io import BytesIO, StringIO
+from zipfile import ZipFile
 
 import pytest
 from openpyxl import load_workbook
 
 from app.core.bom_import import _decode
 from app.core.item_normalization import normalize_item
+from app.core.project_metadata import read_project_metadata
 from app.core.revision_export import export_bom_revision
 from app.core.revision_input import validate_revision_inputs
 from test_oracle_upload import edit, upload
@@ -49,6 +50,21 @@ def confirm_full(client, url, version, *, items=("0007", "0004"), **fields):
     return edit(client, url + "?mode=full", "confirm_full", version, item=list(items), **fields)
 
 
+def test_project_fields_are_prefilled_and_invalid_submission_does_not_confirm(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    content = tsv_rows((1, "0007", "S-SA"), (1, "0004", "S-SA"))
+    url = upload(client, content, "TEST_PROJ_D07_fullBOM.tsv").location
+    preview = client.get(url + "?mode=full", headers=OWNER)
+    assert 'name="project_id" value="TEST_PROJ"' in preview.text
+    assert 'name="oracle_revision" value="D07"' in preview.text
+    rejected = confirm_full(client, url, 0, project_id="../other", oracle_revision="D07")
+    assert rejected.status_code == 400
+    assert 'name="project_id" value="../other"' in rejected.text
+    accepted = confirm_full(client, url, 0, project_id="TEST_PROJ", oracle_revision="d07")
+    assert accepted.status_code == 303
+
+
 def download(client, validation, version):
     result = submit(client, validation, "continue", group_version=str(version))
     assert result.status_code == 303, result.text
@@ -73,8 +89,7 @@ def test_full_matches_one_manual_group_and_keeps_cost(workflow, roots):
     validation = client.get(confirmed.location, headers=OWNER)
     assert "Validation passed" in validation.text and "Back to Full BOM Split" in validation.text
     name, data = download(client, confirmed.location, 1)
-    assert re.fullmatch(r"BOM_Sourcing_Split_[A-Za-z0-9_-]+_FULL_rev\.A00\.xlsx", name)
-    assert len(name) <= 86
+    assert name == "DEMO_FULL_BOM_SPLIT_rev.C00.xlsx"
     _, manual_validation, version = prepare(client, content, (roots,))
     manual_name, manual_data = download(client, manual_validation, version)
     assert "_FULL_" not in manual_name
@@ -115,14 +130,33 @@ def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_
         assert shared[3] == 0.3 and shared[6] == 2.5 and shared[7].startswith("=")
     previous = tmp_path / name
     previous.write_bytes(data)
-    oracle = tmp_path / "current.tsv"
+    oracle = tmp_path / "DEMO_D07_fullBOM.tsv"
     oracle.write_bytes(content)
     validated = validate_revision_inputs(oracle, [previous])
     assert validated.batch is not None, validated.issues
     assert validated.batch.workbooks[0].roots == ("ROOT-A", "ROOT-B", "ROOT-C")
     revised = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision-out")
     assert not revised.issues, revised.issues
-    assert revised.workbooks[0].path.name == name.replace("rev.A00", "rev.A01")
+    first = revised.workbooks[0].path
+    assert first.name == "DEMO_FULL_BOM_SPLIT_rev.C01.xlsx"
+    with ZipFile(first) as archive:
+        metadata = read_project_metadata(archive)
+        assert metadata is not None
+        assert (metadata.project_id, metadata.workbook_revision, metadata.oracle_revision) == ("DEMO", "C01", "D07")
+        assert metadata.export_mode == "full_bom" and metadata.included_roots == ("ROOT-A", "ROOT-B", "ROOT-C")
+    second = export_bom_revision(oracle, [first], db.path, tmp_path / "revision-out-2")
+    assert not second.issues, second.issues
+    assert second.workbooks[0].path.name == "DEMO_FULL_BOM_SPLIT_rev.C02.xlsx"
+    with closing(load_workbook(second.workbooks[0].path)) as book:
+        assert book.sheetnames[-2:] == ["Revision_C01", "Revision_C02"]
+    wrong = oracle.with_name("OTHER_D07_fullBOM.tsv")
+    wrong.write_bytes(content)
+    rejected = validate_revision_inputs(wrong, [first])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"oracle_project"}
+    misnamed = tmp_path / "OTHER_FULL_BOM_SPLIT_rev.C01.xlsx"
+    misnamed.write_bytes(first.read_bytes())
+    rejected = validate_revision_inputs(oracle, [misnamed])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"project_metadata"}
 
 
 @pytest.mark.parametrize("parts, message", [

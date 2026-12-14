@@ -1,0 +1,12 @@
+{% macro project_inputs(values) %}
+  <div class="bom-split__catalog-filters">
+    <label>Project ID
+      <input name="project_id" value="{{ values[0] }}" maxlength="240" required
+             pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" autocomplete="off">
+    </label>
+    <label>Oracle revision
+      <input name="oracle_revision" value="{{ values[1] }}" maxlength="3" required
+             pattern="[A-Za-z][0-9]{2}" placeholder="C00" autocomplete="off">
+    </label>
+  </div>
+{% endmacro %}

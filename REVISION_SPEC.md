@@ -45,8 +45,18 @@ množství a neprázdné ceny musí být konečná desetinná čísla. Pro každ
 sestavu musí existovat právě jeden kořen `Level = 1`.
 
 Předchozí sešit má bezpečný název ve tvaru
-`BOM_Sourcing_Split_<základ>_rev.A00.xlsx`; písmeno a dvouciferné číslo
-označují revizi. Přípona stažené kopie, například ` (15)` před `.xlsx`,
+`<ProjectID>_FULL_BOM_SPLIT_rev.C00.xlsx`,
+`<ProjectID>_BOM_SPLIT_<sestavy>_rev.C00.xlsx` nebo ve starším tvaru
+`BOM_Sourcing_Split_<základ>_rev.A00.xlsx`. Písmeno a dvouciferné číslo
+označují revizi sešitu. Nové exporty ukládají do vlastní vlastnosti
+`BOMSplit.Project` identitu projektu, revizi sešitu, Oracle revizi, režim
+exportu a zahrnuté kořeny. Aplikace ověří jejich shodu se sešitem i projektem
+aktuálního TSV. Při další revizi zvýší revizi sešitu o jeden krok a
+Oracle revizi převezme z názvu aktuálního TSV, například
+`<ProjectID>_D07_fullBOM.tsv`. Starší sešity bez projektových metadat
+nadále používají původní postup.
+
+Přípona stažené kopie, například ` (15)` před `.xlsx`,
 je přípustná a do výstupního názvu se nepřenáší. Sešit musí obsahovat všech
 osm základních listů; jejich pořadí ve vstupu není podmínkou:
 

@@ -118,17 +118,23 @@ Webový import přijímá soubor do 8 MiB.
 3. Zkontrolujte **Expected output** a pokračujte tlačítkem
    **Continue to validation**. **Change split mode** zachová přiřazené
    sestavy; **Change file** nahradí vstup až po úspěšné validaci nového TSV.
-4. Ve **Sourcing validation** ověřte chybějící nebo neplatné údaje. Tabulku
+4. Před potvrzením výběru zkontrolujte **Project ID** a **Oracle revision**.
+   Z jednoznačného názvu jako `DEMO_C00_fullBOM.tsv` se předvyplní
+   `DEMO` a `C00`. Jinak hodnoty zadejte ručně. Výstup se pojmenuje
+   `DEMO_FULL_BOM_SPLIT_rev.C00.xlsx` nebo
+   `DEMO_BOM_SPLIT_<sestavy>_rev.C00.xlsx`. Při více skupinách bude
+   společný archiv `DEMO_BOM_SPLIT_rev.C00.zip`.
+5. Ve **Sourcing validation** ověřte chybějící nebo neplatné údaje. Tabulku
    lze hledat podle Item, Description nebo Type a filtrovat podle stavu.
    **Details** ukáže důvod, řádky TSV a dotčené skupiny. Pokud se u
    chybějícího záznamu liší dvojice Description a Type, vyberte v **Details**
    jednu dvojici z odpovídajícího řádku Oracle.
-5. Uživatel s oprávněním může připravené změny odeslat tlačítkem
+6. Uživatel s oprávněním může připravené změny odeslat tlačítkem
    **Save all**. Číslo v tlačítku zahrnuje všechny připravené návrhy, nejen
    řádky právě zobrazené filtrem. Dávka se uloží celá nebo vůbec; při
    konfliktu zůstanou rozepsané hodnoty k opravě. Úspěšné změny se zapíší
    do auditu. Po **Validation passed** zvolte **Continue**.
-6. Stáhněte sešit nebo společný ZIP na stránce **Export completed**.
+7. Stáhněte sešit nebo společný ZIP na stránce **Export completed**.
    Výstupy obsahují BOM Split + COST a osm základních listů. Ceny pocházejí
    z aktuálního Oracle TSV; sourcing a materiálový typ z databáze.
    V režimu **Full BOM Split** obsahují také listy **BOMs** a **BOMs_Split**

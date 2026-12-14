@@ -19,7 +19,7 @@
     <div class="bom-split__export-grid">
       {% for roots, path in workbooks %}
       <article class="bom-split__card bom-split__export-card" aria-labelledby="export-group-{{ loop.index }}">
-        <h2 id="export-group-{{ loop.index }}">{{ "Full BOM Split" if full_bom else "Group " ~ loop.index }} · Rev. A00</h2>
+        <h2 id="export-group-{{ loop.index }}">{{ "Full BOM Split" if full_bom else "Group " ~ loop.index }} · Rev. {{ export_revision }}</h2>
         <p>{{ roots|join(', ') }}</p>
         <p>{{ path.name }}</p>
         <a class="bom-split__action" aria-describedby="export-group-{{ loop.index }}"

@@ -20,7 +20,9 @@ from .bom_export import ExcelPrecisionWarning
 from .bom_import import BomImportError, _decode, _parse_quantity, _read_record, import_bom
 from .bom_selection import AssemblyGroup, select_assembly_groups
 from .cost_lookup import CostRowScope, UnitCostValidationError, included_cost_lines, lookup_unit_costs
-from .cost_scope import read_cost_scope, validate_workbook_scope, verify_saved_cost_scope
+from .cost_scope import read_cost_scope, validate_workbook_scope, verify_saved_cost_scope, workbook_roots
+from .export_naming import ExportNameError, workbook_name
+from .project_metadata import ProjectMetadataError, read_project_metadata, verify_project_metadata
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
 )
@@ -179,9 +181,16 @@ def export_cost_workbook(
 ) -> CostExportResult:
     """Vytvoří nový sešit se suffixem _COST vedle původního XLSX."""
     source = Path(xlsx_path)
+    name = None
     if source.suffix.lower() != ".xlsx" or not source.name.startswith("BOM_Sourcing_Split_"):
-        raise CostExportError("Očekává se soubor BOM_Sourcing_Split_*.xlsx.")
+        try:
+            name = workbook_name(source.name)
+        except ExportNameError:
+            raise CostExportError("Očekává se soubor s podporovaným názvem BOM Split.") from None
     target = source.with_name(f"{source.stem}_COST.xlsx")
+    # Pracovní _COST soubor je delší než finální název, ale musí se vejít do limitu komponenty.
+    if len(target.name.encode("utf-8")) > 255:
+        raise CostExportError("Název oceněného sešitu je příliš dlouhý.")
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Výstupní soubor již existuje: {target}")
     paths = (Path(tsv_paths),) if isinstance(tsv_paths, (str, Path)) else tuple(map(Path, tsv_paths))
@@ -191,9 +200,15 @@ def export_cost_workbook(
     warnings: list[ExcelPrecisionWarning] = []
     with ZipFile(source) as archive:
         scope = read_cost_scope(archive)
+        project = read_project_metadata(archive)
+        if name is not None and name.requires_project and project is None:
+            raise ProjectMetadataError()
     with source.open("rb") as stream:
         book = load_workbook(stream)
         try:
+            if project is not None:
+                roots = tuple(normalize_item(root) for root in workbook_roots(book))
+                project.validate(source.name, roots, scoped=scope is not None)
             if scope is not None:
                 validate_workbook_scope(book, scope)
                 # Značka platí i při samostatném přecenění přes CLI.
@@ -269,6 +284,8 @@ def export_cost_workbook(
                 pending = Path(staging) / target.name
                 numeric.save(book, pending)
                 verify_saved_cost_scope(pending, scope)
+                if project is not None:
+                    verify_project_metadata(pending, project)
                 if os.name == "nt":
                     os.rename(pending, target)
                 else:

@@ -19,6 +19,7 @@ from ..core.cost_export import CostDataError, CostExportError
 from ..core.cost_lookup import UnitCostValidationError
 from ..core.cost_scope import CostScopeError
 from ..core.database import ItemDatabase, ItemVersionConflict
+from ..core.export_naming import ExportNameError, ExportProject, oracle_filename_fields, split_zip_filename
 from ..core.item_normalization import normalize_item
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
@@ -37,7 +38,7 @@ from .sourcing_validation import (
 )
 from .revision_storage import MAX_BATCH_BYTES, MAX_BATCH_UNPACKED, MAX_WORKBOOKS, RevisionStore
 from .upload_storage import UploadBusy, UploadError, UploadReceipt, UploadStore, UploadTooLarge
-from .workbook_exports import ZIP_NAME, ExportExpired, generate_export, published_workbooks
+from .workbook_exports import ExportExpired, generate_export, published_workbooks
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
@@ -300,6 +301,8 @@ def register_upload_routes(
                     abort(404)
                 bom = import_bom(source)
                 draft = GroupDraft.read(directory)
+                project_fields = ((draft.project.project_id, draft.project.oracle_revision) if draft.project else
+                                  oracle_filename_fields(receipt.filename))
                 if request.method == "POST":
                     if request.form.getlist("version") != [str(draft.version)]:
                         error, status = "The groups changed in another request. Review the current selection.", 409
@@ -308,18 +311,27 @@ def register_upload_routes(
                             action = request.form.get("action", "")
                             if action == "full":
                                 raise GroupEditError("Open Full BOM Split and confirm the included assemblies.")
+                            project = None
+                            if action in {"confirm", "confirm_full"}:
+                                submitted = [request.form.getlist(field) for field in ("project_id", "oracle_revision")]
+                                if any(len(values) > 1 for values in submitted):
+                                    raise GroupEditError("Submit one Project ID and one Oracle revision.")
+                                project_fields = tuple(values[0] if values else default
+                                                       for values, default in zip(submitted, project_fields, strict=True))
+                                project = ExportProject.resolve(receipt.filename, *project_fields)
                             if show_full_bom:
                                 if request.args.getlist("mode") != ["full"] or request.form.getlist("action") != ["confirm_full"]:
                                     raise GroupEditError("Confirm the included assemblies using Full BOM Split.")
                                 updated = confirm_full_bom(
-                                    draft, bom, receipt.filename, upload_id, request.form.getlist("item"),
+                                    draft, bom, project, request.form.getlist("item"),
                                 )
                             else:
                                 updated = edit_groups(
                                     draft, bom, action, request.form.get("target", ""),
                                     request.form.get("source", ""), request.form.getlist("item"),
+                                    project=project,
                                 )
-                        except GroupEditError as failure:
+                        except (GroupEditError, ExportNameError) as failure:
                             error, status = f"{receipt.filename}: {failure}", 400
                         else:
                             if not (draft.confirmed and updated.confirmed
@@ -340,7 +352,12 @@ def register_upload_routes(
             if item in ambiguous_lines:
                 ambiguous_lines[item].append(line)
         included_items = set(draft.full_bom.root_items) if draft.full_bom is not None else {item for item, _ in roots}
-        previews = [expected_name(items, number) for number, items in enumerate(draft.groups, start=1)]
+        try:
+            preview_project = ExportProject.resolve(receipt.filename, *project_fields)
+        except ExportNameError:
+            preview_project = None
+        previews = [expected_name(items, number, preview_project) if preview_project else None
+                    for number, items in enumerate(draft.groups, start=1)]
         memberships: dict[str, list[int]] = {}
         for number, items in enumerate(draft.groups, start=1):
             for item in items:
@@ -352,7 +369,8 @@ def register_upload_routes(
             draft=draft, previews=previews, memberships=memberships, show_groups=show_groups,
             show_full_bom=show_full_bom, included_items=included_items,
             root_rows=root_rows, ambiguous_lines=ambiguous_lines,
-            output_count=sum(name is not None for name in previews), error=error,
+            project_fields=project_fields,
+            output_count=sum(bool(items) for items in draft.groups), error=error,
         ), status
 
     @blueprint.route("/new/upload/<uuid:upload_id>/validation", methods=["GET", "POST"])
@@ -517,13 +535,14 @@ def register_upload_routes(
                         "bom_split/export.html",
                         parent_template=current_app.config.get("BOM_SPLIT_BASE_TEMPLATE", "bom_split/local_base.html"),
                         upload_id=upload_id, batch=batch, full_bom=draft.full_bom is not None,
+                        export_revision=draft.project.oracle_revision if draft.project else "A00",
                         workbooks=tuple((group.root_items, file) for group, file in
                                         zip(draft.to_assembly_groups(), files, strict=True)),
                     ), 200
                 if endpoint == "download_zip":
                     if len(files) < 2:
                         abort(404)
-                    path, mimetype = files[0].with_name(ZIP_NAME), "application/zip"
+                    path, mimetype = files[0].with_name(split_zip_filename(draft.project)), "application/zip"
                 else:
                     if number is None or not 1 <= number <= len(files):
                         abort(404)

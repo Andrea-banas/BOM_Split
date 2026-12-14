@@ -144,7 +144,7 @@ def _part_name(value: str) -> str:
     return value
 
 
-def read_cost_scope(archive: ZipFile) -> CostScope | None:
+def read_custom_property(archive: ZipFile, property_name: str) -> str | None:
     """Ověří i OPC vazby; poškozený odkaz nesmí skrýt existující značku."""
     names = archive.namelist()
     relationships = []
@@ -168,14 +168,14 @@ def read_cost_scope(archive: ZipFile) -> CostScope | None:
     document = _xml(archive, targets[0])
     if document.tag != f"{_CUSTOM}Properties":
         raise _invalid("Část vlastností nemá očekávaný XML formát.")
-    matches = [entry for entry in document if entry.get("name", "").casefold() == COST_SCOPE_PROPERTY.casefold()]
+    matches = [entry for entry in document if entry.get("name", "").casefold() == property_name.casefold()]
     if not matches:
         return None
     if len(matches) != 1:
         raise _invalid("Vlastnost CostScope je opakovaná.", "The CostScope property is duplicated.")
     entry = matches[0]
     pid = entry.get("pid", "")
-    if (entry.tag != f"{_CUSTOM}property" or entry.get("name") != COST_SCOPE_PROPERTY
+    if (entry.tag != f"{_CUSTOM}property" or entry.get("name") != property_name
             or set(entry.attrib) != {"fmtid", "pid", "name"}
             or entry.get("fmtid", "").casefold() != _FMTID
             or not pid.isascii() or not pid.isdecimal() or len(pid) > 10 or int(pid) < 2):
@@ -187,7 +187,12 @@ def read_cost_scope(archive: ZipFile) -> CostScope | None:
         raise _invalid("Vlastnost CostScope musí obsahovat jediný textový řetězec.")
     if (entry.text or "").strip() or (values[0].tail or "").strip():
         raise _invalid("Vlastnost CostScope obsahuje nejednoznačný smíšený obsah.")
-    return CostScope.from_json(values[0].text or "")
+    return values[0].text or ""
+
+
+def read_cost_scope(archive: ZipFile) -> CostScope | None:
+    value = read_custom_property(archive, COST_SCOPE_PROPERTY)
+    return CostScope.from_json(value) if value is not None else None
 
 
 def write_cost_scope(book: Workbook, scope: CostScope) -> None:
@@ -196,12 +201,12 @@ def write_cost_scope(book: Workbook, scope: CostScope) -> None:
     book.custom_doc_props.append(StringProperty(name=COST_SCOPE_PROPERTY, value=scope.to_json()))
 
 
-def validate_workbook_scope(book: Workbook, scope: CostScope) -> None:
-    """Také samostatný COST nesmí přenést značku k jinému obsahu BOMs."""
+def workbook_roots(book: Workbook) -> tuple[str, ...]:
+    """Načte kořeny v pořadí listu BOMs pro ověření vlastností sešitu."""
     if "BOMs" not in book.sheetnames:
         raise _invalid("Označenému sešitu chybí list BOMs.")
     rows = book["BOMs"].iter_rows(max_col=2)
-    header = next(rows)
+    header = next(rows, ())
     if tuple(str(cell.value).strip().casefold() for cell in header) != ("level", "item"):
         raise _invalid("List BOMs nemá Level a Item na původních pozicích.")
     roots = []
@@ -218,7 +223,12 @@ def validate_workbook_scope(book: Workbook, scope: CostScope) -> None:
             if item_cell.data_type == "f" or type(item_cell.value) is not str:
                 raise _invalid("Item označeného kořene musí být text.")
             roots.append(item_cell.value)
-    scope.validate_roots(tuple(roots))
+    return tuple(roots)
+
+
+def validate_workbook_scope(book: Workbook, scope: CostScope) -> None:
+    """Také samostatný COST nesmí přenést značku k jinému obsahu BOMs."""
+    scope.validate_roots(workbook_roots(book))
 
 
 def verify_saved_cost_scope(path: Path, expected: CostScope | None) -> None:

@@ -26,6 +26,7 @@ from .bom_selection import AssemblyGroup, BomSelectionError, select_assembly_gro
 from .cost_export import CostDataError, CostExportError, CostValidationError, export_cost_workbook
 from .cost_lookup import UnitCostLookupError, UnitCostValidationError
 from .cost_scope import CostScope, CostScopeError, verify_saved_cost_scope
+from .project_metadata import verify_project_metadata, write_project_metadata
 from .database import DatabaseSchemaError, ItemDatabase
 from .excel_numeric_xml import ExcelNumericValues
 from .item_normalization import normalize_item
@@ -266,9 +267,16 @@ def _render_batch(
                 details = book.create_sheet(previous.next_sheet)
                 detail_warnings = write_revision_report(details, events, numeric, detail=True)
                 target = output / previous.output_name
+                metadata = None
+                if previous.project is not None:
+                    assert batch.project is not None
+                    metadata = previous.project.revised(previous.next_revision, batch.project, previous.roots)
+                    metadata.validate(target.name, previous.roots, scoped=scope is not None)
+                    write_project_metadata(book, metadata)
                 numeric.save(book, target, sheet_payloads=history_xml)
                 _verify_workbook(target, tuple(book.sheetnames))
                 verify_saved_cost_scope(target, scope)
+                verify_project_metadata(target, metadata)
             results.append(WorkbookRevisionResult(
                 previous.path.name, destination / target.name, events,
                 warnings + cost.precision_warnings + detail_warnings,

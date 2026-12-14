@@ -19,8 +19,9 @@ def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExpo
         BomExportResult(output / f"{entry.path.stem.removesuffix('_COST')}.xlsx", entry.precision_warnings)
         for entry in staged
     )
+    existing = {path.name.casefold() for path in output.iterdir()} if output.is_dir() else set()
     for result in results:
-        if result.path.exists() or result.path.is_symlink():
+        if result.path.name.casefold() in existing or result.path.exists() or result.path.is_symlink():
             raise FileExistsError(f"Výstupní soubor již existuje: {result.path}")
 
     output.mkdir(exist_ok=True)

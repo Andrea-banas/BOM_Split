@@ -17,6 +17,7 @@ from openpyxl.workbook.workbook import Workbook
 
 from .sourcing_import import _item_text
 from .cost_scope import CostScope, CostScopeError, read_cost_scope
+from .project_metadata import ProjectMetadata, read_project_metadata
 from .revision_snapshot import RevisionXlsxError, data_snapshot
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -159,11 +160,13 @@ class XlsxRow:
 
 class RevisionXlsxReader:
     def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid], cost_scope: CostScope | None = None,
-                 errors: tuple[RevisionXlsxError | CostScopeError, ...] = ()) -> None:
+                 errors: tuple[RevisionXlsxError | CostScopeError, ...] = (),
+                 project: ProjectMetadata | None = None) -> None:
         self._workbook = workbook
         self._grids = grids
         self.sheetnames = tuple(workbook.sheetnames)
         self.cost_scope = cost_scope
+        self.project = project
         self.errors = errors
         self.unavailable_sheets = frozenset(error.sheet for error in errors if error.sheet)
 
@@ -215,6 +218,13 @@ def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: 
                     raise
                 errors.append(error)
                 cost_scope = None
+            try:
+                project = read_project_metadata(archive)
+            except CostScopeError as error:
+                if not diagnostics:
+                    raise
+                errors.append(error)
+                project = None
             members = _sheet_members(archive)
             grids = {}
             for name in _READ_SHEETS:
@@ -235,6 +245,6 @@ def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: 
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
-            yield RevisionXlsxReader(workbook, grids, cost_scope, tuple(errors))
+            yield RevisionXlsxReader(workbook, grids, cost_scope, tuple(errors), project)
         finally:
             workbook.close()

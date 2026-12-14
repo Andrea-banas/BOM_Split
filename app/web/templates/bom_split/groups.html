@@ -9,6 +9,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="version" value="{{ draft.version }}">
 {% endmacro %}
+{% from "bom_split/project_fields.html" import project_inputs %}
 {% macro assembly(item, description, source="", ambiguous=false, assigned_groups=(), source_label="", warn_ambiguous=false) %}
   {% if ambiguous %}<div class="bom-split__assembly-tile">
   {% else %}<button type="button" class="bom-split__assembly-tile" draggable="true"
@@ -47,6 +48,7 @@
           data-assembly-board data-full-bom-selection data-full-selection-form>
       {{ form_fields() }}
       <input type="hidden" name="action" value="confirm_full">
+      {{ project_inputs(project_fields) }}
       {% set included_ambiguous = receipt.ambiguous_roots | select('in', included_items) | list %}
       {% if ambiguous_lines %}
       <section class="bom-split__notice" aria-labelledby="full-root-ambiguity">
@@ -156,19 +158,22 @@
         <input type="hidden" name="item">
       </form>
     </div>
-    <form method="post" action="{{ action_url }}" class="bom-split__group-toolbar">
+    <form method="post" action="{{ action_url }}">
       {{ form_fields() }}
+      {{ project_inputs(project_fields) }}
+      <div class="bom-split__group-toolbar">
       <a class="bom-split__action" href="{{ options_url }}">Change split mode</a>
       <details class="bom-split__output-preview">
         <summary><strong>Expected output:</strong> {{ output_count }} {{ "XLSX file" if output_count == 1 else "XLSX files" }}</summary>
         <ul>
           {% for items in draft.groups %}
-            {% if items %}<li>Group {{ loop.index }}: {{ previews[loop.index0] or "These items do not form a safe XLSX file name." }}</li>{% endif %}
+            {% if items %}<li>Group {{ loop.index }}: {{ previews[loop.index0] or "Check the project fields and filename length." }}</li>{% endif %}
           {% endfor %}
           {% if not memberships %}<li>No groups selected.</li>{% endif %}
         </ul>
       </details>
       <button type="submit" class="bom-split__action bom-split__action--primary" name="action" value="confirm"{% if not memberships %} disabled{% endif %}>Continue to validation</button>
+      </div>
     </form>
     {% endif %}
   </div>

@@ -22,7 +22,9 @@ from .bom_selection import _index_root_ranges
 from .cost_lookup import UnitCostLookupError, find_unit_cost_column
 from .cost_scope import CostScope, CostScopeError
 from .excel_formatting import excel_numeric_value
+from .export_naming import ExportNameError, ExportProject, oracle_filename_fields, workbook_name
 from .item_normalization import normalize_item
+from .project_metadata import ProjectMetadata, ProjectMetadataError
 from .revision_history import inspect_history
 from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, XlsxRow, read_revision_xlsx
 
@@ -30,7 +32,6 @@ _BASE_SHEETS = frozenset({
     "Buy America", "Assembly in America", "Noble part", "Buy Secheron USA", "Assemble + Buy Secheron",
     "Sourcing", "BOMs", "BOMs_Split",
 })
-_NAME = re.compile(r"(BOM_Sourcing_Split_.+_rev\.)([A-Z])([0-9]{2})(?: \([1-9][0-9]*\))?(\.xlsx)", re.IGNORECASE | re.ASCII)
 _REVISION_SHEET = re.compile(r"Revision_[A-Z][0-9]{2}", re.IGNORECASE | re.ASCII)
 _UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _REPORT_NAME = "Revision_Report.xlsx"
@@ -104,6 +105,7 @@ class PreviousWorkbook:
     full_bom: FullBomIndex
     revision_column: int
     cost_scope: CostScope | None = None
+    project: ProjectMetadata | None = None
 
     @property
     def next_sheet(self) -> str:
@@ -116,6 +118,7 @@ class RevisionBatchInput:
     oracle: BomImport
     workbooks: tuple[PreviousWorkbook, ...]
     current_full_bom: FullBomIndex
+    project: ExportProject | None = None
 
 
 @dataclass(frozen=True)
@@ -579,23 +582,27 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
     start = len(diagnostics.issues)
     capture = lambda operation: diagnostics.capture(operation, workbook=path.name)
     revision = next_revision = output_name = None
-    match = _NAME.fullmatch(path.name)
-    if match is None or _UNSAFE_NAME.search(path.name) or len(path.name.encode("utf-8")) > 240:
+    name = None
+    try:
+        name = workbook_name(path.name)
+    except ExportNameError as error:
         diagnostics.issues.append(RevisionIssue("invalid_filename",
-            "O?ek?v? se bezpe?n? n?zev BOM_Sourcing_Split_<z?klad>_rev.A00.xlsx.", path.name,
-            found=path.name, expected="BOM_Sourcing_Split_<name>_rev.A00.xlsx"))
+            str(error), path.name, found=path.name,
+            expected="A BOM Split workbook ending in _rev.C00.xlsx or an equivalent revision"))
     else:
-        base, letter, digits, extension = match.groups()
-        if digits == "99":
-            diagnostics.issues.append(RevisionIssue("revision_limit", "Vstup s reviz? 99 nelze zv??it.",
-                                                   path.name, found=f"{letter}{digits}"))
-        else:
-            revision = f"{letter}{digits}"
-            next_revision = f"{letter}{int(digits) + 1:02d}"
-            output_name = inspection.output_name = f"{base}{next_revision}{extension}"
+        revision = name.revision
+        try:
+            next_revision, output_name = name.next()
+        except ExportNameError as error:
+            diagnostics.issues.append(RevisionIssue("revision_limit", str(error), path.name, found=revision))
+        inspection.output_name = output_name
     with read_revision_xlsx(path, limits, diagnostics=True) as reader:
         for error in reader.errors:
             diagnostics.xlsx_error(error, path.name)
+        project = reader.project
+        if (name is not None and name.requires_project and project is None
+                and not any(error.code == "project_metadata" for error in reader.errors)):
+            diagnostics.xlsx_error(ProjectMetadataError(), path.name)
         for name in sorted(_BASE_SHEETS.difference(reader.sheetnames)):
             diagnostics.issues.append(RevisionIssue("missing_sheet", f"Chyb? povinn? list {name}.", path.name, name))
         history = tuple(name for name in reader.sheetnames if _REVISION_SHEET.fullmatch(name))
@@ -678,6 +685,8 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
                     ))
             if cost_scope is not None:
                 capture(lambda: cost_scope.validate_roots(roots))
+            if project is not None and name is not None:
+                capture(lambda: project.validate(path.name, roots, scoped=cost_scope is not None))
             if header_match and retained is not None:
                 indexes = capture(lambda: _match_rows(original, retained, parents, columns.unit_cost))
         else:
@@ -727,7 +736,7 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
             unit_cost_numeric,
         ))
     inspection.previous = PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
-                            full_bom, columns.revision, cost_scope)
+                            full_bom, columns.revision, cost_scope, project)
     return inspection
 
 
@@ -850,10 +859,24 @@ def validate_revision_inputs(
     if _REPORT_NAME.casefold() in used:
         issues.append(RevisionIssue("output_collision", f"Cílový soubor {_REPORT_NAME} již existuje."))
     ranges = _index_root_ranges(oracle) if oracle is not None else None
+    project = None
+    if oracle is not None:
+        project_id, revision = oracle_filename_fields(oracle_path.name)
+        if project_id and revision:
+            project = ExportProject(project_id, revision)
     current_full_bom: FullBomIndex = {}
     current_column = _bom_columns(oracle.headers, None).revision if oracle is not None else 0
     checked_current_roots = set()
     for workbook in workbooks:
+        previous = workbook.previous
+        if previous is not None and previous.project is not None and oracle is not None:
+            if project is None or project.project_id.casefold() != previous.project.project_id.casefold():
+                issues.append(RevisionIssue(
+                    "oracle_project", "The Oracle filename does not identify the workbook project and revision.",
+                    workbook.path.name, source=oracle_path.name, found=oracle_path.name,
+                    expected=f"{previous.project.project_id}_C00_fullBOM.tsv (with the actual Oracle revision)",
+                    remedy="Upload an Oracle TSV with the matching Project ID and its actual Oracle revision in the filename.",
+                ))
         key = workbook.output_name.casefold() if workbook.output_name else None
         if key is not None and key in used:
             issues.append(RevisionIssue("output_collision", f"Kolize názvu výstupu {workbook.output_name}.",
@@ -899,4 +922,6 @@ def validate_revision_inputs(
         return RevisionInputResult(None, unique_revision_issues(issues), unique_revision_issues(diagnostics.skipped))
     assert oracle is not None
     assert all(book.previous is not None for book in workbooks)
-    return RevisionInputResult(RevisionBatchInput(oracle_path, oracle, tuple(book.previous for book in workbooks), current_full_bom), ())
+    return RevisionInputResult(RevisionBatchInput(
+        oracle_path, oracle, tuple(book.previous for book in workbooks), current_full_bom, project,
+    ), ())

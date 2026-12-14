@@ -25,7 +25,7 @@ from .workbook_exports import ExportExpired
 
 _MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _ISSUE_MESSAGES = {
-    "invalid_filename": "Use a BOM_Sourcing_Split workbook with a revision such as rev.A00.xlsx.",
+    "invalid_filename": "Use a BOM Split workbook with a revision such as rev.C00.xlsx.",
     "invalid_column": "A required column is missing, is in the wrong position or is ambiguous.",
     "invalid_header": "This worksheet has missing or incompatible headers.",
     "invalid_tsv": "Check the Oracle TSV encoding, structure, Level, quantities and unique Unit Cost header.",
@@ -76,7 +76,7 @@ _ISSUE_MESSAGES = {
 
 
 _ISSUE_REMEDIES = {
-    "invalid_filename": "Choose a previously exported BOM_Sourcing_Split_<name>_rev.A00.xlsx workbook.",
+    "invalid_filename": "Choose a previously exported Full BOM Split or grouped workbook.",
     "invalid_tsv": "Export a fresh tab-separated Oracle file with the required columns.",
     "invalid_xlsx": "Open the workbook in Excel to check it, then use an intact original export.",
     "missing_sheet": "Use a previous BOM Split export with all eight base sheets.",

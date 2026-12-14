@@ -11,11 +11,11 @@ from zipfile import ZipFile
 
 from ..core.bom_export import assembly_group_output_name
 from ..core.combined_export import export_bom_with_cost
+from ..core.export_naming import split_zip_filename
 
 from .assembly_groups import GroupDraft
 from .sourcing_validation import SourcingReport
 
-ZIP_NAME = "BOM_Sourcing_Split_rev.A00.zip"
 
 
 class ExportExpired(ValueError):
@@ -33,7 +33,7 @@ def published_workbooks(directory: Path, draft: GroupDraft, batch: str) -> tuple
     if destination.is_symlink() or not destination.is_dir():
         return ()
     files = tuple(destination / assembly_group_output_name(group) for group in draft.to_assembly_groups())
-    required = (*files, destination / ZIP_NAME) if len(files) > 1 else files
+    required = (*files, destination / split_zip_filename(draft.project)) if len(files) > 1 else files
     return files if all(path.is_file() and not path.is_symlink() for path in required) else ()
 
 
@@ -55,7 +55,7 @@ def generate_export(directory: Path, draft: GroupDraft, report: SourcingReport, 
         staged = Path(work) / "workbooks"
         workbooks = export_bom_with_cost(directory / "oracle.tsv", draft.to_assembly_groups(), records, staged)
         if len(workbooks) > 1:
-            with ZipFile(staged / ZIP_NAME, "x") as archive:
+            with ZipFile(staged / split_zip_filename(draft.project), "x") as archive:
                 for workbook in workbooks:
                     archive.write(workbook.path, workbook.path.name)
         if time() >= expires_at:
