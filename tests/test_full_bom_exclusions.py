@@ -264,11 +264,12 @@ def test_output_remains_revision_compatible_with_long_xlsx_paths(workflow, tmp_p
     client = app_for().test_client()
     _, validation = start(client, content, (item,))
     name, data = download(client, validation, 1)
+    assert name == "DEMO_FULL_BOM_SPLIT_rev.C00.xlsx"
     long = extended(tmp_path / ("synthetic-long-directory-" + "a" * 90) / ("synthetic-review-" + "b" * 90))
     long.mkdir(parents=True)
     previous = long / name
     previous.write_bytes(data)
-    oracle = long / "synthetic_current.tsv"
+    oracle = long / "DEMO_D07_fullBOM.tsv"
     oracle.write_bytes(content)
     accepted = validate_revision_inputs(oracle, [previous])
     assert accepted.batch is not None, accepted.issues
@@ -277,13 +278,13 @@ def test_output_remains_revision_compatible_with_long_xlsx_paths(workflow, tmp_p
     revised = export_bom_revision(oracle, [previous], db.path, long / "output")
     assert not revised.issues, revised.issues
     assert previous.read_bytes() == before
-    assert revised.workbooks[0].path.name == name.replace("A00", "A01")
+    assert revised.workbooks[0].path.name == "DEMO_FULL_BOM_SPLIT_rev.C01.xlsx"
     assert len(str(previous)) > 260 and len(str(revised.workbooks[0].path)) > 260
 
 
 @pytest.mark.parametrize("included_price", ["2.5", ""])
 def test_revision_retains_legacy_whole_tsv_cost_scope_and_exposes_limitation(workflow, tmp_path, included_price):
-    from cost_scope_fixtures import without_scope_property
+    from cost_scope_fixtures import without_legacy_metadata
     app_for, db = workflow
     for item in ("KEEP", "SHARED"):
         seed(db, item)
@@ -291,10 +292,10 @@ def test_revision_retains_legacy_whole_tsv_cost_scope_and_exposes_limitation(wor
                             part(1, "OUT"), part(2, "SHARED", cost="9"))
     client = app_for().test_client()
     _, validation = start(client, content)
-    name, data = download(client, validation, 1)
-    previous = tmp_path / name
-    # Historický sešit z doby před zavedením manifestu, nikoli nový Full BOM.
-    previous.write_bytes(without_scope_property(data))
+    _, data = download(client, validation, 1)
+    # Legacy sešit nemá ani jeden z nových manifestů a používá původní název.
+    previous = tmp_path / "BOM_Sourcing_Split_synthetic_FULL_rev.A00.xlsx"
+    previous.write_bytes(without_legacy_metadata(data))
     oracle = tmp_path / "synthetic_current.tsv"
     oracle.write_bytes(content)
     result = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision")

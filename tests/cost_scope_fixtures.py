@@ -1,4 +1,4 @@
-"""Syntetické sešity a cílené úpravy ZIP částí pro testování CostScope."""
+"""Syntetické sešity a cílené úpravy metadat XLSX."""
 
 from io import BytesIO
 from xml.etree import ElementTree as ET
@@ -9,6 +9,7 @@ from app.core.combined_export import export_bom_with_cost
 from app.core.cost_scope import COST_SCOPE_PROPERTY, read_cost_scope
 from app.core.database import ItemData, ItemDatabase
 from app.core.item_normalization import normalize_item
+from app.core.project_metadata import PROJECT_PROPERTY
 from test_full_bom_exclusions import part, synthetic_tsv
 
 CUSTOM_PART = "docProps/custom.xml"
@@ -37,6 +38,15 @@ def change_property(data, edit):
 
 def without_scope_property(data):
     return change_property(data, lambda document, entry: document.remove(entry))
+
+
+def without_legacy_metadata(data):
+    with ZipFile(BytesIO(data)) as archive:
+        document = ET.fromstring(archive.read(CUSTOM_PART))
+    for entry in tuple(document):
+        if entry.get("name") in {COST_SCOPE_PROPERTY, PROJECT_PROPERTY}:
+            document.remove(entry)
+    return transform_zip(data, {CUSTOM_PART: ET.tostring(document, encoding="utf-8", xml_declaration=True)})
 
 
 def scope_of(path):
