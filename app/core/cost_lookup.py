@@ -6,7 +6,7 @@ from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from types import MappingProxyType
-from typing import Container, Iterable, Iterator, Mapping
+from typing import Callable, Container, Iterable, Iterator, Mapping
 
 from openpyxl.utils import get_column_letter
 
@@ -126,6 +126,7 @@ def _read_cost_cells(
 def lookup_unit_costs(
     tsv_paths: str | Path | Iterable[str | Path], requested_items: Iterable[str],
     *, source_lines: CostRowScope | None = None,
+    diagnostic: Callable[[InvalidUnitCost | UnitCostConflict], None] | None = None,
 ) -> UnitCostLookupResult:
     """Vrátí ceny podle normalizovaných Item a odmítne neplatné nebo konfliktní vstupy."""
     candidates: dict[str, dict[Decimal, dict[Path, str]]] = {
@@ -144,17 +145,26 @@ def lookup_unit_costs(
             try:
                 price = _parse_quantity(value, "Unit Cost", line_number)
             except BomImportError:
-                invalid.append(InvalidUnitCost(item, path, line_number, value, cell))
+                issue = InvalidUnitCost(item, path, line_number, value, cell)
+                if diagnostic is not None:
+                    diagnostic(issue)
+                invalid.append(issue)
                 continue
             # Decimal sjednotí číselně shodné ceny, například 0 a 0.000.
             candidates[item].setdefault(price, {}).setdefault(path, cell)
 
-    conflicts = tuple(
-        UnitCostConflict(item, tuple(UnitCostCandidate(price, tuple(sources), tuple(sources.values())) for price, sources in prices.items()))
-        for item, prices in candidates.items() if len(prices) > 1
-    )
+    conflicts = []
+    for item, prices in candidates.items():
+        if len(prices) <= 1:
+            continue
+        issue = UnitCostConflict(item, tuple(
+            UnitCostCandidate(price, tuple(sources), tuple(sources.values())) for price, sources in prices.items()
+        ))
+        if diagnostic is not None:
+            diagnostic(issue)
+        conflicts.append(issue)
     if conflicts:
-        raise UnitCostConflictError(conflicts, tuple(invalid))
+        raise UnitCostConflictError(tuple(conflicts), tuple(invalid))
     if invalid:
         raise UnitCostValidationError(invalid_prices=tuple(invalid))
     prices = {item: next(iter(options), None) for item, options in candidates.items()}

@@ -207,10 +207,12 @@ def validated_revision_source(path: Path, limits: RevisionInputLimits) -> Iterat
 
 
 @contextmanager
-def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: bool = False) -> Iterator[RevisionXlsxReader]:
+def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: bool = False,
+                       errors: list[RevisionXlsxError | CostScopeError] | None = None) -> Iterator[RevisionXlsxReader]:
     with validated_revision_source(path, limits) as source:
         with ZipFile(source) as archive:
-            errors = []
+            if errors is None:
+                errors = []
             try:
                 cost_scope = read_cost_scope(archive)
             except CostScopeError as error:
@@ -230,18 +232,17 @@ def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: 
             for name in _READ_SHEETS:
                 if name not in members:
                     continue
-                sheet_errors = []
+                before = len(errors)
                 try:
-                    grid = _read_grid(archive, members[name], limits, name, sheet_errors if diagnostics else None)
+                    grid = _read_grid(archive, members[name], limits, name, errors if diagnostics else None)
                 except (RevisionXlsxError, ParseError, KeyError, ValueError) as error:
                     if not diagnostics:
                         raise
-                    sheet_errors.append(error if isinstance(error, RevisionXlsxError) else RevisionXlsxError(
+                    errors.append(error if isinstance(error, RevisionXlsxError) else RevisionXlsxError(
                         "invalid_xlsx", "XML listu nelze bezpečně načíst.", sheet=name))
                 else:
-                    if not sheet_errors:
+                    if len(errors) == before:
                         grids[name] = grid
-                errors.extend(sheet_errors)
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:

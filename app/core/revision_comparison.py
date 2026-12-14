@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
-from typing import Literal, Mapping
+from typing import Callable, Literal, Mapping
 
 from .bom_aggregation import quantity_context
 from .bom_export import PreparedBomGroup
@@ -124,6 +124,7 @@ def _same_price_values(old: RevisionItemSnapshot, new: RevisionItemSnapshot) -> 
 
 def compare_split(
     previous: PreviousWorkbook, prepared: PreparedBomGroup, prices: Mapping[str, Decimal | None], source: str,
+    *, diagnostic: Callable[[RevisionIssue], None] | None = None,
 ) -> SplitComparison:
     """Srovná každý kořen samostatně podle původních fyzických řádků."""
     old_rows: dict[str, dict[str, list[RevisionOccurrence]]] = defaultdict(lambda: defaultdict(list))
@@ -194,7 +195,7 @@ def compare_split(
                         parameter = action.removesuffix(" change")
                         old_lines = tuple(row.source_row for row in old.occurrences)
                         new_lines = tuple(row.source_row for row in new.occurrences)
-                        issues.append(RevisionIssue(
+                        issue = RevisionIssue(
                             "ambiguous_parameter", f"Assembly {assembly}, Item {item}: nelze jednoznačně porovnat {parameter}.",
                             previous.path.name, row=new_lines[0], assembly=assembly, item=item, source=source,
                             found=f"Historical: {_describe(old_values, old_lines)}; current: {_describe(new_values, new_lines)}",
@@ -203,7 +204,10 @@ def compare_split(
                             user_reason=f"The {parameter} values differ and cannot be paired unambiguously.",
                             parameter=parameter, old_values=old_values, new_values=new_values,
                             historical_rows=old_lines, current_rows=new_lines,
-                        ))
+                        )
+                        if diagnostic is not None:
+                            diagnostic(issue)
+                        issues.append(issue)
     return SplitComparison(tuple(events), snapshots, tuple(issues))
 
 

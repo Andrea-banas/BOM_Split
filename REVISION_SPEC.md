@@ -53,7 +53,8 @@ označují revizi sešitu. Nové exporty ukládají do vlastní vlastnosti
 exportu a zahrnuté kořeny. Aplikace ověří jejich shodu se sešitem i projektem
 aktuálního TSV. Při další revizi zvýší revizi sešitu o jeden krok a
 Oracle revizi převezme z názvu aktuálního TSV, například
-`<ProjectID>_D07_fullBOM.tsv`. Starší sešity bez projektových metadat
+`<ProjectID>_D07_fullBOM.tsv`, nebo z ručně potvrzených projektových údajů
+v **BOM Revision**. Starší sešity bez projektových metadat
 nadále používají původní postup.
 
 Přípona stažené kopie, například ` (15)` před `.xlsx`,

@@ -114,7 +114,9 @@ class WorkbookName:
 
     @property
     def requires_project(self) -> bool:
-        return _PROJECT_BASE.fullmatch(self.base) is not None
+        # Staré názvy nemají povinná projektová metadata, i když zároveň
+        # odpovídají novému formátu. Přítomná metadata se ověřují vždy.
+        return _LEGACY_BASE.fullmatch(self.base) is None
 
     def next(self) -> tuple[str, str]:
         if self.revision[1:] == "99":

@@ -64,6 +64,8 @@ class ProjectMetadata:
             if name.revision.upper() != self.workbook_revision or roots != self.included_roots:
                 raise ValueError
             if self.export_mode == "legacy":
+                if name.requires_project:
+                    raise ValueError
                 return
             full = self.export_mode == "full_bom"
             prefix = f"{self.project_id}_{'FULL_BOM_SPLIT' if full else 'BOM_SPLIT_'}"

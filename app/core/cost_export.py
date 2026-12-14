@@ -8,7 +8,7 @@ from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterable, Iterator, Mapping
+from typing import Callable, Iterable, Iterator, Mapping
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
@@ -19,7 +19,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from .bom_export import ExcelPrecisionWarning
 from .bom_import import BomImportError, _decode, _parse_quantity, _read_record, import_bom
 from .bom_selection import AssemblyGroup, select_assembly_groups
-from .cost_lookup import CostRowScope, UnitCostValidationError, included_cost_lines, lookup_unit_costs
+from .cost_lookup import CostRowScope, InvalidUnitCost, UnitCostConflict, UnitCostValidationError, included_cost_lines, lookup_unit_costs
 from .cost_scope import read_cost_scope, validate_workbook_scope, verify_saved_cost_scope, workbook_roots
 from .export_naming import ExportNameError, workbook_name
 from .project_metadata import ProjectMetadataError, read_project_metadata, verify_project_metadata
@@ -178,6 +178,7 @@ def _extend_cost_columns(sheet: Worksheet) -> None:
 def export_cost_workbook(
     xlsx_path: str | Path, tsv_paths: str | Path | Iterable[str | Path],
     *, source_lines: CostRowScope | None = None, summarize_errors: bool = False,
+    diagnostic: Callable[[InvalidUnitCost | UnitCostConflict | CostDataError], None] | None = None,
 ) -> CostExportResult:
     """Vytvoří nový sešit se suffixem _COST vedle původního XLSX."""
     source = Path(xlsx_path)
@@ -230,16 +231,24 @@ def export_cost_workbook(
                 for (cell,) in sheet.iter_rows(min_row=2, max_col=1)
                 if (item := normalize_item(_item_text(cell)))
             }
+            def metadata_errors(keys, *, valid_prices_only=False):
+                result = []
+                for issue in _price_metadata_errors(paths, keys, source_lines, valid_prices_only=valid_prices_only):
+                    if diagnostic is not None:
+                        diagnostic(issue)
+                    result.append(issue)
+                return tuple(result)
+
             try:
-                lookup = lookup_unit_costs(paths, items.values(), source_lines=source_lines)
+                lookup = lookup_unit_costs(paths, items.values(), source_lines=source_lines, diagnostic=diagnostic)
             except UnitCostValidationError as error:
                 if not summarize_errors:
                     raise
-                metadata = tuple(_price_metadata_errors(paths, set(items.values()), source_lines, valid_prices_only=True))
+                metadata = metadata_errors(set(items.values()), valid_prices_only=True)
                 raise CostValidationError(error, metadata) from None
             priced = {item for item, price in lookup.prices.items() if price is not None}
             if priced and summarize_errors:
-                metadata = tuple(_price_metadata_errors(paths, priced, source_lines))
+                metadata = metadata_errors(priced)
                 if metadata:
                     raise CostValidationError(None, metadata)
             elif priced:

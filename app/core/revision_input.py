@@ -4,6 +4,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from itertools import product
@@ -21,6 +22,7 @@ from .bom_import import BomImport, BomImportError, _parse_level, _parse_quantity
 from .bom_selection import _index_root_ranges
 from .cost_lookup import UnitCostLookupError, find_unit_cost_column
 from .cost_scope import CostScope, CostScopeError
+from .diagnostic_limit import DiagnosticLimitReached, DiagnosticList, MAX_REVISION_DIAGNOSTICS
 from .excel_formatting import excel_numeric_value
 from .export_naming import ExportNameError, ExportProject, oracle_filename_fields, workbook_name
 from .item_normalization import normalize_item
@@ -168,8 +170,8 @@ def unique_revision_issues(issues: Iterable[RevisionIssue]) -> tuple[RevisionIss
 
 class _Diagnostics:
     def __init__(self) -> None:
-        self.issues: list[RevisionIssue] = []
-        self.skipped: list[RevisionIssue] = []
+        self.issues = DiagnosticList[RevisionIssue](lambda: MAX_REVISION_DIAGNOSTICS - len(self.skipped))
+        self.skipped = DiagnosticList[RevisionIssue](lambda: MAX_REVISION_DIAGNOSTICS - len(self.issues))
 
     def skip(self, check: str, reason: str, *, workbook: str | None = None,
              source: str | None = None, sheet: str | None = None) -> None:
@@ -192,6 +194,26 @@ class _Diagnostics:
                 user_reason="This worksheet contains unreadable data.",
                 remedy="Use an intact copy of this worksheet from the original export."))
         return None
+
+    def collect(self, operation, *, workbook: str, sheet: str | None = None):
+        errors = DiagnosticList[RevisionIssue](self.issues.limit - len(self.issues))
+        try:
+            return self.capture(lambda: operation(errors), workbook=workbook, sheet=sheet)
+        except DiagnosticLimitReached:
+            self.issues.extend(replace(issue, workbook=workbook) for issue in errors)
+            raise
+
+    @contextmanager
+    def read_xlsx(self, path: Path, limits: RevisionInputLimits):
+        errors = DiagnosticList(self.issues.limit - len(self.issues))
+        with ExitStack() as stack:
+            try:
+                reader = stack.enter_context(read_revision_xlsx(path, limits, diagnostics=True, errors=errors))
+            except DiagnosticLimitReached:
+                for error in errors:
+                    self.xlsx_error(error, path.name)
+                raise
+            yield reader
 
     def xlsx_error(self, error: RevisionXlsxError | CostScopeError, workbook: str | None,
                    source: str | None = None) -> None:
@@ -279,7 +301,7 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _check_split_headers(original: tuple[str, ...], split: tuple[str, ...]) -> None:
+def _check_split_headers(original: tuple[str, ...], split: tuple[str, ...], errors: list[RevisionIssue]) -> None:
     generated = _split_headers(original)
     profiles = [original, generated]
     # Historický alias platí pouze pro fyzický sloupec AV s prázdným zdrojovým záhlavím.
@@ -290,7 +312,6 @@ def _check_split_headers(original: tuple[str, ...], split: tuple[str, ...]) -> N
     if split in profiles:
         return
     closest = min(profiles, key=lambda profile: sum(a != b for a, b in zip(split, profile, strict=True)))
-    errors = []
     for column, (actual, expected) in enumerate(zip(split, closest, strict=True)):
         if actual != expected:
             alternatives = tuple(dict.fromkeys(profile[column] for profile in profiles
@@ -318,12 +339,11 @@ def _number(value: object, title: str, sheet: str, row: int, item: str, *, colum
                             remedy=f"Use a workbook with a valid {title} value in this cell.") from None
 
 
-def _header(rows: Iterator[XlsxRow], sheet: str) -> tuple[str, ...]:
+def _header(rows: Iterator[XlsxRow], sheet: str, errors: list[RevisionIssue]) -> tuple[str, ...]:
     first = next(rows, None)
     if first is None or not any(first.values):
         raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
                             found="", expected="A text header row", remedy="Use the original exported sheet with its header.")
-    errors = []
     for column, value in enumerate(first.values):
         if column in first.formula_columns or (value is not None and not isinstance(value, str)):
             errors.append(_InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
@@ -335,8 +355,11 @@ def _header(rows: Iterator[XlsxRow], sheet: str) -> tuple[str, ...]:
 
 def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str,
                      unit_cost_column: int | None = None,
-                     usable: frozenset[int] = frozenset({0, 1, 14, 17})) -> tuple[_HistoryRow, ...]:
-    result, errors = [], []
+                     usable: frozenset[int] = frozenset({0, 1, 14, 17}), *,
+                     errors: list[RevisionIssue] | None = None) -> tuple[_HistoryRow, ...]:
+    if errors is None:
+        errors = []
+    result = []
     for row in rows:
         if all(value in ("", None) for value in row.values):
             continue
@@ -388,11 +411,14 @@ def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str,
     return tuple(result)
 
 
-def _root_membership(rows: tuple[_HistoryRow, ...]) -> tuple[tuple[str, ...], dict[int, tuple[str, ...]]]:
+def _root_membership(
+    rows: tuple[_HistoryRow, ...], errors: list[RevisionIssue] | None = None,
+) -> tuple[tuple[str, ...], dict[int, tuple[str, ...]]]:
+    if errors is None:
+        errors = []
     roots: dict[str, int] = {}
     membership: dict[int, tuple[str, ...]] = {}
     parents: list[_HistoryRow] = []
-    errors = []
     for row in rows:
         while parents and parents[-1].level >= row.level:
             parents.pop()
@@ -418,10 +444,11 @@ def _root_membership(rows: tuple[_HistoryRow, ...]) -> tuple[tuple[str, ...], di
 
 def _match_rows(
     original: tuple[_HistoryRow, ...], retained: tuple[_HistoryRow, ...], parents: dict[int, tuple[str, ...]],
-    unit_cost_column: int | None = None,
+    unit_cost_column: int | None = None, *, errors: list[RevisionIssue] | None = None,
 ) -> tuple[int, ...]:
     positions: dict[tuple[object, ...], list[int]] = defaultdict(list)
-    errors = []
+    if errors is None:
+        errors = []
 
     def identity(row: _HistoryRow) -> tuple[object, ...]:
         # Cena není identita výskytu. Její vynechání nesmí obejít kontrolu jednoznačnosti.
@@ -518,13 +545,12 @@ def _assembly(row: _HistoryRow, parents: dict[int, tuple[str, ...]]) -> str | No
     return ancestors[0] if ancestors else row.item_key
 
 
-def _read_sourcing(rows: Iterator[XlsxRow]) -> dict[tuple[str, str, str], _Sourcing]:
+def _read_sourcing(rows: Iterator[XlsxRow], errors: list[RevisionIssue]) -> dict[tuple[str, str, str], _Sourcing]:
     sheet = "Sourcing"
-    raw_headers = _header(rows, sheet)
+    raw_headers = _header(rows, sheet, errors)
     headers = tuple(value.strip().casefold() for value in raw_headers)
     fixed = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
     columns = fixed if len(headers) == 6 else (*fixed, "Unit Cost", "Total Cost")
-    errors = []
     for index in range(max(len(headers), len(columns))):
         expected = columns[index] if index < len(columns) else ""
         actual = raw_headers[index] if index < len(headers) else ""
@@ -596,7 +622,7 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
         except ExportNameError as error:
             diagnostics.issues.append(RevisionIssue("revision_limit", str(error), path.name, found=revision))
         inspection.output_name = output_name
-    with read_revision_xlsx(path, limits, diagnostics=True) as reader:
+    with diagnostics.read_xlsx(path, limits) as reader:
         for error in reader.errors:
             diagnostics.xlsx_error(error, path.name)
         project = reader.project
@@ -604,10 +630,10 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
                 and not any(error.code == "project_metadata" for error in reader.errors)):
             diagnostics.xlsx_error(ProjectMetadataError(), path.name)
         for name in sorted(_BASE_SHEETS.difference(reader.sheetnames)):
-            diagnostics.issues.append(RevisionIssue("missing_sheet", f"Chyb? povinn? list {name}.", path.name, name))
+            diagnostics.issues.append(RevisionIssue("missing_sheet", f"Chybí povinný list {name}.", path.name, name))
         history = tuple(name for name in reader.sheetnames if _REVISION_SHEET.fullmatch(name))
         if next_revision and any(name.casefold() == f"Revision_{next_revision}".casefold() for name in reader.sheetnames):
-            diagnostics.issues.append(RevisionIssue("sheet_collision", "List pro novou revizi ji? existuje.",
+            diagnostics.issues.append(RevisionIssue("sheet_collision", "List pro novou revizi již existuje.",
                                                    path.name, f"Revision_{next_revision}"))
         headers, streams, columns_by_sheet, data = {}, {}, {}, {}
         for name in ("BOMs", "BOMs_Split", "Sourcing"):
@@ -617,12 +643,12 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
                 continue
             streams[name] = reader.rows(name, 0 if name == "Sourcing" else 1)
             if name == "Sourcing":
-                data[name] = diagnostics.capture(lambda: _read_sourcing(streams[name]), workbook=path.name, sheet=name)
+                data[name] = diagnostics.collect(lambda errors: _read_sourcing(streams[name], errors), workbook=path.name, sheet=name)
                 if data[name] is None:
                     diagnostics.skip("Historical sourcing lookup", "The Sourcing sheet has invalid headings or values.",
                                      workbook=path.name, sheet=name)
             else:
-                headers[name] = diagnostics.capture(lambda: _header(streams[name], name), workbook=path.name, sheet=name)
+                headers[name] = diagnostics.collect(lambda errors: _header(streams[name], name, errors), workbook=path.name, sheet=name)
         width = max((len(header) for header in headers.values() if header is not None), default=0)
         for name, header in headers.items():
             if header is not None:
@@ -630,7 +656,8 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
         header_match = False
         if headers.get("BOMs") is not None and headers.get("BOMs_Split") is not None:
             before = len(diagnostics.issues)
-            capture(lambda: _check_split_headers(headers["BOMs"], headers["BOMs_Split"]))
+            diagnostics.collect(lambda errors: _check_split_headers(headers["BOMs"], headers["BOMs_Split"], errors),
+                                workbook=path.name)
             header_match = len(diagnostics.issues) == before
             split_mismatches = {issue.cell for issue in diagnostics.issues[before:]}
         else:
@@ -663,12 +690,12 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
             expected = {0: "Level", 1: "Item", 14: "Quantity", 17: "Extended Quantity"}
             usable = frozenset(index for index, title in expected.items() if index < len(headers[name])
                                and headers[name][index].strip().casefold() == title.casefold())
-            data[name] = diagnostics.capture(lambda: _historical_rows(streams[name], width, name, cost, usable),
+            data[name] = diagnostics.collect(lambda errors: _historical_rows(streams[name], width, name, cost, usable, errors=errors),
                                              workbook=path.name, sheet=name)
             if columns is None:
                 data[name] = None
         original, retained, sourcing = (data.get(name) for name in ("BOMs", "BOMs_Split", "Sourcing"))
-        membership = capture(lambda: _root_membership(original)) if original is not None else None
+        membership = diagnostics.collect(lambda errors: _root_membership(original, errors), workbook=path.name) if original is not None else None
         cost_scope = reader.cost_scope
         indexes = None
         if membership is not None:
@@ -688,7 +715,8 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
             if project is not None and name is not None:
                 capture(lambda: project.validate(path.name, roots, scoped=cost_scope is not None))
             if header_match and retained is not None:
-                indexes = capture(lambda: _match_rows(original, retained, parents, columns.unit_cost))
+                indexes = diagnostics.collect(lambda errors: _match_rows(original, retained, parents, columns.unit_cost, errors=errors),
+                                              workbook=path.name)
         else:
             diagnostics.skip("Historical hierarchy and CostScope roots", "BOMs values or root hierarchy are invalid.",
                              workbook=path.name, sheet="BOMs")
@@ -702,9 +730,12 @@ def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Dia
                         "Ponechaný historický řádek leží mimo kořenovou sestavu.", path.name, "BOMs_Split",
                         kept.row.number, item=kept.item_key, cell=f"B{kept.row.number}"))
     if history:
-        history_errors = capture(lambda: inspect_history(path, history, limits)) or ()
-        for error in history_errors:
-            diagnostics.xlsx_error(error, path.name)
+        history_errors = DiagnosticList(diagnostics.issues.limit - len(diagnostics.issues))
+        try:
+            capture(lambda: inspect_history(path, history, limits, errors=history_errors))
+        finally:
+            for error in history_errors:
+                diagnostics.xlsx_error(error, path.name)
     if len(diagnostics.issues) != start:
         diagnostics.skip("Workbook export", "Correct the workbook errors before generating a revision.", workbook=path.name)
         return inspection
@@ -746,9 +777,11 @@ def _read_oracle(path: Path, limits: RevisionInputLimits, diagnostics: _Diagnost
     if path.stat().st_size > limits.tsv_bytes:
         raise _InvalidInput("tsv_limit", "Oracle TSV překračuje povolenou velikost souboru.")
     start = len(diagnostics.issues)
-    errors = []
-    bom = import_bom(path, errors=errors)
-    diagnostics.issues.extend(_tsv_issue(error, path.name) for error in errors)
+    errors = DiagnosticList(diagnostics.issues.limit - len(diagnostics.issues))
+    try:
+        bom = import_bom(path, errors=errors)
+    finally:
+        diagnostics.issues.extend(_tsv_issue(error, path.name) for error in errors)
     if len(bom.headers) < 18:
         diagnostics.skip("TSV columns and values", "The header does not define the required A–R structure.", source=path.name)
         return None
@@ -811,13 +844,35 @@ def _revision_conflicts(
 def validate_revision_inputs(
     oracle_tsv: str | Path | None, previous_workbooks: Iterable[str | Path], *,
     limits: RevisionInputLimits | None = None, existing_output_names: Iterable[str] = (),
-    initial_issues: Iterable[RevisionIssue] = (),
+    initial_issues: Iterable[RevisionIssue] = (), project_override: ExportProject | None = None,
 ) -> RevisionInputResult:
     """Vrátí kompletní vstupní snímek nebo diagnostiku neplatné dávky. Na disk nic nezapisuje."""
-    limits = limits or RevisionInputLimits()
+    diagnostics = _Diagnostics()
+    try:
+        return _validate_revision_inputs(
+            oracle_tsv, previous_workbooks, limits or RevisionInputLimits(),
+            existing_output_names, initial_issues, project_override, diagnostics,
+        )
+    except DiagnosticLimitReached:
+        issues = limited_revision_issues(diagnostics.issues)
+        return RevisionInputResult(None, issues, tuple(diagnostics.skipped[:MAX_REVISION_DIAGNOSTICS - len(issues)]))
+
+
+def limited_revision_issues(issues: list[RevisionIssue]) -> tuple[RevisionIssue, ...]:
+    return (*unique_revision_issues(issues[:MAX_REVISION_DIAGNOSTICS - 1]), RevisionIssue(
+        "diagnostic_limit", "Diagnostika byla zastavena po dosažení limitu.",
+        user_reason="Diagnostics are incomplete. Validation stopped at the limit of 1,000 records.",
+        remedy="Correct the reported errors and validate the batch again. No output was published.",
+    ))
+
+
+def _validate_revision_inputs(
+    oracle_tsv: str | Path | None, previous_workbooks: Iterable[str | Path], limits: RevisionInputLimits,
+    existing_output_names: Iterable[str], initial_issues: Iterable[RevisionIssue],
+    project_override: ExportProject | None, diagnostics: _Diagnostics,
+) -> RevisionInputResult:
     oracle_path = Path(oracle_tsv) if oracle_tsv is not None else None
     inputs = tuple(map(Path, previous_workbooks))
-    diagnostics = _Diagnostics()
     issues = diagnostics.issues
     issues.extend(initial_issues)
     for issue in issues:
@@ -859,8 +914,8 @@ def validate_revision_inputs(
     if _REPORT_NAME.casefold() in used:
         issues.append(RevisionIssue("output_collision", f"Cílový soubor {_REPORT_NAME} již existuje."))
     ranges = _index_root_ranges(oracle) if oracle is not None else None
-    project = None
-    if oracle is not None:
+    project = project_override
+    if oracle is not None and project is None:
         project_id, revision = oracle_filename_fields(oracle_path.name)
         if project_id and revision:
             project = ExportProject(project_id, revision)
@@ -875,7 +930,7 @@ def validate_revision_inputs(
                     "oracle_project", "The Oracle filename does not identify the workbook project and revision.",
                     workbook.path.name, source=oracle_path.name, found=oracle_path.name,
                     expected=f"{previous.project.project_id}_C00_fullBOM.tsv (with the actual Oracle revision)",
-                    remedy="Upload an Oracle TSV with the matching Project ID and its actual Oracle revision in the filename.",
+                    remedy="Enter the matching Project ID and actual Oracle revision, or upload a TSV with both values in its filename.",
                 ))
         key = workbook.output_name.casefold() if workbook.output_name else None
         if key is not None and key in used:

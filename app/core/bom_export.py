@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterable
+from typing import Callable, Iterable
 
 from openpyxl import Workbook
 from openpyxl.cell import Cell
@@ -117,13 +117,14 @@ class BomExportSourcingError(BomExportError):
 
 
 def check_group_sourcing(
-    group: SelectedAssemblyGroup, records: Iterable[SourcingRecord],
+    group: SelectedAssemblyGroup, records: Iterable[SourcingRecord], *,
+    diagnostic: Callable[[BomRow, SourcingIssueReason], None] | None = None,
 ) -> tuple[frozenset[str], SourcingLookupResult | None, SourcingValidationError | None]:
     """Ověří stejné položky pro webovou diagnostiku i export."""
     filtered = filter_hsbt(group, filter_documentation(group))
     keys = frozenset(normalize_item(row.item) for row in filtered.filtered_group.bom.rows)
     try:
-        sourcing = lookup_sourcing(filtered, records)
+        sourcing = lookup_sourcing(filtered, records, diagnostic=diagnostic)
     except SourcingValidationError as error:
         return keys, None, error
     if sourcing.missing_items:
@@ -301,12 +302,13 @@ class PreparedBomGroup:
 def prepare_bom_groups(
     groups: Iterable[SelectedAssemblyGroup], records: tuple[SourcingRecord, ...], *,
     summarize_sourcing_errors: bool = True,
+    diagnostic: Callable[[BomRow, SourcingIssueReason], None] | None = None,
 ) -> tuple[PreparedBomGroup, ...]:
     """Ověří sourcing celé dávky před splitem a agregací."""
     checked: list[tuple[SelectedAssemblyGroup, SourcingLookupResult]] = []
     failures: list[tuple[SelectedAssemblyGroup, SourcingValidationError]] = []
     for group in groups:
-        _, sourcing, error = check_group_sourcing(group, records)
+        _, sourcing, error = check_group_sourcing(group, records, diagnostic=diagnostic)
         if error is not None and summarize_sourcing_errors:
             failures.append((group, error))
             continue

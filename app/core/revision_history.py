@@ -235,8 +235,10 @@ def transfer_history(
     return _process_history(previous.path, previous.history_sheets, target, limits)
 
 
-def inspect_history(path: Path, sheets: tuple[str, ...], limits: RevisionInputLimits) -> tuple[RevisionXlsxError, ...]:
-    errors: list[RevisionXlsxError] = []
+def inspect_history(path: Path, sheets: tuple[str, ...], limits: RevisionInputLimits, *,
+                    errors: list[RevisionXlsxError] | None = None) -> tuple[RevisionXlsxError, ...]:
+    if errors is None:
+        errors = []
     target = Workbook()
     target.loaded_theme = theme_xml.encode("utf-8")  # Stejné téma jako v nově uloženém XLSX.
     try:
@@ -271,20 +273,18 @@ def _process_history(
         # Ověření mřížky proběhne před načtením stylů a přenosem XML.
         valid_grids = []
         for name in sheets:
+            before = len(errors) if errors is not None else 0
             try:
                 if name not in members:
                     raise RevisionXlsxError("unsupported_history", "Historická část není běžný datový list.", sheet=name)
-                grid_errors = [] if errors is not None else None
-                _read_grid(archive, members[name], limits, name, grid_errors)
+                _read_grid(archive, members[name], limits, name, errors)
             except (RevisionXlsxError, ET.ParseError, KeyError, ValueError) as error:
                 if errors is None:
                     raise
                 errors.append(error if isinstance(error, RevisionXlsxError) else RevisionXlsxError(
                     "invalid_xlsx", "Historický list nelze bezpečně načíst.", sheet=name))
             else:
-                if grid_errors:
-                    errors.extend(grid_errors)
-                else:
+                if errors is None or len(errors) == before:
                     valid_grids.append(name)
         raw_styles = []
         if "xl/styles.xml" in archive.namelist():

@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 
 from app.core import revision_export
+from app.core.diagnostic_limit import MAX_REVISION_DIAGNOSTICS
 from app.core.revision_export import export_bom_revision
 from app.core.revision_input import validate_revision_inputs
 from app.core.revision_xlsx import _sheet_members
@@ -84,6 +85,92 @@ def test_missing_sheet_does_not_hide_other_sheet_or_current_root_error(tmp_path)
     result = validate_revision_inputs(oracle, [book])
     assert {i.code for i in result.issues} == {'missing_sheet','invalid_header','invalid_value','missing_current_root'}
     assert len(result.issues)==4
+    assert next(i.reason for i in result.issues if i.code == "missing_sheet") == "Chybí povinný list Buy America."
+
+
+def test_diagnostic_limit_stops_reading_tsv_and_blocks_publication(tmp_path, monkeypatch):
+    from app.core import bom_import
+
+    bad = list(bom_row(2, "00007"))
+    bad[14] = "invalid"
+    oracle = make_tsv(tmp_path, (rows()[0], *(tuple(bad) for _ in range(MAX_REVISION_DIAGNOSTICS + 10))))
+    book = make_workbook(tmp_path, "limit", "A00", rows())
+    parsed = 0
+    parse = bom_import._parse_quantity
+
+    def count(value, column, row):
+        nonlocal parsed
+        if value == "invalid":
+            parsed += 1
+        return parse(value, column, row)
+
+    def unexpected_workbook(*args, **kwargs):
+        raise AssertionError("Workbook should not be opened after the diagnostic limit.")
+
+    monkeypatch.setattr(bom_import, "_parse_quantity", count)
+    monkeypatch.setattr("app.core.revision_input.read_revision_xlsx", unexpected_workbook)
+    output = tmp_path / "blocked"
+    result = export_bom_revision(oracle, [book], tmp_path / "unused.sqlite", output)
+    assert parsed == MAX_REVISION_DIAGNOSTICS + 1
+    assert len(result.issues) == MAX_REVISION_DIAGNOSTICS and result.issues[-1].code == "diagnostic_limit"
+    assert not output.exists()
+
+
+def test_diagnostic_budget_is_shared_between_tsv_and_xlsx(tmp_path, monkeypatch):
+    from app.core import revision_input
+
+    monkeypatch.setattr(revision_input, "MAX_REVISION_DIAGNOSTICS", 3)
+    bad = list(rows()[1])
+    bad[14], bad[17] = "bad quantity", "bad extended quantity"
+    oracle = make_tsv(tmp_path, (rows()[0], tuple(bad)))
+    book = make_workbook(tmp_path, "mixed-limit", "A00", rows())
+    edit(book, [("BOMs", "O3", "bad"), ("BOMs", "R3", "bad"), ("BOMs", "O4", "bad")])
+    result = validate_revision_inputs(oracle, [book])
+    assert result.batch is None
+    assert [issue.code for issue in result.issues][-1] == "diagnostic_limit"
+    assert len(result.issues) + len(result.skipped) == 3
+
+
+def test_price_diagnostic_limit_stops_lookup_and_blocks_publication(tmp_path, monkeypatch):
+    from app.core import cost_lookup
+    from app.core import revision_input
+
+    monkeypatch.setattr(revision_input, "MAX_REVISION_DIAGNOSTICS", 4)
+    monkeypatch.setattr(revision_export, "MAX_REVISION_DIAGNOSTICS", 4)
+    database = _database(tmp_path, rows())
+    oracle = make_tsv(tmp_path, rows())
+    book = make_workbook(tmp_path, "price-limit", "A00", rows())
+    seen = []
+
+    def price_cells(*args):
+        for line in range(3, 10):
+            seen.append(line)
+            yield "00007", line, "invalid", f"S{line}"
+
+    monkeypatch.setattr(cost_lookup, "_read_cost_cells", price_cells)
+    output = tmp_path / "blocked"
+    result = export_bom_revision(oracle, [book], database.path, output)
+    assert seen == [3, 4, 5, 6, 7]
+    assert [issue.code for issue in result.issues] == ["invalid_price"] * 3 + ["diagnostic_limit"]
+    assert not output.exists()
+
+
+def test_revision_page_shows_diagnostic_limit_and_blocks_export(tmp_path, monkeypatch):
+    from app.core import revision_input
+    from dataclasses import replace
+
+    monkeypatch.setattr(revision_input, "MAX_REVISION_DIAGNOSTICS", 3)
+    fixture = build_revision_fixture(tmp_path / "fixture")
+    invalid = list(bom_row(2, "00007"))
+    invalid[14] = "invalid"
+    oracle = make_tsv(tmp_path, (rows()[0], *(tuple(invalid) for _ in range(5))))
+    portal = create_portal(fixture.database.path, fixture.uploads)
+    client = user(portal, EDITOR)
+    validation, token, _ = _upload(client, replace(fixture, oracle=oracle))
+    blocked = _post(client, validation, token)
+    assert blocked.status_code == 422
+    assert "Diagnostics are incomplete" in blocked.text and "Export is blocked" in blocked.text
+    assert client.get(validation.replace("/validation", "/results")).status_code == 404
 
 
 def test_shared_tsv_conflict_is_reported_only_once(tmp_path):

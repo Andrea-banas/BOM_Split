@@ -66,7 +66,9 @@ def confirmed(client, payload, token):
         "csrf_token": token, "version": "0", "action": "assign", "target": "1", "item": "00001",
     })
     assert chosen.status_code == 303
-    confirmed = client.post(groups, data={"csrf_token": token, "version": "1", "action": "confirm"})
+    confirmed = client.post(groups, data={
+        "csrf_token": token, "version": "1", "action": "confirm", "project_id": "DEMO", "oracle_revision": "A00",
+    })
     assert confirmed.status_code == 303 and confirmed.location.endswith("/validation")
     valid = client.get(confirmed.location)
     assert valid.status_code == 200 and "Validation passed" in valid.text

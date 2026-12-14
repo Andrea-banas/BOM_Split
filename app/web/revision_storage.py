@@ -6,7 +6,7 @@ import re
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import time
 from typing import BinaryIO
 from unicodedata import category
@@ -16,6 +16,7 @@ from zipfile import BadZipFile, ZipFile
 from werkzeug.datastructures import FileStorage
 
 from ..core.revision_export import _publish_directory, export_bom_revision, log_publication_failure
+from ..core.export_naming import ExportProject
 from ..core.revision_input import RevisionIssue
 from ..core.revision_xlsx import RevisionInputLimits
 from .diagnostics import input_error
@@ -93,6 +94,30 @@ def _read_file(stream: BinaryIO, limit: int, target: BinaryIO | None = None) -> 
 
 
 class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
+    @staticmethod
+    def project_override(directory: Path) -> ExportProject | None:
+        path = directory / "project.json"
+        if path.is_symlink():
+            raise OSError("Invalid revision project settings.")
+        try:
+            return ExportProject(**json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def save_project(directory: Path, project: ExportProject) -> None:
+        # Volající drží zámek uploadu. Hotový soubor nahradí předchozí stav najednou.
+        pending = None
+        try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".project-", dir=directory,
+                                    delete=False) as stream:
+                pending = Path(stream.name)
+                json.dump(asdict(project), stream)
+            pending.replace(directory / "project.json")
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
+
     def __init__(
         self, directory: Path, ttl_seconds: int, limits: RevisionInputLimits, *,
         max_workbooks: int, max_bytes: int, max_unpacked: int,
@@ -259,7 +284,8 @@ def generate_revision(
     assert oracle is not None and all(path is not None for path in history)
     with TemporaryDirectory(prefix=".revision-", dir=directory, ignore_cleanup_errors=True) as temp:
         staged = Path(temp) / "ready"
-        exported = export_bom_revision(oracle, history, database, staged, limits=store.limits)
+        exported = export_bom_revision(oracle, history, database, staged, limits=store.limits,
+                                       project_override=store.project_override(directory))
         if exported.issues:
             return None, exported.issues, exported.skipped
         assert exported.report_path is not None

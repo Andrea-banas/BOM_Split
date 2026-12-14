@@ -373,3 +373,21 @@ def test_placeholder_does_not_hide_a_named_or_misplaced_column(tmp_path, origina
     assert (issue.sheet, issue.cell, issue.found, issue.expected) == (
         "BOMs_Split", "AV1" if position == 47 else "AU1", "Unnamed_48", expected,
     )
+
+
+@pytest.mark.parametrize(("filename", "expected"), [
+    ("BOM_Sourcing_Split_DEMO_FULL_BOM_SPLIT_rev.A00.xlsx",
+     "BOM_Sourcing_Split_DEMO_FULL_BOM_SPLIT_rev.A01.xlsx"),
+    ("BOM_Sourcing_Split_DEMO_BOM_SPLIT_00001_rev.C09 (15).xlsx",
+     "BOM_Sourcing_Split_DEMO_BOM_SPLIT_00001_rev.C10.xlsx"),
+    ("bom_sourcing_split_sestava_REV.a08.XLSX", "bom_sourcing_split_sestava_REV.a09.XLSX"),
+    ("BOM_Sourcing_Split_Část 07_rev.A00.xlsx", "BOM_Sourcing_Split_Část 07_rev.A01.xlsx"),
+])
+def test_legacy_revision_names_remain_accepted_without_project_metadata(tmp_path, filename, expected):
+    rows = (bom_row(1, "00001"),)
+    oracle = make_tsv(tmp_path, rows)
+    previous = make_workbook(tmp_path, "legacy", "A00", rows).rename(tmp_path / filename)
+    result = validate_revision_inputs(oracle, [previous])
+    assert result.batch is not None, result.issues
+    workbook, = result.batch.workbooks
+    assert workbook.project is None and workbook.output_name == expected

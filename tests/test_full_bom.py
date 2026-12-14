@@ -7,6 +7,7 @@ import pytest
 from openpyxl import load_workbook
 
 from app.core.bom_import import _decode
+from app.core.cost_scope import COST_SCOPE_PROPERTY
 from app.core.item_normalization import normalize_item
 from app.core.project_metadata import read_project_metadata
 from app.core.revision_export import export_bom_revision
@@ -131,7 +132,9 @@ def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_
     previous = tmp_path / name
     previous.write_bytes(data)
     oracle = tmp_path / "DEMO_D07_fullBOM.tsv"
-    oracle.write_bytes(content)
+    reordered_roots = ("ROOT-C", "ROOT-A", "ROOT-B")
+    reordered = tsv_rows(*parts[-2:], *parts[:-2])
+    oracle.write_bytes(reordered)
     validated = validate_revision_inputs(oracle, [previous])
     assert validated.batch is not None, validated.issues
     assert validated.batch.workbooks[0].roots == ("ROOT-A", "ROOT-B", "ROOT-C")
@@ -143,7 +146,7 @@ def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_
         metadata = read_project_metadata(archive)
         assert metadata is not None
         assert (metadata.project_id, metadata.workbook_revision, metadata.oracle_revision) == ("DEMO", "C01", "D07")
-        assert metadata.export_mode == "full_bom" and metadata.included_roots == ("ROOT-A", "ROOT-B", "ROOT-C")
+        assert metadata.export_mode == "full_bom" and metadata.included_roots == reordered_roots
     second = export_bom_revision(oracle, [first], db.path, tmp_path / "revision-out-2")
     assert not second.issues, second.issues
     assert second.workbooks[0].path.name == "DEMO_FULL_BOM_SPLIT_rev.C02.xlsx"
@@ -156,6 +159,12 @@ def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_
     misnamed = tmp_path / "OTHER_FULL_BOM_SPLIT_rev.C01.xlsx"
     misnamed.write_bytes(first.read_bytes())
     rejected = validate_revision_inputs(oracle, [misnamed])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"project_metadata"}
+    without_scope = tmp_path / "DEMO_FULL_BOM_SPLIT_rev.C01.xlsx"
+    with closing(load_workbook(first)) as book:
+        del book.custom_doc_props[COST_SCOPE_PROPERTY]
+        book.save(without_scope)
+    rejected = validate_revision_inputs(oracle, [without_scope])
     assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"project_metadata"}
 
 

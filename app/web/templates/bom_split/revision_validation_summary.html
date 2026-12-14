@@ -4,6 +4,16 @@
   <div><dt>Affected files</dt><dd>{{ revision_summary.affected }}</dd></div>
 </dl>
 <p>Revision input checks. Sourcing validation follows when these checks pass.</p>
+{% if revision_diagnostics_incomplete %}
+<p class="bom-split__notice" role="alert">Diagnostics are incomplete. Validation stopped at the limit of 1,000 records. Export is blocked.</p>
+{% endif %}
+{% from "bom_split/project_fields.html" import project_inputs %}
+<form class="bom-split__card" method="post" action="{{ url_for('.revision_validation', upload_id=upload_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="version" value="{{ version }}">
+  {{ project_inputs(project_fields) }}
+  <button class="bom-split__action" name="action" value="project" type="submit">Apply project details</button>
+</form>
 {% if revision_batch %}
 <section class="bom-split__card" aria-labelledby="revision-batch-heading">
   <h2 id="revision-batch-heading">Revision batch</h2>
