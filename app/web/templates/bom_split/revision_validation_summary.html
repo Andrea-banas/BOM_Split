@@ -1,3 +1,9 @@
+<dl class="bom-split__card bom-split__validation-counts" aria-label="Revision diagnostics summary" data-revision-summary>
+  <div><dt>Files checked</dt><dd>{{ revision_summary.checked }}</dd></div>
+  <div><dt>Errors found</dt><dd>{{ revision_summary.errors }}</dd></div>
+  <div><dt>Affected files</dt><dd>{{ revision_summary.affected }}</dd></div>
+</dl>
+<p>Revision input checks. Sourcing validation follows when these checks pass.</p>
 {% if revision_batch %}
 <section class="bom-split__card" aria-labelledby="revision-batch-heading">
   <h2 id="revision-batch-heading">Revision batch</h2>
@@ -28,9 +34,9 @@
       <tbody>
       {% for issue in revision_issues %}
         <tr>
-          <td>{{ issue.workbook or issue.source or "—" }}
-            {% if issue.source and issue.workbook %}<small>{{ issue.source }}</small>{% endif %}
-            {% if issue.sheet or issue.row or issue.cell %}<small>{{ issue.sheet or "Oracle TSV" }}{% if issue.cell %} · {{ issue.cell }}{% endif %}{% if issue.row %} · row {{ issue.row }}{% endif %}</small>{% endif %}
+          <td>{{ issue.source or issue.workbook or "Batch" }}
+            {% if issue.source and issue.workbook %}<small>Related workbook: {{ issue.workbook }}</small>{% endif %}
+            {% if issue.sheet or issue.row or issue.cell %}<small>{{ issue.sheet or ("Oracle TSV" if issue.source else "") }}{% if issue.cell %} {{ issue.cell }}{% endif %}{% if issue.row %} · row {{ issue.row }}{% endif %}</small>{% endif %}
           </td>
           <td class="bom-split__sourcing-item">{{ issue.assembly or "—" }}</td>
           <td class="bom-split__sourcing-item">{{ issue.item or "—" }}</td>
@@ -51,6 +57,21 @@
         </tr>
       {% endfor %}
       </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% if revision_skipped %}
+<section class="bom-split__card" aria-labelledby="revision-skipped-heading" data-revision-skipped>
+  <h2 id="revision-skipped-heading">Skipped checks ({{ revision_skipped|length }})</h2>
+  <p>Correct the blocking errors to run the dependent checks.</p>
+  <div class="bom-split__sourcing-scroll" tabindex="0" role="region" aria-label="Skipped revision checks">
+    <table class="bom-split__sourcing-table bom-split__revision-table">
+      <thead><tr><th scope="col">Status</th><th scope="col">File / worksheet</th><th scope="col">Check</th><th scope="col">Reason and next step</th></tr></thead>
+      <tbody>{% for check in revision_skipped %}
+        <tr><td>Skipped</td><td>{{ check.source or check.workbook or "Batch" }}{% if check.sheet %}<small>{{ check.sheet }}</small>{% endif %}</td>
+          <td>{{ check.parameter }}</td><td>{{ check.user_reason }}<small>{{ check.remedy }}</small></td></tr>
+      {% endfor %}</tbody>
     </table>
   </div>
 </section>

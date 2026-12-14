@@ -82,7 +82,7 @@ def make_workbook(
                 numeric.write(split.cell(split.max_row, column), value if exact_split else excel_numeric_value(value))
         for name in history:
             sheet = workbook.create_sheet(name)
-            sheet.append(("Previous result", '=Sourcing!D2'))
+            sheet.append(("Previous result", '=1+1'))
             sheet["B1"].number_format = "0.00"
         numeric.save(workbook, path)
     return path
@@ -308,7 +308,8 @@ def test_rejects_formula_in_data_and_missing_required_revision_column(tmp_path):
     result = validate_revision_inputs(tsv, [formula_file, no_column])
     assert result.batch is None
     assert [(issue.code, issue.sheet, issue.row) for issue in result.issues] == [
-        ("formula_in_data", "BOMs", 3), ("invalid_column", "BOMs", 1),
+        ("formula_in_data", "BOMs", 3), ("formula_in_data", "BOMs_Split", 3),
+        ("invalid_column", "BOMs", 1), ("invalid_column", "BOMs_Split", 1),
     ]
     assert formula_file.read_bytes() == after_edit
 

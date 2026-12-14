@@ -1,9 +1,10 @@
 """Načtení a celodávková validace vstupů BOM Revision."""
 
+import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
@@ -22,6 +23,7 @@ from .cost_lookup import UnitCostLookupError, find_unit_cost_column
 from .cost_scope import CostScope, CostScopeError
 from .excel_formatting import excel_numeric_value
 from .item_normalization import normalize_item
+from .revision_history import inspect_history
 from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, XlsxRow, read_revision_xlsx
 
 _BASE_SHEETS = frozenset({
@@ -120,6 +122,7 @@ class RevisionBatchInput:
 class RevisionInputResult:
     batch: RevisionBatchInput | None
     issues: tuple[RevisionIssue, ...]
+    skipped: tuple[RevisionIssue, ...] = ()
 
     @property
     def is_valid(self) -> bool:
@@ -136,6 +139,72 @@ class _InvalidInput(ValueError):
             code, reason, sheet=sheet, row=row, assembly=assembly, item=item, cell=cell,
             found=found, expected=expected, remedy=remedy, user_reason=user_reason,
         )
+        self.issues = (self.issue,)
+
+
+def _raise_issues(issues: list[RevisionIssue]) -> None:
+    if issues:
+        error = _InvalidInput(issues[0].code, issues[0].reason)
+        error.issue, error.issues = issues[0], tuple(issues)
+        raise error
+
+
+def unique_revision_issues(issues: Iterable[RevisionIssue]) -> tuple[RevisionIssue, ...]:
+    """Stejnou chybu sdíleného TSV nehlásí znovu pro každý navazující sešit."""
+    result, seen = [], set()
+    for issue in issues:
+        fields = asdict(issue)
+        if issue.source and issue.code != "ambiguous_parameter":
+            fields["workbook"] = None
+        key = json.dumps(fields, sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            result.append(issue)
+    return tuple(result)
+
+
+class _Diagnostics:
+    def __init__(self) -> None:
+        self.issues: list[RevisionIssue] = []
+        self.skipped: list[RevisionIssue] = []
+
+    def skip(self, check: str, reason: str, *, workbook: str | None = None,
+             source: str | None = None, sheet: str | None = None) -> None:
+        self.skipped.append(RevisionIssue("check_skipped", reason, workbook, sheet, source=source,
+                                          parameter=check, user_reason=reason,
+                                          remedy="Correct the blocking errors, then validate the batch again."))
+
+    def capture(self, operation, *, workbook: str | None = None, source: str | None = None,
+                sheet: str | None = None):
+        try:
+            return operation()
+        except _InvalidInput as error:
+            self.issues.extend(replace(issue, workbook=workbook, source=source) for issue in error.issues)
+        except (RevisionXlsxError, CostScopeError) as error:
+            self.xlsx_error(error, workbook, source)
+        except (ParseError, KeyError, ValueError, TypeError, IndexError, ArithmeticError, RuntimeError):
+            if sheet is None:
+                raise
+            self.issues.append(RevisionIssue("invalid_xlsx", "Hodnoty listu nelze bezpečně načíst.", workbook, sheet,
+                user_reason="This worksheet contains unreadable data.",
+                remedy="Use an intact copy of this worksheet from the original export."))
+        return None
+
+    def xlsx_error(self, error: RevisionXlsxError | CostScopeError, workbook: str | None,
+                   source: str | None = None) -> None:
+        self.issues.append(RevisionIssue(error.code, str(error), workbook, error.sheet, error.row, source=source,
+            cell=error.cell, found=error.found, expected=error.expected,
+            user_reason=error.user_reason, remedy=error.remedy))
+
+
+@dataclass
+class _WorkbookInspection:
+    path: Path
+    output_name: str | None = None
+    roots: tuple[str, ...] = ()
+    full_bom: FullBomIndex | None = None
+    revision_column: int | None = None
+    previous: PreviousWorkbook | None = None
 
 
 @dataclass(frozen=True)
@@ -179,20 +248,28 @@ def _named_column(headers: tuple[str, ...], title: str, sheet: str | None, *, op
 
 
 def _bom_columns(headers: tuple[str, ...], sheet: str | None) -> _Columns:
+    errors = []
     normalized = tuple(name.strip().casefold() for name in headers)
     required = {0: "Level", 1: "Item", 2: "Description", 4: "Type", 14: "Quantity", 17: "Extended Quantity"}
     for column, title in required.items():
         if len(headers) <= column or normalized[column] != title.casefold():
-            raise _InvalidInput(
+            errors.append(_InvalidInput(
                 "invalid_column", f"Chybí sloupec {title} na požadované pozici.", sheet=sheet, row=1,
                 cell=f"{get_column_letter(column + 1)}1", found=headers[column] if column < len(headers) else "",
                 expected=title, user_reason=f"The {title} heading is missing or in the wrong column.",
                 remedy="Use the original export with its columns in their original positions.",
-            )
-    revision = _named_column(headers, "Revision", sheet)
-    item_seq = _named_column(headers, "Item Seq", sheet)
+            ).issue)
+    indexes = []
+    for title, optional in (("Revision", False), ("Item Seq", False), ("Unit Cost", True)):
+        try:
+            indexes.append(_named_column(headers, title, sheet, optional=optional))
+        except _InvalidInput as error:
+            errors.extend(error.issues)
+            indexes.append(None)
+    _raise_issues(errors)
+    revision, item_seq, cost = indexes
     assert revision is not None and item_seq is not None
-    return _Columns(revision, item_seq, _named_column(headers, "Unit Cost", sheet, optional=True))
+    return _Columns(revision, item_seq, cost)
 
 
 def _text(value: object) -> str:
@@ -210,17 +287,19 @@ def _check_split_headers(original: tuple[str, ...], split: tuple[str, ...]) -> N
     if split in profiles:
         return
     closest = min(profiles, key=lambda profile: sum(a != b for a, b in zip(split, profile, strict=True)))
-    column = next(index for index, (actual, expected) in enumerate(zip(split, closest, strict=True))
-                  if actual != expected)
-    alternatives = tuple(dict.fromkeys(profile[column] for profile in profiles
-                        if profile[:column] == closest[:column] and profile[column + 1:] == closest[column + 1:]))
-    raise _InvalidInput(
-        "invalid_header", "Záhlaví BOMs_Split neodpovídá původním sloupcům BOMs.", sheet="BOMs_Split", row=1,
-        cell=f"{get_column_letter(column + 1)}1", found=split[column],
-        expected=" or ".join(value or "(blank)" for value in alternatives),
-        user_reason="The heading in BOMs_Split does not match the corresponding column in BOMs.",
-        remedy="Upload the original BOM Split workbook. Keep the two sheets and their column order intact.",
-    )
+    errors = []
+    for column, (actual, expected) in enumerate(zip(split, closest, strict=True)):
+        if actual != expected:
+            alternatives = tuple(dict.fromkeys(profile[column] for profile in profiles
+                                if profile[:column] == closest[:column] and profile[column + 1:] == closest[column + 1:]))
+            errors.append(_InvalidInput(
+                "invalid_header", "Záhlaví BOMs_Split neodpovídá původním sloupcům BOMs.", sheet="BOMs_Split", row=1,
+                cell=f"{get_column_letter(column + 1)}1", found=actual,
+                expected=" or ".join(value or "(blank)" for value in alternatives),
+                user_reason="The heading in BOMs_Split does not match the corresponding column in BOMs.",
+                remedy="Upload the original BOM Split workbook. Keep the two sheets and their column order intact.",
+            ).issue)
+    _raise_issues(errors)
 
 
 def _number(value: object, title: str, sheet: str, row: int, item: str, *, column: int, optional: bool = False) -> Decimal | None:
@@ -241,47 +320,68 @@ def _header(rows: Iterator[XlsxRow], sheet: str) -> tuple[str, ...]:
     if first is None or not any(first.values):
         raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
                             found="", expected="A text header row", remedy="Use the original exported sheet with its header.")
+    errors = []
     for column, value in enumerate(first.values):
         if column in first.formula_columns or (value is not None and not isinstance(value, str)):
-            raise _InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
+            errors.append(_InvalidInput("invalid_header", "List nemá platné textové záhlaví.", sheet=sheet, row=1,
                                 cell=f"{get_column_letter(column + 1)}1", found=value, expected="A text heading",
-                                remedy="Use the original exported heading instead of a formula or a number.")
+                                remedy="Use the original exported heading instead of a formula or a number.").issue)
+    _raise_issues(errors)
     return tuple(map(_text, first.values))
 
 
-def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str) -> tuple[_HistoryRow, ...]:
-    result = []
+def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str,
+                     unit_cost_column: int | None = None,
+                     usable: frozenset[int] = frozenset({0, 1, 14, 17})) -> tuple[_HistoryRow, ...]:
+    result, errors = [], []
     for row in rows:
         if all(value in ("", None) for value in row.values):
             continue
-        key = normalize_item(row.item_text)
-        if row.formula_columns:
-            column = min(row.formula_columns)
-            raise _InvalidInput("formula_in_data", "Revizní vstupní data musí obsahovat konstanty.",
+        key = normalize_item(row.item_text) if 1 in usable and 1 not in row.formula_columns else ""
+        start = len(errors)
+        for column in sorted(row.formula_columns):
+            errors.append(_InvalidInput("formula_in_data", "Revizní vstupní data musí obsahovat konstanty.",
                                 sheet=sheet, row=row.number, item=key or None,
                                 cell=f"{get_column_letter(column + 1)}{row.number}", found=row.values[column],
-                                expected="A fixed value", remedy="Use the original exported values in the BOM data sheets.")
+                                expected="A fixed value", remedy="Use the original exported values in the BOM data sheets.").issue)
         values = row.values + (None,) * (width - len(row.values))
+        level = None
+        raw_level = values[0]
         try:
-            raw_level = values[0]
             level_text = _text(raw_level)
             if isinstance(raw_level, Decimal) and 0 <= raw_level < 1_048_576 and raw_level == raw_level.to_integral_value():
                 level_text = str(int(raw_level))
-            level = _parse_level(level_text, row.number)
+            if 0 in usable and 0 not in row.formula_columns:
+                level = _parse_level(level_text, row.number)
         except BomImportError:
-            raise _InvalidInput("invalid_level", "Historická hodnota Level není nezáporné celé číslo.",
+            errors.append(_InvalidInput("invalid_level", "Historická hodnota Level není nezáporné celé číslo.",
                                 sheet=sheet, row=row.number, item=key or None, cell=f"A{row.number}", found=raw_level,
-                                expected="A non-negative integer", remedy="Use the original Oracle Level from the exported BOM.") from None
-        if not key.strip() or not isinstance(values[1], (str, Decimal)):
-            raise _InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number, cell=f"B{row.number}",
-                                found=row.item_text, expected="A valid Item", remedy="Restore the original Item from the prior export.")
-        quantity = _number(values[14], "Quantity", sheet, row.number, key, column=15)
-        extended = _number(values[17], "Extended Quantity", sheet, row.number, key, column=18)
+                                expected="A non-negative integer", remedy="Use the original Oracle Level from the exported BOM.").issue)
+        if 1 in usable and 1 not in row.formula_columns and (not key.strip() or not isinstance(values[1], (str, Decimal))):
+            errors.append(_InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number, cell=f"B{row.number}",
+                                found=row.item_text, expected="A valid Item", remedy="Restore the original Item from the prior export.").issue)
+        numbers = {}
+        fields = [(14, "Quantity", False), (17, "Extended Quantity", False)]
+        if unit_cost_column is not None:
+            fields.append((unit_cost_column, "Unit Cost", True))
+        for column, title, optional in fields:
+            if column in row.formula_columns or (not optional and column not in usable):
+                continue
+            try:
+                numbers[column] = _number(values[column], title, sheet, row.number, key,
+                                           column=column + 1, optional=optional)
+            except _InvalidInput as error:
+                errors.extend(error.issues)
+        if len(errors) != start or level is None or not key or 14 not in numbers or 17 not in numbers:
+            continue
+        quantity, extended = numbers[14], numbers[17]
+        assert level is not None
         assert quantity is not None and extended is not None
         signature: list[object] = list(map(_text, values))
         signature[0], signature[1], signature[14], signature[17] = level, key, quantity, extended
         result.append(_HistoryRow(XlsxRow(row.number, values, row.item_text, row.formula_columns),
                                   level, key, quantity, extended, tuple(signature)))
+    _raise_issues(errors)
     return tuple(result)
 
 
@@ -289,6 +389,7 @@ def _root_membership(rows: tuple[_HistoryRow, ...]) -> tuple[tuple[str, ...], di
     roots: dict[str, int] = {}
     membership: dict[int, tuple[str, ...]] = {}
     parents: list[_HistoryRow] = []
+    errors = []
     for row in rows:
         while parents and parents[-1].level >= row.level:
             parents.pop()
@@ -296,16 +397,19 @@ def _root_membership(rows: tuple[_HistoryRow, ...]) -> tuple[tuple[str, ...], di
             continue
         if row.level == 1:
             if row.item_key in roots:
-                raise _InvalidInput("duplicate_historical_root", "Kořen je v původním sešitu uveden opakovaně.",
-                                    sheet="BOMs", row=row.row.number, assembly=row.item_key, item=row.item_key)
+                errors.append(_InvalidInput("duplicate_historical_root", "Kořen je v původním sešitu uveden opakovaně.",
+                                    sheet="BOMs", row=row.row.number, assembly=row.item_key, item=row.item_key,
+                                    cell=f"B{row.row.number}", remedy="Restore the original unique root assemblies.").issue)
             roots[row.item_key] = row.row.number
         elif not parents:
-            raise _InvalidInput("missing_historical_root", "Historický řádek nemá předcházející kořen Level 1.",
-                                sheet="BOMs", row=row.row.number, item=row.item_key)
+            errors.append(_InvalidInput("missing_historical_root", "Historický řádek nemá předcházející kořen Level 1.",
+                                sheet="BOMs", row=row.row.number, item=row.item_key, cell=f"A{row.row.number}",
+                                remedy="Restore the original root and Level order.").issue)
         membership[row.row.number] = tuple(parent.item_key for parent in parents)
         parents.append(row)
-    if not roots:
+    if not roots and not errors:
         raise _InvalidInput("missing_historical_root", "V původním sešitu chybí kořen Level 1.", sheet="BOMs")
+    _raise_issues(errors)
     return tuple(roots), membership
 
 
@@ -314,6 +418,7 @@ def _match_rows(
     unit_cost_column: int | None = None,
 ) -> tuple[int, ...]:
     positions: dict[tuple[object, ...], list[int]] = defaultdict(list)
+    errors = []
 
     def identity(row: _HistoryRow) -> tuple[object, ...]:
         # Cena není identita výskytu. Její vynechání nesmí obejít kontrolu jednoznačnosti.
@@ -331,11 +436,13 @@ def _match_rows(
         try:
             forms = product(quantity_forms(row.quantity), quantity_forms(row.extended_quantity))
         except ArithmeticError:
-            raise _InvalidInput("invalid_value", "Historické množství je mimo rozsah XLSX.",
-                                sheet="BOMs", row=row.row.number, item=row.item_key) from None
+            errors.append(_InvalidInput("invalid_value", "Historické množství je mimo rozsah XLSX.",
+                                sheet="BOMs", row=row.row.number, item=row.item_key).issue)
+            continue
         base = identity(row)
         for (quantity, numeric_o), (extended, numeric_r) in forms:
             positions[(base, quantity, extended, numeric_o, numeric_r)].append(index)
+    _raise_issues(errors)
 
     candidate_cache: dict[tuple[object, ...], tuple[list[int], ...]] = {}
 
@@ -356,6 +463,12 @@ def _match_rows(
         return candidate_cache[key]
 
     matches = tuple(candidates(row) for row in retained)
+    for row, groups in zip(retained, matches, strict=True):
+        if not groups:
+            errors.append(_InvalidInput("unmatched_occurrence", "Ponechaný řádek nemá protějšek v BOMs.",
+                sheet="BOMs_Split", row=row.row.number, item=row.item_key, cell=f"B{row.row.number}",
+                remedy="Restore this original occurrence and its quantities from the prior export.").issue)
+    _raise_issues(errors)
     # Nejlevější a nejpravější úplná podposloupnost ohraničí všechna přípustná přiřazení.
     earliest = []
     cursor = -1
@@ -385,12 +498,13 @@ def _match_rows(
             left_row, right_row = original[left], original[right]
             left_root = _assembly(left_row, parents)
             right_root = _assembly(right_row, parents)
-            raise _InvalidInput("ambiguous_occurrence",
+            errors.append(_InvalidInput("ambiguous_occurrence",
                                 f"Ponechaný výskyt má více přiřazení k BOMs (např. řádky {left_row.row.number} "
                                 f"a {right_row.row.number}).", sheet="BOMs_Split", row=row.row.number,
                                 assembly=left_root if left_root == right_root else None, item=row.item_key,
                                 found=f"BOMs rows {left_row.row.number} and {right_row.row.number}",
-                                expected="One matching occurrence in BOMs")
+                                expected="One matching occurrence in BOMs").issue)
+    _raise_issues(errors)
     return tuple(earliest)
 
 
@@ -407,88 +521,191 @@ def _read_sourcing(rows: Iterator[XlsxRow]) -> dict[tuple[str, str, str], _Sourc
     headers = tuple(value.strip().casefold() for value in raw_headers)
     fixed = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
     columns = fixed if len(headers) == 6 else (*fixed, "Unit Cost", "Total Cost")
+    errors = []
     for index in range(max(len(headers), len(columns))):
         expected = columns[index] if index < len(columns) else ""
         actual = raw_headers[index] if index < len(headers) else ""
         if actual.strip().casefold() != expected.casefold() or index >= len(columns):
-            raise _InvalidInput(
+            errors.append(_InvalidInput(
                 "invalid_header", "List Sourcing musí mít podporované záhlaví A–F nebo A–H.",
                 sheet=sheet, row=1, cell=f"{get_column_letter(index + 1)}1", found=actual, expected=expected or "(no extra column)",
                 user_reason="The Sourcing column does not match the previous export format.",
                 remedy="Use the original Sourcing sheet with columns A–F, or A–H including both cost columns.",
-            )
-    by_item = {}
+            ).issue)
+    item_column_valid = bool(headers) and headers[0] == "item"
+    key_columns_valid = headers[:3] == ("item", "description", "type")
+    cost_column_valid = len(headers) > 6 and headers[6] == "unit cost"
+    by_item, seen = {}, set()
     for row in rows:
         if all(value in (None, "") for value in row.values):
             continue
-        item = normalize_item(row.item_text)
-        if not item.strip() or not isinstance(row.values[0], (str, Decimal)) or row.formula_columns - {7}:
-            raise _InvalidInput("invalid_value", "Historický sourcing vyžaduje Item a konstanty ve sloupcích A–G.",
-                                sheet=sheet, row=row.number, item=item or None)
-        key = item, _text(row.values[1]), _text(row.values[2])
-        if key in by_item:
-            raise _InvalidInput("ambiguous_sourcing", "Historický list Sourcing opakuje kombinaci Item, Description a Type.",
-                                sheet=sheet, row=row.number, item=item)
-        cost = _number(row.values[6], "Unit Cost", sheet, row.number, item, column=7, optional=True) if len(headers) == 8 else None
-        by_item[key] = _Sourcing(_text(row.values[5]) or None, _text(row.values[4]) or None, cost,
-                                len(headers) == 8 and isinstance(row.values[6], Decimal))
+        item = normalize_item(row.item_text) if item_column_valid and 0 not in row.formula_columns else ""
+        start = len(errors)
+        if item_column_valid and 0 not in row.formula_columns and (not item.strip() or not isinstance(row.values[0], (str, Decimal))):
+            errors.append(_InvalidInput("invalid_value", "Historický sourcing vyžaduje Item.",
+                                sheet=sheet, row=row.number, item=item or None, cell=f"A{row.number}",
+                                expected="A valid Item", remedy="Restore the original Item in this sourcing row.").issue)
+        for column in sorted(row.formula_columns - {7}):
+            errors.append(_InvalidInput("invalid_value", "Historický sourcing vyžaduje konstanty ve sloupcích A–G.",
+                                sheet=sheet, row=row.number, item=item or None,
+                                cell=f"{get_column_letter(column + 1)}{row.number}",
+                                expected="A fixed value", remedy="Replace the formula with the intended value.").issue)
+        values = row.values + (None,) * (8 - len(row.values))
+        key = item, _text(values[1]), _text(values[2])
+        key_valid = (key_columns_valid and bool(item.strip()) and isinstance(values[0], (str, Decimal))
+                     and not row.formula_columns & {0, 1, 2})
+        if key_valid and key in seen:
+            errors.append(_InvalidInput("ambiguous_sourcing", "Historický list Sourcing opakuje kombinaci Item, Description a Type.",
+                                sheet=sheet, row=row.number, item=item, cell=f"A{row.number}",
+                                remedy="Keep one sourcing row for each Item, Description and Type combination.").issue)
+        if key_valid:
+            seen.add(key)
+        cost = None
+        if cost_column_valid and 6 not in row.formula_columns:
+            try:
+                cost = _number(values[6], "Unit Cost", sheet, row.number, item, column=7, optional=True)
+            except _InvalidInput as error:
+                errors.extend(error.issues)
+        if len(errors) != start:
+            continue
+        by_item[key] = _Sourcing(_text(values[5]) or None, _text(values[4]) or None, cost,
+                                cost_column_valid and isinstance(values[6], Decimal))
+    _raise_issues(errors)
     return by_item
 
 
-def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
+def _inspect_previous(path: Path, limits: RevisionInputLimits, diagnostics: _Diagnostics) -> _WorkbookInspection:
+    inspection = _WorkbookInspection(path)
+    start = len(diagnostics.issues)
+    capture = lambda operation: diagnostics.capture(operation, workbook=path.name)
+    revision = next_revision = output_name = None
     match = _NAME.fullmatch(path.name)
     if match is None or _UNSAFE_NAME.search(path.name) or len(path.name.encode("utf-8")) > 240:
-        raise _InvalidInput("invalid_filename", "Očekává se bezpečný název BOM_Sourcing_Split_<základ>_rev.A00.xlsx.",
-                            found=path.name, expected="BOM_Sourcing_Split_<name>_rev.A00.xlsx")
-    base, letter, digits, extension = match.groups()
-    if digits == "99":
-        raise _InvalidInput("revision_limit", "Vstup s revizí 99 nelze zvýšit.", found=f"{letter}{digits}",
-                            expected="A revision between 00 and 98")
-    revision = f"{letter}{digits}"
-    next_revision = f"{letter}{int(digits) + 1:02d}"
-    output_name = f"{base}{next_revision}{extension}"
-    with read_revision_xlsx(path, limits) as reader:
-        missing = sorted(_BASE_SHEETS.difference(reader.sheetnames))
-        if missing:
-            raise _InvalidInput("missing_sheet", f"Chybí povinný list {missing[0]}.", sheet=missing[0])
+        diagnostics.issues.append(RevisionIssue("invalid_filename",
+            "O?ek?v? se bezpe?n? n?zev BOM_Sourcing_Split_<z?klad>_rev.A00.xlsx.", path.name,
+            found=path.name, expected="BOM_Sourcing_Split_<name>_rev.A00.xlsx"))
+    else:
+        base, letter, digits, extension = match.groups()
+        if digits == "99":
+            diagnostics.issues.append(RevisionIssue("revision_limit", "Vstup s reviz? 99 nelze zv??it.",
+                                                   path.name, found=f"{letter}{digits}"))
+        else:
+            revision = f"{letter}{digits}"
+            next_revision = f"{letter}{int(digits) + 1:02d}"
+            output_name = inspection.output_name = f"{base}{next_revision}{extension}"
+    with read_revision_xlsx(path, limits, diagnostics=True) as reader:
+        for error in reader.errors:
+            diagnostics.xlsx_error(error, path.name)
+        for name in sorted(_BASE_SHEETS.difference(reader.sheetnames)):
+            diagnostics.issues.append(RevisionIssue("missing_sheet", f"Chyb? povinn? list {name}.", path.name, name))
         history = tuple(name for name in reader.sheetnames if _REVISION_SHEET.fullmatch(name))
-        next_sheet = f"Revision_{next_revision.upper()}"
-        if any(name.casefold() == next_sheet.casefold() for name in reader.sheetnames):
-            raise _InvalidInput("sheet_collision", "List pro novou revizi v sešitu již existuje.", sheet=next_sheet)
-        raw_rows = reader.rows("BOMs", 1)
-        split_rows = reader.rows("BOMs_Split", 1)
-        original_headers, split_headers = _header(raw_rows, "BOMs"), _header(split_rows, "BOMs_Split")
-        # Při uložení sešitu může Excel vypustit prázdné koncové buňky původního záhlaví.
-        width = max(len(original_headers), len(split_headers))
-        original_headers += ("",) * (width - len(original_headers))
-        split_headers += ("",) * (width - len(split_headers))
-        columns = _bom_columns(original_headers, "BOMs")
-        _check_split_headers(original_headers, split_headers)
-        original = _historical_rows(raw_rows, width, "BOMs")
-        retained = _historical_rows(split_rows, width, "BOMs_Split")
-        roots, parents = _root_membership(original)
+        if next_revision and any(name.casefold() == f"Revision_{next_revision}".casefold() for name in reader.sheetnames):
+            diagnostics.issues.append(RevisionIssue("sheet_collision", "List pro novou revizi ji? existuje.",
+                                                   path.name, f"Revision_{next_revision}"))
+        headers, streams, columns_by_sheet, data = {}, {}, {}, {}
+        for name in ("BOMs", "BOMs_Split", "Sourcing"):
+            if name not in reader.sheetnames or name in reader.unavailable_sheets:
+                diagnostics.skip("Worksheet values", "The sheet is missing or its grid cannot be safely read.",
+                                 workbook=path.name, sheet=name)
+                continue
+            streams[name] = reader.rows(name, 0 if name == "Sourcing" else 1)
+            if name == "Sourcing":
+                data[name] = diagnostics.capture(lambda: _read_sourcing(streams[name]), workbook=path.name, sheet=name)
+                if data[name] is None:
+                    diagnostics.skip("Historical sourcing lookup", "The Sourcing sheet has invalid headings or values.",
+                                     workbook=path.name, sheet=name)
+            else:
+                headers[name] = diagnostics.capture(lambda: _header(streams[name], name), workbook=path.name, sheet=name)
+        width = max((len(header) for header in headers.values() if header is not None), default=0)
+        for name, header in headers.items():
+            if header is not None:
+                headers[name] = header + ("",) * (width - len(header))
+        header_match = False
+        if headers.get("BOMs") is not None and headers.get("BOMs_Split") is not None:
+            before = len(diagnostics.issues)
+            capture(lambda: _check_split_headers(headers["BOMs"], headers["BOMs_Split"]))
+            header_match = len(diagnostics.issues) == before
+            split_mismatches = {issue.cell for issue in diagnostics.issues[before:]}
+        else:
+            split_mismatches = set()
+        for name, header in headers.items():
+            if header is None:
+                continue
+            try:
+                columns_by_sheet[name] = _bom_columns(header, name)
+            except _InvalidInput as error:
+                # Pokud původní záhlaví dává jednoznačnou opravu, nehlásíme tutéž odchylku druhým pravidlem.
+                replaced_names = {title.strip().casefold() for index, title in enumerate(headers.get("BOMs") or (), 1)
+                                  if f"{get_column_letter(index)}1" in split_mismatches}
+                diagnostics.issues.extend(replace(issue, workbook=path.name) for issue in error.issues
+                    if name != "BOMs_Split" or (issue.cell not in split_mismatches
+                        and not (issue.found == "(missing)" and any(
+                            issue.expected == f"Exactly one {title} heading" for title in ("Revision", "Item Seq", "Unit Cost")
+                            if title.casefold() in replaced_names))))
+        for name in ("BOMs", "BOMs_Split"):
+            if headers.get(name) is None:
+                diagnostics.skip("BOM row values", "Required headings are unavailable or invalid.", workbook=path.name, sheet=name)
+                continue
+            columns = columns_by_sheet.get(name)
+            cost = None
+            if name == "BOMs_Split":
+                cost_columns = [index for index, title in enumerate(headers[name]) if title.strip().casefold() == "unit cost"]
+                if len(cost_columns) == 1:
+                    cost = cost_columns[0]
+            # Číselná pole se kontrolují i při nezávislé chybě názvu Revision nebo Item Seq.
+            expected = {0: "Level", 1: "Item", 14: "Quantity", 17: "Extended Quantity"}
+            usable = frozenset(index for index, title in expected.items() if index < len(headers[name])
+                               and headers[name][index].strip().casefold() == title.casefold())
+            data[name] = diagnostics.capture(lambda: _historical_rows(streams[name], width, name, cost, usable),
+                                             workbook=path.name, sheet=name)
+            if columns is None:
+                data[name] = None
+        original, retained, sourcing = (data.get(name) for name in ("BOMs", "BOMs_Split", "Sourcing"))
+        membership = capture(lambda: _root_membership(original)) if original is not None else None
         cost_scope = reader.cost_scope
-        if cost_scope is not None:
-            cost_scope.validate_roots(roots)
-        indexes = _match_rows(original, retained, parents, columns.unit_cost)
-        sourcing = _read_sourcing(reader.rows("Sourcing", 0))
-
-    full_bom: FullBomIndex = {root: {} for root in roots}
-    for row in original:
-        assembly = _assembly(row, parents)
-        if assembly is not None:
-            values = row.row.values
-            full_bom[assembly].setdefault(row.item_key, []).append(FullBomOccurrence(
-                row.row.number, _text(values[columns.revision]) or None, _text(values[2]), _text(values[4]),
-            ))
-
+        indexes = None
+        if membership is not None:
+            roots, parents = membership
+            columns = columns_by_sheet["BOMs"]
+            inspection.roots, inspection.revision_column = roots, columns.revision
+            full_bom = inspection.full_bom = {root: {} for root in roots}
+            for row in original:
+                assembly = _assembly(row, parents)
+                if assembly is not None:
+                    values = row.row.values
+                    full_bom[assembly].setdefault(row.item_key, []).append(FullBomOccurrence(
+                        row.row.number, _text(values[columns.revision]) or None, _text(values[2]), _text(values[4]),
+                    ))
+            if cost_scope is not None:
+                capture(lambda: cost_scope.validate_roots(roots))
+            if header_match and retained is not None:
+                indexes = capture(lambda: _match_rows(original, retained, parents, columns.unit_cost))
+        else:
+            diagnostics.skip("Historical hierarchy and CostScope roots", "BOMs values or root hierarchy are invalid.",
+                             workbook=path.name, sheet="BOMs")
+        if indexes is None:
+            diagnostics.skip("Comparison of retained occurrences", "Complete BOM rows, compatible headers and unique matching are required.",
+                             workbook=path.name, sheet="BOMs_Split")
+        else:
+            for kept, index in zip(retained, indexes, strict=True):
+                if _assembly(original[index], parents) is None:
+                    diagnostics.issues.append(RevisionIssue("unmatched_occurrence",
+                        "Ponechaný historický řádek leží mimo kořenovou sestavu.", path.name, "BOMs_Split",
+                        kept.row.number, item=kept.item_key, cell=f"B{kept.row.number}"))
+    if history:
+        history_errors = capture(lambda: inspect_history(path, history, limits)) or ()
+        for error in history_errors:
+            diagnostics.xlsx_error(error, path.name)
+    if len(diagnostics.issues) != start:
+        diagnostics.skip("Workbook export", "Correct the workbook errors before generating a revision.", workbook=path.name)
+        return inspection
+    assert membership is not None and indexes is not None and sourcing is not None
+    assert revision is not None and next_revision is not None and output_name is not None
     occurrences = []
     for kept, index in zip(retained, indexes, strict=True):
         old = original[index]
         assembly = _assembly(old, parents)
-        if assembly is None:
-            raise _InvalidInput("unmatched_occurrence", "Ponechaný historický řádek leží mimo kořenovou sestavu.",
-                                sheet="BOMs_Split", row=kept.row.number, item=old.item_key)
+        assert assembly is not None
         values = old.row.values
         description, item_type = _text(values[2]), _text(values[4])
         oracle_revision = _text(values[columns.revision]) or None
@@ -509,31 +726,50 @@ def _read_previous(path: Path, limits: RevisionInputLimits) -> PreviousWorkbook:
             unit_cost, old.row.number, kept.row.number, parents[old.row.number], historical_metadata is not None,
             unit_cost_numeric,
         ))
-    return PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
+    inspection.previous = PreviousWorkbook(path, revision, next_revision, roots, output_name, history, tuple(occurrences),
                             full_bom, columns.revision, cost_scope)
+    return inspection
 
 
-def _read_oracle(path: Path, limits: RevisionInputLimits) -> BomImport:
+def _read_oracle(path: Path, limits: RevisionInputLimits, diagnostics: _Diagnostics) -> BomImport | None:
     if path.suffix.casefold() != ".tsv" or _UNSAFE_NAME.search(path.name):
         raise _InvalidInput("invalid_tsv_name", "Očekává se soubor Oracle s bezpečným názvem a příponou TSV.")
     if path.stat().st_size > limits.tsv_bytes:
         raise _InvalidInput("tsv_limit", "Oracle TSV překračuje povolenou velikost souboru.")
-    bom = import_bom(path)
-    _bom_columns(bom.headers, None)
+    start = len(diagnostics.issues)
+    errors = []
+    bom = import_bom(path, errors=errors)
+    diagnostics.issues.extend(_tsv_issue(error, path.name) for error in errors)
+    if len(bom.headers) < 18:
+        diagnostics.skip("TSV columns and values", "The header does not define the required A–R structure.", source=path.name)
+        return None
+    diagnostic_start = len(diagnostics.issues)
+    diagnostics.capture(lambda: _bom_columns(bom.headers, None), source=path.name)
     try:
         find_unit_cost_column(bom.headers)
     except UnitCostLookupError:
         cells = ", ".join((f"{get_column_letter(index + 1)}1" if index < 16384 else f"column {index + 1}")
                           for index, name in enumerate(bom.headers) if name.strip() == "Unit Cost")
-        raise _InvalidInput(
+        error = _InvalidInput(
             "invalid_tsv", "Oracle TSV nemá jednoznačný sloupec Unit Cost.", row=1, cell=cells or None,
             found=cells or "(missing)", expected="Exactly one Unit Cost heading outside B1",
             user_reason="The Unit Cost heading is missing, duplicated or occupies the Item column.",
             remedy="Include Unit Cost exactly once in the Oracle export.",
-        ) from None
-    if not bom.rows:
+        )
+        if not any(issue.expected == "Exactly one Unit Cost heading" for issue in diagnostics.issues[diagnostic_start:]):
+            diagnostics.issues.append(replace(error.issue, source=path.name))
+    if not bom.rows and not errors:
         raise _InvalidInput("empty_tsv", "Oracle TSV neobsahuje datové řádky.")
+    if len(diagnostics.issues) != start:
+        diagnostics.skip("Current TSV hierarchy", "The TSV has invalid rows or headings; no partial hierarchy is used.", source=path.name)
+        return None
     return bom
+
+
+def _tsv_issue(error: BomImportError, name: str) -> RevisionIssue:
+    return RevisionIssue("invalid_tsv", str(error), row=error.line_number, source=name, cell=error.cell,
+        found=error.found, expected=error.expected, assembly=error.assembly, item=error.item,
+        user_reason=error.reason, remedy="Check the indicated row in Oracle and export the TSV again.")
 
 
 def _revision_conflicts(
@@ -564,46 +800,51 @@ def _revision_conflicts(
 
 
 def validate_revision_inputs(
-    oracle_tsv: str | Path, previous_workbooks: Iterable[str | Path], *,
+    oracle_tsv: str | Path | None, previous_workbooks: Iterable[str | Path], *,
     limits: RevisionInputLimits | None = None, existing_output_names: Iterable[str] = (),
+    initial_issues: Iterable[RevisionIssue] = (),
 ) -> RevisionInputResult:
     """Vrátí kompletní vstupní snímek nebo diagnostiku neplatné dávky. Na disk nic nezapisuje."""
     limits = limits or RevisionInputLimits()
-    oracle_path = Path(oracle_tsv)
+    oracle_path = Path(oracle_tsv) if oracle_tsv is not None else None
     inputs = tuple(map(Path, previous_workbooks))
-    issues: list[RevisionIssue] = []
-    workbooks: list[PreviousWorkbook] = []
+    diagnostics = _Diagnostics()
+    issues = diagnostics.issues
+    issues.extend(initial_issues)
+    for issue in issues:
+        if issue.code in {"input_read", "input_changed", "tsv_limit", "xlsx_limit"}:
+            diagnostics.skip("File contents", "The input is unavailable or exceeds a safety limit.",
+                             workbook=issue.workbook, source=issue.source)
+    workbooks: list[_WorkbookInspection] = []
     oracle: BomImport | None = None
-    if not inputs:
+    if not inputs and not any(issue.workbook for issue in issues):
         issues.append(RevisionIssue("missing_workbooks", "Vyberte alespoň jeden předchozí BOM_Sourcing_Split."))
+    if oracle_path is None and not any(issue.source for issue in issues):
+        issues.append(RevisionIssue("invalid_tsv", "Chybí aktuální Oracle TSV."))
     try:
-        oracle = _read_oracle(oracle_path, limits)
+        oracle = _read_oracle(oracle_path, limits, diagnostics) if oracle_path is not None else None
     except _InvalidInput as error:
-        issues.append(replace(error.issue, source=oracle_path.name))
+        issues.extend(replace(issue, source=oracle_path.name) for issue in error.issues)
     except BomImportError as error:
-        issues.append(RevisionIssue(
-            "invalid_tsv", str(error), row=error.line_number, source=oracle_path.name, cell=error.cell,
-            found=error.found, expected=error.expected, assembly=error.assembly, item=error.item,
-            user_reason=error.reason, remedy="Check the indicated row in Oracle and export the TSV again.",
-        ))
+        issues.append(_tsv_issue(error, oracle_path.name))
     except OSError:
         issues.append(RevisionIssue("invalid_tsv", "Oracle TSV nelze načíst nebo nemá jednoznačný sloupec Unit Cost.",
                                     source=oracle_path.name))
 
     for path in inputs:
         try:
-            workbooks.append(_read_previous(path, limits))
+            workbooks.append(_inspect_previous(path, limits, diagnostics))
         except _InvalidInput as error:
-            issues.append(replace(error.issue, workbook=path.name))
+            issues.extend(replace(issue, workbook=path.name) for issue in error.issues)
+            diagnostics.skip("Workbook validation", "Required workbook data could not be validated.", workbook=path.name)
         except (RevisionXlsxError, CostScopeError) as error:
-            issues.append(RevisionIssue(
-                error.code, str(error), path.name, error.sheet, error.row, cell=error.cell,
-                found=error.found, expected=error.expected, user_reason=error.user_reason, remedy=error.remedy,
-            ))
+            diagnostics.xlsx_error(error, path.name)
+            diagnostics.skip("Workbook contents", "The archive or workbook structure cannot be safely read.", workbook=path.name)
         except (OSError, BadZipFile, InvalidFileException, ParseError, ZlibError, KeyError, ValueError,
                 TypeError, IndexError, ArithmeticError, RuntimeError):
             issues.append(RevisionIssue("invalid_xlsx", "XLSX je poškozený, nečitelný nebo má nepodporovanou strukturu.",
                                         path.name))
+            diagnostics.skip("Workbook contents", "The workbook cannot be safely read.", workbook=path.name)
 
     used = {name.casefold() for name in existing_output_names}
     if _REPORT_NAME.casefold() in used:
@@ -611,17 +852,24 @@ def validate_revision_inputs(
     ranges = _index_root_ranges(oracle) if oracle is not None else None
     current_full_bom: FullBomIndex = {}
     current_column = _bom_columns(oracle.headers, None).revision if oracle is not None else 0
+    checked_current_roots = set()
     for workbook in workbooks:
-        key = workbook.output_name.casefold()
-        if key in used:
+        key = workbook.output_name.casefold() if workbook.output_name else None
+        if key is not None and key in used:
             issues.append(RevisionIssue("output_collision", f"Kolize názvu výstupu {workbook.output_name}.",
                                         workbook.path.name, found=workbook.output_name, expected="A unique output filename"))
-        used.add(key)
-        for root, items in workbook.full_bom.items():
+        if key is not None:
+            used.add(key)
+        for root, items in (workbook.full_bom or {}).items():
             issues.extend(_revision_conflicts(root, items, workbook.revision_column,
                                              workbook=workbook.path.name, sheet="BOMs"))
-        if ranges is not None:
+        if ranges is None or workbook.full_bom is None:
+            diagnostics.skip("Current root and revision comparison", "Valid Oracle rows and historical root assemblies are required.", workbook=workbook.path.name)
+        else:
             for root in workbook.roots:
+                if root in checked_current_roots:
+                    continue
+                checked_current_roots.add(root)
                 matches = ranges.get(root, ())
                 if len(matches) != 1:
                     code = "missing_current_root" if not matches else "duplicate_current_root"
@@ -633,6 +881,8 @@ def validate_revision_inputs(
                                                 cell=f"B{first_row}" if first_row is not None else None,
                                                 found=len(matches), expected="Exactly one Level 1 occurrence",
                                                 remedy="Export this root exactly once in the current Oracle TSV."))
+                    diagnostics.skip("Current revision values", f"The root {root} does not have a unique occurrence in the TSV.",
+                                     workbook=workbook.path.name)
                     continue
                 assert oracle is not None
                 if root not in current_full_bom:
@@ -645,6 +895,8 @@ def validate_revision_inputs(
                 issues.extend(_revision_conflicts(root, current_full_bom[root], current_column,
                                                  workbook=workbook.path.name, source=oracle_path.name))
     if issues:
-        return RevisionInputResult(None, tuple(issues))
+        diagnostics.skip("Revision comparison and export", "The input batch has blocking errors. No final files will be published.")
+        return RevisionInputResult(None, unique_revision_issues(issues), unique_revision_issues(diagnostics.skipped))
     assert oracle is not None
-    return RevisionInputResult(RevisionBatchInput(oracle_path, oracle, tuple(workbooks), current_full_bom), ())
+    assert all(book.previous is not None for book in workbooks)
+    return RevisionInputResult(RevisionBatchInput(oracle_path, oracle, tuple(book.previous for book in workbooks), current_full_bom), ())

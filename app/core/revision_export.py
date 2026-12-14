@@ -1,6 +1,7 @@
 """Příprava a atomická publikace oceněné dávky revizí BOM."""
 
 import ctypes
+import logging
 import os
 import sqlite3
 import sys
@@ -22,7 +23,7 @@ from .bom_export import (
     BomExportCellError, BomExportError, BomExportSourcingError, ExcelPrecisionWarning, _save_workbook, prepare_bom_groups,
 )
 from .bom_selection import AssemblyGroup, BomSelectionError, select_assembly_groups
-from .cost_export import CostDataError, CostExportError, export_cost_workbook
+from .cost_export import CostDataError, CostExportError, CostValidationError, export_cost_workbook
 from .cost_lookup import UnitCostLookupError, UnitCostValidationError
 from .cost_scope import CostScope, CostScopeError, verify_saved_cost_scope
 from .database import DatabaseSchemaError, ItemDatabase
@@ -30,7 +31,7 @@ from .excel_numeric_xml import ExcelNumericValues
 from .item_normalization import normalize_item
 from .revision_comparison import RevisionEvent, compare_full_bom, compare_split, merge_revision_events
 from .revision_history import transfer_history
-from .revision_input import RevisionIssue, _REPORT_NAME, validate_revision_inputs
+from .revision_input import RevisionIssue, _REPORT_NAME, unique_revision_issues, validate_revision_inputs
 from .revision_report import write_revision_report
 from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, _sheet_members
 
@@ -49,6 +50,17 @@ class RevisionExportResult:
     report_path: Path | None = None
     issues: tuple[RevisionIssue, ...] = ()
     report_precision_warnings: tuple[ExcelPrecisionWarning, ...] = ()
+    skipped: tuple[RevisionIssue, ...] = ()
+
+
+def log_publication_failure(error: OSError, phase: str) -> None:
+    """Technické podrobnosti patří pouze do existujícího neveřejného serverového logu."""
+    logging.getLogger(__name__).error(
+        "BOM Revision publication_failed phase=%s exception_type=%s errno=%s winerror=%s",
+        phase, type(error).__name__, error.errno, getattr(error, "winerror", None),
+        extra={"revision_phase": phase, "revision_exception_type": type(error).__name__,
+               "revision_errno": error.errno, "revision_winerror": getattr(error, "winerror", None)},
+    )
 
 
 @dataclass(frozen=True)
@@ -156,7 +168,7 @@ def _verify_workbook(path: Path, sheet_names: tuple[str, ...]) -> None:
             raise RevisionXlsxError("output_check", "Výstupní XLSX nemá očekávanou strukturu.")
 
 
-def _price_issues(error: UnitCostValidationError, book: str) -> tuple[RevisionIssue, ...]:
+def _price_issues(error: UnitCostValidationError, book: str, source: str) -> tuple[RevisionIssue, ...]:
     conflicts = (
         RevisionIssue(
             "conflicting_price",
@@ -164,7 +176,7 @@ def _price_issues(error: UnitCostValidationError, book: str) -> tuple[RevisionIs
                 f"{candidate.price} ({', '.join(path.name for path in candidate.sources)})"
                 for candidate in conflict.candidates
             ),
-            book, item=conflict.item,
+            book, item=conflict.item, source=source,
             found=", ".join(f"{entry.price} ({', '.join(entry.locations)})" for entry in conflict.candidates),
             expected="One distinct Unit Cost",
             remedy="Check the different Unit Cost entries for this Item in Oracle and export consistent prices.",
@@ -180,6 +192,18 @@ def _price_issues(error: UnitCostValidationError, book: str) -> tuple[RevisionIs
     return (*conflicts, *invalid)
 
 
+def _cost_data_issue(error: CostDataError, book: str) -> RevisionIssue:
+    return RevisionIssue("workbook_export", str(error), book, sheet=error.sheet, row=error.row,
+                         item=error.item, source=error.source, cell=error.cell, found=error.found,
+                         expected=error.expected, user_reason=error.reason, remedy=error.remedy)
+
+
+def _generation_skipped(book: str) -> RevisionIssue:
+    return RevisionIssue("check_skipped", "Workbook generation is blocked.", book, parameter="Final workbook checks",
+                         user_reason="The workbook cannot be completed and checked while these errors remain.",
+                         remedy="Correct the reported errors and generate the revision again.")
+
+
 def _render_batch(
     stage: Path, destination: Path, snapshots: list[_InputSnapshot], database: Path, limits: RevisionInputLimits,
 ) -> RevisionExportResult:
@@ -187,7 +211,7 @@ def _render_batch(
     validation = validate_revision_inputs(oracle.path, (entry.path for entry in history), limits=limits)
     batch = validation.batch
     if batch is None:
-        return RevisionExportResult(issues=validation.issues)
+        return RevisionExportResult(issues=validation.issues, skipped=validation.skipped)
     try:
         records = ItemDatabase(database).read_sourcing_records()
     except (OSError, DatabaseSchemaError, sqlite3.Error):
@@ -196,48 +220,40 @@ def _render_batch(
         ),))
     groups = tuple(AssemblyGroup(index, book.roots) for index, book in enumerate(batch.workbooks, 1))
     selected = select_assembly_groups(batch.oracle, groups)
-    quantity_issues = []
-    for group, previous in zip(selected, batch.workbooks, strict=True):
-        current = (row.extended_quantity for row in group.bom.rows)
-        old = (row.extended_quantity for row in previous.occurrences)
-        # Krátký exponent v TSV může vyžadovat obrovský mezivýsledek.
-        if max(quantity_precision(current), quantity_precision(old)) > limits.quantity_digits:
-            quantity_issues.append(RevisionIssue(
-                "quantity_limit", "Přesný součet množství by překročil povolený výpočetní rozsah.", previous.path.name,
-            ))
-    if quantity_issues:
-        return RevisionExportResult(issues=tuple(quantity_issues))
-    try:
-        prepared = prepare_bom_groups(selected, records)
-    except BomExportSourcingError as error:
-        return RevisionExportResult(issues=tuple(
-            RevisionIssue(reason.code, reason.message, batch.workbooks[item.group.line_number - 1].path.name,
-                          row=row.tsv_line_number, assembly=normalize_item(row.root_item), item=item.normalized_item,
-                          source=oracle.original.name)
-            for item in error.diagnostics for row in item.occurrences for reason in item.reasons
-        ))
-
     output = stage / "ready"
     output.mkdir()
     results = []
     issues = []
-    for index, (previous, group) in enumerate(zip(batch.workbooks, prepared, strict=True)):
+    skipped = []
+    for index, (previous, selection) in enumerate(zip(batch.workbooks, selected, strict=True)):
+        issue_start = len(issues)
+        current = (row.extended_quantity for row in selection.bom.rows)
+        old = (row.extended_quantity for row in previous.occurrences)
+        # Krátký exponent v TSV může vyžadovat obrovský mezivýsledek.
+        too_precise = max(quantity_precision(current), quantity_precision(old)) > limits.quantity_digits
+        if too_precise:
+            issues.append(RevisionIssue("quantity_limit", "Přesný součet množství by překročil povolený výpočetní rozsah.",
+                                        previous.path.name))
+            skipped.append(_generation_skipped(previous.path.name))
+            continue
         work = stage / f"export-{index}"
         work.mkdir()
         try:
+            (group,) = prepare_bom_groups((selection,), records)
             original = work / "BOM_Sourcing_Split_current.xlsx"
             scope = CostScope.for_bom(group.group.bom) if previous.cost_scope is not None else None
             if scope is None:
                 warnings = _save_workbook(original, group.group, group.split, group.aggregation)
-                cost = export_cost_workbook(original, oracle.path)
+                cost = export_cost_workbook(original, oracle.path, summarize_errors=True)
             else:
                 warnings = _save_workbook(original, group.group, group.split, group.aggregation, cost_scope=scope)
                 cost = export_cost_workbook(original, oracle.path, source_lines={
                     oracle.path: frozenset(row.line_number for row in group.group.bom.rows),
-                })
+                }, summarize_errors=True)
             split = compare_split(previous, group, cost.unit_costs, oracle.original.name)
             if split.issues:
                 issues.extend(split.issues)
+                skipped.append(_generation_skipped(previous.path.name))
                 continue
             events = merge_revision_events(
                 previous, batch.current_full_bom,
@@ -257,8 +273,17 @@ def _render_batch(
                 previous.path.name, destination / target.name, events,
                 warnings + cost.precision_warnings + detail_warnings,
             ))
+        except BomExportSourcingError as error:
+            issues.extend(RevisionIssue(reason.code, reason.message, previous.path.name,
+                row=row.tsv_line_number, assembly=normalize_item(row.root_item), item=item.normalized_item,
+                source=oracle.original.name)
+                for item in error.diagnostics for row in item.occurrences for reason in item.reasons)
+        except CostValidationError as error:
+            if error.prices is not None:
+                issues.extend(_price_issues(error.prices, previous.path.name, oracle.original.name))
+            issues.extend(_cost_data_issue(entry, previous.path.name) for entry in error.metadata)
         except UnitCostValidationError as error:
-            issues.extend(_price_issues(error, previous.path.name))
+            issues.extend(_price_issues(error, previous.path.name, oracle.original.name))
         except (RevisionXlsxError, CostScopeError) as error:
             issues.append(RevisionIssue(
                 error.code, str(error), previous.path.name, error.sheet, error.row, cell=error.cell,
@@ -271,18 +296,16 @@ def _render_batch(
                 remedy="Check the field in the current Oracle export and correct it in Oracle.",
             ))
         except CostDataError as error:
-            issues.append(RevisionIssue(
-                "workbook_export", str(error), previous.path.name, sheet=error.sheet, row=error.row,
-                item=error.item, source=error.source, cell=error.cell, found=error.found,
-                expected=error.expected, user_reason=error.reason, remedy=error.remedy,
-            ))
+            issues.append(_cost_data_issue(error, previous.path.name))
         except (BomExportError, CostExportError, UnitCostLookupError) as error:
             issues.append(RevisionIssue("workbook_export", str(error), previous.path.name))
         except (OSError, ParseError, BadZipFile, InvalidFileException, ValueError, KeyError, TypeError, IndexError,
                 ArithmeticError, RuntimeError):
             issues.append(RevisionIssue("workbook_export", "Sešit nelze bezpečně vytvořit nebo ověřit.", previous.path.name))
+        if len(issues) != issue_start:
+            skipped.append(_generation_skipped(previous.path.name))
     if issues:
-        return RevisionExportResult(issues=tuple(issues))
+        return RevisionExportResult(issues=unique_revision_issues(issues), skipped=tuple(skipped))
     with closing(Workbook()) as report:
         report.active.title = "Revision Report"
         numeric = ExcelNumericValues()
@@ -297,7 +320,8 @@ def _render_batch(
         _publish_directory(output, destination)
     except FileExistsError:
         return RevisionExportResult(issues=(RevisionIssue("output_collision", "Cílový adresář dávky již existuje."),))
-    except OSError:
+    except OSError as error:
+        log_publication_failure(error, "core.batch_publication")
         return RevisionExportResult(issues=(RevisionIssue("publication_failed", "Adresář dávky nelze atomicky zveřejnit."),))
     return RevisionExportResult(tuple(results), destination / _REPORT_NAME, report_precision_warnings=warnings)
 
@@ -311,13 +335,17 @@ def export_bom_revision(
     limits = limits or RevisionInputLimits()
     try:
         destination = requested.parent.resolve(strict=True) / requested.name
+        initial = []
         if destination.exists() or destination.is_symlink():
-            return RevisionExportResult(issues=(RevisionIssue("output_collision", "Cílový adresář dávky již existuje."),))
+            initial.append(RevisionIssue("output_collision", "Cílový adresář dávky již existuje."))
         with TemporaryDirectory(prefix=".bom-revision-", dir=destination.parent, ignore_cleanup_errors=True) as temp:
             stage = Path(temp)
             snapshots, issues = _snapshot_inputs(stage, Path(oracle_tsv), tuple(map(Path, previous_workbooks)), limits)
-            if issues:
-                return RevisionExportResult(issues=tuple(issues))
+            if issues or initial:
+                oracle = next((entry.path for entry in snapshots if entry.oracle), None)
+                history = tuple(entry.path for entry in snapshots if not entry.oracle)
+                validation = validate_revision_inputs(oracle, history, limits=limits, initial_issues=(*initial, *issues))
+                return RevisionExportResult(issues=validation.issues, skipped=validation.skipped)
             return _render_batch(stage, destination, snapshots, Path(sourcing_database), limits)
     except (BomSelectionError, BomAggregationError, BomExportError, RevisionXlsxError) as error:
         return RevisionExportResult(issues=(RevisionIssue("batch_export", str(error)),))

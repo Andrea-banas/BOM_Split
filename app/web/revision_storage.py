@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 from werkzeug.datastructures import FileStorage
 
-from ..core.revision_export import _publish_directory, export_bom_revision
+from ..core.revision_export import _publish_directory, export_bom_revision, log_publication_failure
 from ..core.revision_input import RevisionIssue
 from ..core.revision_xlsx import RevisionInputLimits
 from .diagnostics import input_error
@@ -189,7 +189,9 @@ class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
             raise ValueError("Invalid revision receipt")
         return RevisionReceipt(files, data["expires_at"])
 
-    def checked_inputs(self, directory: Path, receipt: RevisionReceipt) -> tuple[Path, ...]:
+    def checked_inputs(
+        self, directory: Path, receipt: RevisionReceipt, *, issues: list[RevisionIssue] | None = None,
+    ) -> tuple[Path | None, ...]:
         paths = []
         expanded = 0
         for index, entry in enumerate(receipt.files):
@@ -203,7 +205,14 @@ class RevisionStore(UploadDirectoryStore[RevisionReceipt]):
                 if file_info != (entry.size, entry.digest):
                     raise OSError
             except (OSError, UploadTooLarge):
-                raise UploadError(f"The uploaded file '{entry.name}' changed or is no longer available. Start a new revision.") from None
+                message = "The uploaded file changed or is no longer available."
+                if issues is None:
+                    raise UploadError(message + " Start a new revision.") from None
+                issues.append(RevisionIssue("input_changed", message, workbook=entry.name if index else None,
+                                            source=None if index else entry.name, user_reason=message,
+                                            remedy="Upload the original inputs again in a new revision."))
+                paths.append(None)
+                continue
             if index:
                 # Neplatný ZIP popíše validátor. Součet deklarovaných velikostí omezí dávku před rozbalováním.
                 try:
@@ -240,18 +249,19 @@ def published_revision(directory: Path) -> RevisionPublication | None:
 
 def generate_revision(
     store: RevisionStore, directory: Path, receipt: RevisionReceipt, database: Path,
-) -> tuple[RevisionPublication | None, tuple[RevisionIssue, ...]]:
+) -> tuple[RevisionPublication | None, tuple[RevisionIssue, ...], tuple[RevisionIssue, ...]]:
     """Připojí ZIP a seznam výstupů, než se pod zámkem zpřístupní celá dávka."""
     if time() >= receipt.expires_at:
         raise ExportExpired
     if existing := published_revision(directory):
-        return existing, ()
+        return existing, (), ()
     oracle, *history = store.checked_inputs(directory, receipt)
+    assert oracle is not None and all(path is not None for path in history)
     with TemporaryDirectory(prefix=".revision-", dir=directory, ignore_cleanup_errors=True) as temp:
         staged = Path(temp) / "ready"
         exported = export_bom_revision(oracle, history, database, staged, limits=store.limits)
         if exported.issues:
-            return None, exported.issues
+            return None, exported.issues, exported.skipped
         assert exported.report_path is not None
         workbooks = tuple(
             RevisionDownload(entry.path.name, len(entry.events), sum(
@@ -267,5 +277,11 @@ def generate_revision(
         store.checked_inputs(directory, receipt)
         if time() >= receipt.expires_at:
             raise ExportExpired
-        _publish_directory(staged, directory / "result")
-    return RevisionPublication(workbooks), ()
+        try:
+            _publish_directory(staged, directory / "result")
+        except FileExistsError:
+            return None, (RevisionIssue("output_collision", "Cílový adresář dávky již existuje."),), ()
+        except OSError as error:
+            log_publication_failure(error, "web.batch_publication")
+            return None, (RevisionIssue("publication_failed", "Adresář dávky nelze atomicky zveřejnit."),), ()
+    return RevisionPublication(workbooks), (), ()

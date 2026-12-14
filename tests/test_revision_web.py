@@ -195,6 +195,9 @@ def test_changed_upload_and_unsupported_history_return_sanitized_errors(revision
 
     rows = (bom_row(1, "001001", extended="1"),)
     unsafe = make_workbook(fixture.oracle.parent, "Unsafe", "A03", rows, history=("Revision_A01",))
+    with closing(load_workbook(unsafe)) as book:
+        book["Revision_A01"]["B1"] = "=Sourcing!D2"
+        book.save(unsafe)
     second, token, _ = _upload(editor, fixture, history=(unsafe,))
     assert _post(editor, second, token).status_code == 422
     result = _post(editor, second, token)

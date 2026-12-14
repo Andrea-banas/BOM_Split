@@ -8,7 +8,7 @@ from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterable, Mapping
+from typing import Iterable, Iterator, Mapping
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
@@ -17,9 +17,9 @@ from openpyxl.worksheet.table import TableColumn
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .bom_export import ExcelPrecisionWarning
-from .bom_import import _decode, _read_record, import_bom
+from .bom_import import BomImportError, _decode, _parse_quantity, _read_record, import_bom
 from .bom_selection import AssemblyGroup, select_assembly_groups
-from .cost_lookup import CostRowScope, included_cost_lines, lookup_unit_costs
+from .cost_lookup import CostRowScope, UnitCostValidationError, included_cost_lines, lookup_unit_costs
 from .cost_scope import read_cost_scope, validate_workbook_scope, verify_saved_cost_scope
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
@@ -58,6 +58,12 @@ class CostDataError(CostExportError):
         self.row, self.source, self.sheet = row, source, sheet
 
 
+class CostValidationError(CostExportError):
+    def __init__(self, prices: UnitCostValidationError | None, metadata: tuple[CostDataError, ...]) -> None:
+        super().__init__("Ocenění obsahuje neplatné nebo konfliktní vstupy.")
+        self.prices, self.metadata = prices, metadata
+
+
 @dataclass(frozen=True)
 class CostExportResult:
     path: Path
@@ -65,11 +71,12 @@ class CostExportResult:
     unit_costs: Mapping[str, Decimal | None] = field(default_factory=dict, compare=False, repr=False)
 
 
-def _validate_price_metadata(
-    paths: tuple[Path, ...], prices: Mapping[str, Decimal | None], source_lines: CostRowScope | None = None,
-) -> None:
+def _price_metadata_errors(
+    paths: tuple[Path, ...], items: set[str], source_lines: CostRowScope | None = None, *, valid_prices_only: bool = False,
+) -> Iterator[CostDataError]:
     # Jednotka běžného BOM množství sama o sobě neurčuje jednotku ceny.
     seen: dict[tuple[str, str], tuple[str, str, Path]] = {}
+    conflicts: set[tuple[str, str, str]] = set()
     for path in paths:
         included = included_cost_lines(path, source_lines)
         with StringIO(_decode(path.read_bytes()), newline="") as stream:
@@ -91,8 +98,13 @@ def _validate_price_metadata(
                 if len(cells) <= max(1, cost_column) or not cells[cost_column].strip():
                     continue
                 item = normalize_item(cells[1])
-                if prices.get(item) is None:
+                if item not in items:
                     continue
+                if valid_prices_only:
+                    try:
+                        _parse_quantity(cells[cost_column], "Unit Cost", line)
+                    except BomImportError:
+                        continue  # Tato cena se už hlásí a její metadata nejsou podkladem pro konflikt.
                 for column, kind in columns:
                     value = cells[column].strip() if column < len(cells) else ""
                     if not value:
@@ -101,9 +113,11 @@ def _validate_price_metadata(
                     previous_key, previous_value, previous_path = seen.setdefault(
                         key, (value.casefold(), value, path)
                     )
-                    if previous_key != value.casefold():
+                    conflict = (*key, value.casefold())
+                    if previous_key != value.casefold() and conflict not in conflicts:
+                        conflicts.add(conflict)
                         field = "currency" if kind == "měna" else "price unit"
-                        raise CostDataError(
+                        yield CostDataError(
                             f"Item {item!r}: konfliktní {kind} {previous_value!r} ({previous_path.name}) "
                             f"a {value!r} ({path.name}).",
                             reason=f"This Item has conflicting {field} values.", item=item,
@@ -111,6 +125,14 @@ def _validate_price_metadata(
                             found=value, expected=f"The same {field} as the other occurrences ({previous_value})",
                             remedy=f"Check the {field} in Oracle and export consistent values for this Item.",
                         )
+
+
+def _validate_price_metadata(
+    paths: tuple[Path, ...], prices: Mapping[str, Decimal | None], source_lines: CostRowScope | None = None,
+) -> None:
+    error = next(_price_metadata_errors(paths, {key for key, price in prices.items() if price is not None}, source_lines), None)
+    if error is not None:
+        raise error
 
 
 def _extend_cost_columns(sheet: Worksheet) -> None:
@@ -153,7 +175,7 @@ def _extend_cost_columns(sheet: Worksheet) -> None:
 
 def export_cost_workbook(
     xlsx_path: str | Path, tsv_paths: str | Path | Iterable[str | Path],
-    *, source_lines: CostRowScope | None = None,
+    *, source_lines: CostRowScope | None = None, summarize_errors: bool = False,
 ) -> CostExportResult:
     """Vytvoří nový sešit se suffixem _COST vedle původního XLSX."""
     source = Path(xlsx_path)
@@ -193,8 +215,19 @@ def export_cost_workbook(
                 for (cell,) in sheet.iter_rows(min_row=2, max_col=1)
                 if (item := normalize_item(_item_text(cell)))
             }
-            lookup = lookup_unit_costs(paths, items.values(), source_lines=source_lines)
-            if any(price is not None for price in lookup.prices.values()):
+            try:
+                lookup = lookup_unit_costs(paths, items.values(), source_lines=source_lines)
+            except UnitCostValidationError as error:
+                if not summarize_errors:
+                    raise
+                metadata = tuple(_price_metadata_errors(paths, set(items.values()), source_lines, valid_prices_only=True))
+                raise CostValidationError(error, metadata) from None
+            priced = {item for item, price in lookup.prices.items() if price is not None}
+            if priced and summarize_errors:
+                metadata = tuple(_price_metadata_errors(paths, priced, source_lines))
+                if metadata:
+                    raise CostValidationError(None, metadata)
+            elif priced:
                 _validate_price_metadata(paths, lookup.prices, source_lines)
             numeric = ExcelNumericValues()
             numeric.preserve_from(source)

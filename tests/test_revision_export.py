@@ -252,7 +252,9 @@ def test_one_unsafe_historical_sheet_blocks_entire_batch(tmp_path, kind):
     late = make_workbook(tmp_path, "late", "A02", rows, history=("Revision_A01",))
     with closing(load_workbook(late)) as book:
         sheet = book["Revision_A01"]
-        if kind == "drawing":
+        if kind == "formula":
+            sheet["B1"] = "=Sourcing!D2"
+        elif kind == "drawing":
             from openpyxl.chart import BarChart
             sheet["B1"] = 1
             sheet.add_chart(BarChart(), "C1")

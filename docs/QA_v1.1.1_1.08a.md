@@ -380,3 +380,40 @@ Závěrečná úplná regrese tohoto UI doplnění přes nezměněný
 funkcí se po zahájení této regrese neměnil. Finální instance se po commitu
 znovu načte ze stejné pracovní kopie a venv; kontrolují se commit, otisk,
 PID/port, syntetická SQLite, editace, HTTP, CSRF a nezměněný hash reálné DB.
+
+## 1.08c – Souhrnná diagnostika BOM Revision
+
+Základ `2b2ce11`, PR #24. Validace sbírá chyby bezpečně čitelných souborů a nezávislých
+listů i buněk. Po chybě zásadní pro interpretaci dat přeskočí navazující
+kontroly. Například po chybě v Level nepoužije neúplnou hierarchii pro
+párování. Vyhodnocení cen používá dosavadní rozsah podle CostScope.
+Chyby publikace a jejich provozní logování popisuje [INTEGRATION.md](../INTEGRATION.md).
+
+- Cílené ověření po opravě předběžné kontroly motivu a rozšíření cenové
+  diagnostiky prošlo se 177 testy a 25 podtesty. Poslední běh dotčených
+  testů prošel se 114 testy. Jde o překrývající se výběry.
+- První cílený běh při doplnění kontroly historie měl 20 selhání.
+  Předběžná kontrola potřebovala stejný výchozí motiv jako uložený
+  sešit. Další běh po opravě potvrdil i následnou revizi a přenos historie.
+- V Chrome na portu 5002 ukázala kombinace jednoho syntetického TSV
+  a dvou XLSX šest chyb ve třech souborech. Kontrola ověřila přesné lokace,
+  přeskočené kontroly, společné Home a nedostupnost výsledků.
+- Soubory `revision-diagnostics-oracle.tsv`,
+  `BOM_Sourcing_Split_Diagnostics_first_rev.A00.xlsx`,
+  `BOM_Sourcing_Split_Diagnostics_second_rev.A03.xlsx` a snímek
+  `revision-diagnostics-summary.png` jsou v existujícím runtime
+  `C:\BST\r108b-manual-8ilxj_n4`. Vlastní kontrolní upload a dočasný
+  profil Chrome byly uklizeny. Vstupy i snímek zůstávají pro review.
+
+Předání 14. 12. 2026. Úplná regrese v existujícím venv přes
+`C:\BST\Run-Pytest.py -q` prošla se **710 testy a 47 podtesty**, bez
+selhání, za 213,44 s. `pip check` vrátil `No broken requirements found.`
+Kontrolní běh použil pouze syntetická data. Runner uklidil svůj adresář
+`C:\BST\r7ux7upvj`. Kontrolní hash skutečné databáze odpovídá původnímu.
+Pomocný skript po skončení běhu kvůli kódování nerozpoznal značku úklidu.
+Návratové kódy obou příkazů a úklid byly následně ověřeny přímo z logů.
+
+Výsledky jsou v souborech `revision-diagnostics-full-regression.log`,
+`revision-diagnostics-pip-check.log` a `revision-diagnostics-handoff.json`
+ve stejném testovacím prostředí. [BOM Revision](http://127.0.0.1:5002/bom-split/revision/upload)
+byla ověřena proti otisku testovaného kódu a syntetické SQLite.

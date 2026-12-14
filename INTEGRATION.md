@@ -284,6 +284,14 @@ Výběr je omezen na 100 položek na požadavek; katalog zobrazuje stránku po
 záznamy. Historie a pohled Deleted jsou dostupné dál podle stávajících
 oprávnění. Hromadný import nesmí automaticky reaktivovat položku.
 
+## Diagnostika publikace BOM Revision
+
+Událost `publication_failed` se zapisuje do neveřejného aplikačního logu
+s typem systémové výjimky, `errno`, `winerror` a fází
+`core.batch_publication` nebo `web.batch_publication`. Uživatelská stránka
+zobrazí obecnou chybu publikace. Neúspěšné atomické přejmenování se
+automaticky neopakuje.
+
 ## Úklid uploadů
 
 Potvrzené uploady jsou soukromé, vázané na vlastníka a expirují po

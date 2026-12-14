@@ -211,8 +211,11 @@ v [REVISION_SPEC.md](REVISION_SPEC.md).
    sešit může obsahovat více kořenů. Jejich názvy a nové revize aplikace
    rozpozná automaticky.
 2. Po **Continue** zkontrolujte tabulku **Revision batch** a případné
-   **Revision issues**. Diagnostika uvádí soubor, list, řádek, nalezenou
-   hodnotu a doporučený postup.
+   **Revision issues**. Přehled uvádí počet kontrolovaných souborů, chyb
+   a dotčených souborů. Tabulka podle dostupných údajů uvádí soubor, list,
+   řádek, buňku, Item, důvod a doporučenou opravu. **Skipped checks** uvádí
+   kontroly, které potřebují opravený vstup. Při blokující chybě není žádný
+   výstup z dávky ke stažení.
 3. Pokud validace najde problém se sourcingem, oprávněný uživatel ho může
    opravit stejně jako v **New BOM Split**. Zvolte **Generate revision**
    až po úspěšné validaci.

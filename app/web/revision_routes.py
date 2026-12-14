@@ -9,7 +9,7 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 
 from ..core.bom_selection import AssemblyGroup
 from ..core.database import ItemDatabase, ItemVersionConflict
-from ..core.revision_input import RevisionBatchInput, RevisionIssue, validate_revision_inputs
+from ..core.revision_input import RevisionBatchInput, RevisionIssue, unique_revision_issues, validate_revision_inputs
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
 from .diagnostics import sourcing_form_error
@@ -89,7 +89,7 @@ _ISSUE_REMEDIES = {
     "unsafe_archive": "Upload a fresh, unencrypted workbook from the approved export process.",
     "unsafe_workbook": "Use an original workbook without external links or active content.",
     "unsupported_history": "Use an original workbook whose history does not depend on unsupported objects or rebuilt sheets.",
-    "publication_failed": "Retry the batch. If publication still fails, contact the portal administrator.",
+    "publication_failed": "Contact the portal administrator to inspect the private publication log before trying again.",
 }
 
 
@@ -166,6 +166,7 @@ def register_revision_routes(
 
         error, status = None, 200
         issues: tuple[RevisionIssue, ...] = ()
+        skipped: tuple[RevisionIssue, ...] = ()
         batch: RevisionBatchInput | None = None
         report: SourcingReport | None = None
         read_only, outcome, saved_key = False, "", None
@@ -179,9 +180,12 @@ def register_revision_routes(
                 if not inline and action in {None, "continue"} and published_revision(directory):
                     return redirect(url_for(".revision_results", upload_id=upload_id), code=303)
 
-                oracle, *history = store.checked_inputs(directory, receipt)
-                validation = validate_revision_inputs(oracle, history, limits=store.limits)
+                availability_issues: list[RevisionIssue] = []
+                oracle, *history = store.checked_inputs(directory, receipt, issues=availability_issues)
+                validation = validate_revision_inputs(oracle, (path for path in history if path is not None),
+                                                      limits=store.limits, initial_issues=availability_issues)
                 batch, issues = validation.batch, validation.issues
+                skipped = validation.skipped
                 if batch is None:
                     status = 422
                 else:
@@ -244,7 +248,7 @@ def register_revision_routes(
                             if report.problems:
                                 error, status = "Resolve all sourcing issues before exporting.", 409
                             else:
-                                publication, issues = generate_revision(store, directory, receipt, database.path)
+                                publication, issues, skipped = generate_revision(store, directory, receipt, database.path)
                                 if publication:
                                     return redirect(url_for(".revision_results", upload_id=upload_id), code=303)
                                 # Při souběžné editaci může novější snímek jádra odhalit další sourcingové problémy.
@@ -267,6 +271,16 @@ def register_revision_routes(
             )
 
         resolved = []
+        issues = unique_revision_issues(issues)
+        if issues and not any(issue.code == "publication_failed" for issue in issues):
+            skipped = unique_revision_issues((*skipped, RevisionIssue(
+                "check_skipped", "The batch has blocking errors.", parameter="Final batch publication",
+                user_reason="Final batch publication was skipped because validation or generation failed.",
+                remedy="Resolve the reported errors before creating a revision.",
+            )))
+        names = {file.name for file in receipt.files}
+        affected = {issue.source or issue.workbook for issue in issues} & names
+        summary = {"checked": len(receipt.files), "errors": len(issues), "affected": len(affected)}
         if inline and report is not None:
             tracked = dict.fromkeys([*saved_keys, *request.form.getlist("tracked_item"), request.form.get("item")])
             resolved = [report.stored[key] for key in tracked if key in report.stored and key not in report.problems]
@@ -274,6 +288,7 @@ def register_revision_routes(
         html, status = render(
             "sourcing_validation", status=status, revision_workflow=True, revision_batch=batch,
             revision_issues=issues, revision_messages=_ISSUE_MESSAGES, revision_remedies=_ISSUE_REMEDIES,
+            revision_skipped=skipped, revision_summary=summary,
             revision_files=receipt.files, csrf_token=token, upload_id=upload_id, receipt=receipt,
             report=report, resolved=resolved, saved_key=saved_key, saved_keys=saved_keys, version=str(upload_id),
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING), error=error,

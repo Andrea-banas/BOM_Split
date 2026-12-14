@@ -112,7 +112,7 @@ def _parse_quantity(value: str, column: str, line_number: int) -> Decimal:
     )
 
 
-def import_bom(path: str | Path) -> BomImport:
+def import_bom(path: str | Path, *, errors: list[BomImportError] | None = None) -> BomImport:
     """Načte TSV ze souboru a zachová původní hodnoty podle pozice."""
     content = _decode(Path(path).read_bytes())
     with StringIO(content, newline="") as stream:
@@ -123,23 +123,68 @@ def import_bom(path: str | Path) -> BomImport:
                                  reason="The TSV header is missing.", found=0, expected="At least 18 columns (A–R)")
         header_line, headers = header_record
         if len(headers) < _MIN_COLUMNS:
-            raise BomImportError(
+            error = BomImportError(
                 header_line,
                 f"Chybí požadované sloupce. Nalezeno {len(headers)}, očekává se alespoň {_MIN_COLUMNS} (A až R).",
                 reason="The header is missing required columns.", found=len(headers), expected="At least 18 columns (A–R)",
             )
+            if errors is None:
+                raise error
+            errors.append(error)
+            return BomImport(headers, (), ())
         duplicates = tuple(name for name, count in Counter(headers).items() if count > 1)
+        fields = ((_LEVEL, "Level"), (_QUANTITY, "Quantity (O)"), (_EXTENDED_QUANTITY, "Extended Quantity (R)"))
+        if errors is not None:
+            fields = tuple((index, title) for index, title in fields
+                           if headers[index].strip().casefold() == title.split(" (")[0].casefold())
 
         rows: list[BomRow] = []
         assembly = None
-        while (record := _read_record(reader)) is not None:
+        while True:
+            try:
+                record = _read_record(reader)
+            except BomImportError as error:
+                if errors is None:
+                    raise
+                errors.append(error)
+                break  # Po rozbité syntaxi CSV už nejsou hranice dalších záznamů důvěryhodné.
+            if record is None:
+                break
             line_number, values = record
             if len(values) != len(headers):
-                raise BomImportError(
+                error = BomImportError(
                     line_number,
                     f"Nesprávný počet sloupců. Nalezeno {len(values)}, očekává se {len(headers)} podle hlavičky.",
                     reason="The row has a different number of fields than the header.", found=len(values), expected=len(headers),
                 )
+                if errors is None:
+                    raise error
+                errors.append(error)
+                assembly = None
+                continue
+            if errors is not None:
+                parsed = {}
+                row_errors = []
+                for column, title in fields:
+                    try:
+                        if column == _LEVEL:
+                            parsed[column] = _parse_level(values[column], line_number)
+                        else:
+                            parsed[column] = _parse_quantity(values[column], title, line_number)
+                    except BomImportError as error:
+                        row_errors.append(error)
+                level = parsed.get(_LEVEL)
+                item = values[_ITEM] if headers[_ITEM].strip().casefold() == "item" else ""
+                if level is None or level <= 1:
+                    assembly = (item or None) if level == 1 else None
+                for error in row_errors:
+                    error.item = item or None
+                    error.assembly = assembly
+                errors.extend(row_errors)
+                if level is None or len(parsed) != 3:
+                    continue
+                rows.append(BomRow(line_number, values, level, values[_ITEM], parsed[_QUANTITY], parsed[_EXTENDED_QUANTITY]))
+                continue
             try:
                 level = _parse_level(values[_LEVEL], line_number)
                 if level <= 1:

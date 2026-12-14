@@ -8,6 +8,7 @@ from pathlib import Path
 from posixpath import normpath
 from typing import BinaryIO, Iterator
 from xml.etree import ElementTree as ET
+from xml.etree.ElementTree import ParseError
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
@@ -15,7 +16,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.workbook.workbook import Workbook
 
 from .sourcing_import import _item_text
-from .cost_scope import CostScope, read_cost_scope
+from .cost_scope import CostScope, CostScopeError, read_cost_scope
 from .revision_snapshot import RevisionXlsxError, data_snapshot
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -95,7 +96,8 @@ class _SheetGrid:
     numbers: dict[str, str]
 
 
-def _read_grid(archive: ZipFile, member: str, limits: RevisionInputLimits, sheet: str) -> _SheetGrid:
+def _read_grid(archive: ZipFile, member: str, limits: RevisionInputLimits, sheet: str,
+               errors: list[RevisionXlsxError] | None = None) -> _SheetGrid:
     row_limit = col_limit = 0
     numbers: dict[str, str] = {}
     with archive.open(member) as stream:
@@ -109,25 +111,37 @@ def _read_grid(archive: ZipFile, member: str, limits: RevisionInputLimits, sheet
             for cell in row.findall(f"{_MAIN}c"):
                 address = cell.get("r", "")
                 if not _ADDRESS.fullmatch(address):
-                    raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou souřadnici buňky.",
+                    error = RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou souřadnici buňky.",
                                             sheet=sheet, row=row_number, found=address, expected=f"An Excel address on row {row_number}",
                                             user_reason="A worksheet cell has an invalid address.")
+                    if errors is None:
+                        raise error
+                    errors.append(error)
+                    continue
                 actual_row, column = coordinate_to_tuple(address)
                 if actual_row != row_number or not previous_column < column <= 16_384:
-                    raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje duplicitní nebo neplatnou souřadnici buňky.",
+                    error = RevisionXlsxError("invalid_xlsx", "XLSX obsahuje duplicitní nebo neplatnou souřadnici buňky.",
                                             sheet=sheet, row=row_number, cell=address,
                                             expected="One correctly ordered cell per column on this row",
                                             user_reason="The worksheet has a duplicate or misplaced cell.")
+                    if errors is None:
+                        raise error
+                    errors.append(error)
+                    continue
                 previous_column = column
                 col_limit = max(col_limit, column)
                 if cell.get("t", "n") == "n" and cell.find(f"{_MAIN}f") is None:
                     value = cell.findtext(f"{_MAIN}v")
                     if value:
                         if not _NUMBER.fullmatch(value):
-                            raise RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou numerickou buňku.",
+                            error = RevisionXlsxError("invalid_xlsx", "XLSX obsahuje neplatnou numerickou buňku.",
                                                     sheet=sheet, row=row_number, cell=address, found=value,
                                                     expected="A finite decimal number",
                                                     user_reason="The worksheet stores invalid numeric data in this cell.")
+                            if errors is None:
+                                raise error
+                            errors.append(error)
+                            continue
                         numbers[address] = value
             row.clear()
             if row_limit * max(1, col_limit) > limits.sheet_cells:
@@ -144,11 +158,14 @@ class XlsxRow:
 
 
 class RevisionXlsxReader:
-    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid], cost_scope: CostScope | None = None) -> None:
+    def __init__(self, workbook: Workbook, grids: dict[str, _SheetGrid], cost_scope: CostScope | None = None,
+                 errors: tuple[RevisionXlsxError | CostScopeError, ...] = ()) -> None:
         self._workbook = workbook
         self._grids = grids
         self.sheetnames = tuple(workbook.sheetnames)
         self.cost_scope = cost_scope
+        self.errors = errors
+        self.unavailable_sheets = frozenset(error.sheet for error in errors if error.sheet)
 
     def rows(self, sheet_name: str, item_column: int) -> Iterator[XlsxRow]:
         if sheet_name not in self._grids:
@@ -187,15 +204,37 @@ def validated_revision_source(path: Path, limits: RevisionInputLimits) -> Iterat
 
 
 @contextmanager
-def read_revision_xlsx(path: Path, limits: RevisionInputLimits) -> Iterator[RevisionXlsxReader]:
+def read_revision_xlsx(path: Path, limits: RevisionInputLimits, *, diagnostics: bool = False) -> Iterator[RevisionXlsxReader]:
     with validated_revision_source(path, limits) as source:
         with ZipFile(source) as archive:
-            cost_scope = read_cost_scope(archive)
+            errors = []
+            try:
+                cost_scope = read_cost_scope(archive)
+            except CostScopeError as error:
+                if not diagnostics:
+                    raise
+                errors.append(error)
+                cost_scope = None
             members = _sheet_members(archive)
-            grids = {name: _read_grid(archive, members[name], limits, name) for name in _READ_SHEETS if name in members}
+            grids = {}
+            for name in _READ_SHEETS:
+                if name not in members:
+                    continue
+                sheet_errors = []
+                try:
+                    grid = _read_grid(archive, members[name], limits, name, sheet_errors if diagnostics else None)
+                except (RevisionXlsxError, ParseError, KeyError, ValueError) as error:
+                    if not diagnostics:
+                        raise
+                    sheet_errors.append(error if isinstance(error, RevisionXlsxError) else RevisionXlsxError(
+                        "invalid_xlsx", "XML listu nelze bezpečně načíst.", sheet=name))
+                else:
+                    if not sheet_errors:
+                        grids[name] = grid
+                errors.extend(sheet_errors)
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
-            yield RevisionXlsxReader(workbook, grids, cost_scope)
+            yield RevisionXlsxReader(workbook, grids, cost_scope, tuple(errors))
         finally:
             workbook.close()
