@@ -9,7 +9,9 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 
 from ..core.bom_selection import AssemblyGroup
 from ..core.database import ItemDatabase, ItemVersionConflict
-from ..core.revision_input import RevisionBatchInput, RevisionIssue, validate_revision_inputs
+from ..core.diagnostic_limit import MAX_REVISION_DIAGNOSTICS
+from ..core.export_naming import ExportNameError, ExportProject, oracle_filename_fields
+from ..core.revision_input import RevisionBatchInput, RevisionIssue, unique_revision_issues, validate_revision_inputs
 from ..core.sourcing_editor import DuplicateSourcingItemError, SourcingEditValidationError
 from ..core.sourcing_lookup import ALLOWED_SOURCING
 from .diagnostics import sourcing_form_error
@@ -25,7 +27,7 @@ from .workbook_exports import ExportExpired
 
 _MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _ISSUE_MESSAGES = {
-    "invalid_filename": "Use a BOM_Sourcing_Split workbook with a revision such as rev.A00.xlsx.",
+    "invalid_filename": "Use a BOM Split workbook with a revision such as rev.C00.xlsx.",
     "invalid_column": "A required column is missing, is in the wrong position or is ambiguous.",
     "invalid_header": "This worksheet has missing or incompatible headers.",
     "invalid_tsv": "Check the Oracle TSV encoding, structure, Level, quantities and unique Unit Cost header.",
@@ -76,7 +78,7 @@ _ISSUE_MESSAGES = {
 
 
 _ISSUE_REMEDIES = {
-    "invalid_filename": "Choose a previously exported BOM_Sourcing_Split_<name>_rev.A00.xlsx workbook.",
+    "invalid_filename": "Choose a previously exported Full BOM Split or grouped workbook.",
     "invalid_tsv": "Export a fresh tab-separated Oracle file with the required columns.",
     "invalid_xlsx": "Open the workbook in Excel to check it, then use an intact original export.",
     "missing_sheet": "Use a previous BOM Split export with all eight base sheets.",
@@ -89,7 +91,7 @@ _ISSUE_REMEDIES = {
     "unsafe_archive": "Upload a fresh, unencrypted workbook from the approved export process.",
     "unsafe_workbook": "Use an original workbook without external links or active content.",
     "unsupported_history": "Use an original workbook whose history does not depend on unsupported objects or rebuilt sheets.",
-    "publication_failed": "Retry the batch. If publication still fails, contact the portal administrator.",
+    "publication_failed": "Contact the portal administrator to inspect the private publication log before trying again.",
 }
 
 
@@ -166,24 +168,49 @@ def register_revision_routes(
 
         error, status = None, 200
         issues: tuple[RevisionIssue, ...] = ()
+        skipped: tuple[RevisionIssue, ...] = ()
         batch: RevisionBatchInput | None = None
         report: SourcingReport | None = None
         read_only, outcome, saved_key = False, "", None
         saved_keys: tuple[str, ...] = ()
+        project_fields = ("", "")
         try:
             store = _revision_store()
             with store.open_upload(actor, upload_id) as opened:
                 if opened is None:
                     abort(404)
                 directory, receipt = opened
-                if not inline and action in {None, "continue"} and published_revision(directory):
+                if not inline and action in {None, "continue", "project"} and published_revision(directory):
                     return redirect(url_for(".revision_results", upload_id=upload_id), code=303)
 
-                oracle, *history = store.checked_inputs(directory, receipt)
-                validation = validate_revision_inputs(oracle, history, limits=store.limits)
+                project = store.project_override(directory)
+                project_fields = ((project.project_id, project.oracle_revision) if project
+                                  else oracle_filename_fields(receipt.files[0].name))
+                if action == "project" and not inline:
+                    values = [request.form.getlist(field) for field in ("project_id", "oracle_revision")]
+                    if request.form.getlist("version") != [str(upload_id)]:
+                        error, status = "This form is out of date. Review the current validation result.", 409
+                    elif any(len(field) != 1 for field in values):
+                        error, status = "Submit one Project ID and one Oracle revision.", 400
+                    else:
+                        project_fields = tuple(field[0] for field in values)
+                        try:
+                            project = ExportProject.resolve(receipt.files[0].name, *project_fields)
+                        except ExportNameError as failure:
+                            error, status = str(failure), 400
+                        else:
+                            store.save_project(directory, project)
+                            return redirect(url_for(".revision_validation", upload_id=upload_id), code=303)
+
+                availability_issues: list[RevisionIssue] = []
+                oracle, *history = store.checked_inputs(directory, receipt, issues=availability_issues)
+                validation = validate_revision_inputs(oracle, (path for path in history if path is not None),
+                                                      limits=store.limits, initial_issues=availability_issues,
+                                                      project_override=project)
                 batch, issues = validation.batch, validation.issues
+                skipped = validation.skipped
                 if batch is None:
-                    status = 422
+                    status = status if error else 422
                 else:
                     try:
                         database = get_sourcing_database()
@@ -244,13 +271,13 @@ def register_revision_routes(
                             if report.problems:
                                 error, status = "Resolve all sourcing issues before exporting.", 409
                             else:
-                                publication, issues = generate_revision(store, directory, receipt, database.path)
+                                publication, issues, skipped = generate_revision(store, directory, receipt, database.path)
                                 if publication:
                                     return redirect(url_for(".revision_results", upload_id=upload_id), code=303)
                                 # Při souběžné editaci může novější snímek jádra odhalit další sourcingové problémy.
                                 report = build_sourcing_report(batch.oracle, groups, database)
                                 status = 422
-                        elif post:
+                        elif post and action != "project":
                             error, status = "Choose a valid revision action.", 400
         except UploadBusy as failure:
             return render("revision_upload", status=409, error=str(failure))
@@ -267,6 +294,17 @@ def register_revision_routes(
             )
 
         resolved = []
+        issues = unique_revision_issues(issues)
+        if (issues and len(issues) + len(skipped) < MAX_REVISION_DIAGNOSTICS
+                and not any(issue.code in {"publication_failed", "diagnostic_limit"} for issue in issues)):
+            skipped = unique_revision_issues((*skipped, RevisionIssue(
+                "check_skipped", "The batch has blocking errors.", parameter="Final batch publication",
+                user_reason="Final batch publication was skipped because validation or generation failed.",
+                remedy="Resolve the reported errors before creating a revision.",
+            )))
+        names = {file.name for file in receipt.files}
+        affected = {issue.source or issue.workbook for issue in issues} & names
+        summary = {"checked": len(receipt.files), "errors": len(issues), "affected": len(affected)}
         if inline and report is not None:
             tracked = dict.fromkeys([*saved_keys, *request.form.getlist("tracked_item"), request.form.get("item")])
             resolved = [report.stored[key] for key in tracked if key in report.stored and key not in report.problems]
@@ -274,6 +312,9 @@ def register_revision_routes(
         html, status = render(
             "sourcing_validation", status=status, revision_workflow=True, revision_batch=batch,
             revision_issues=issues, revision_messages=_ISSUE_MESSAGES, revision_remedies=_ISSUE_REMEDIES,
+            revision_skipped=skipped, revision_summary=summary,
+            revision_diagnostics_incomplete=any(issue.code == "diagnostic_limit" for issue in issues),
+            project_fields=project_fields,
             revision_files=receipt.files, csrf_token=token, upload_id=upload_id, receipt=receipt,
             report=report, resolved=resolved, saved_key=saved_key, saved_keys=saved_keys, version=str(upload_id),
             can_edit=can_edit, read_only=read_only, choices=sorted(ALLOWED_SOURCING), error=error,

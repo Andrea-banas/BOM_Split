@@ -1,4 +1,4 @@
-"""Validace a transakční import sourcingového Excelu do SQLite v2."""
+"""Validace a transakční import sourcingového Excelu do SQLite v3."""
 
 from dataclasses import dataclass
 from io import BytesIO
@@ -159,7 +159,7 @@ def import_sourcing_to_database(
     source_path = Path(xlsx_path).resolve()
     if source_path == database.path:
         raise ValueError("Vstupní XLSX a databáze musí mít různé cesty.")
-    workbook = import_sourcing_xlsx(source_path, sheet_name=sheet_name)
+    workbook = import_sourcing_xlsx(source_path, sheet_name=sheet_name, collect_item_errors=True)
     prepared = prepare_sourcing_import(workbook)
     if prepared.invalid_rows:
         return SourcingDatabaseImportResult(

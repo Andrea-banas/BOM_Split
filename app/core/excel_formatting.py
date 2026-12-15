@@ -2,6 +2,7 @@
 
 from copy import copy
 from decimal import ROUND_HALF_EVEN, Context, Decimal
+from math import isfinite
 from sys import float_info
 
 from openpyxl.cell import Cell
@@ -40,6 +41,16 @@ def excel_numeric_value(original: Decimal) -> Decimal:
     if value.copy_abs() > _EXCEL_MAX:
         raise OverflowError("Hodnota je mimo číselný rozsah XLSX.")
     return value
+
+
+def excel_binary64_forms(value: Decimal) -> frozenset[Decimal]:
+    """Přesné alternativní zápisy jedné hodnoty binary64, pouze pro porovnávání."""
+    binary = float(value)
+    if not isfinite(binary) or (value and binary == 0):
+        return frozenset({value})
+    forms = {Decimal(format(binary, precision)) for precision in (".16g", ".17g")}
+    # Zaokrouhlení na 15 číslic či sousední binary64 není jen změna zápisu.
+    return frozenset({value} | {form for form in forms if float(form) == binary})
 
 
 def number_format(display: Decimal) -> str:

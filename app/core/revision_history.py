@@ -2,18 +2,26 @@
 
 import re
 from copy import copy
+from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.styles.cell_style import CellStyle, StyleArray
-from openpyxl.utils.cell import column_index_from_string, range_boundaries
+from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, range_boundaries
 from openpyxl.workbook.workbook import Workbook
+from openpyxl.writer.theme import theme_xml
 
-from .revision_input import PreviousWorkbook
-from .revision_xlsx import _MAIN, RevisionInputLimits, RevisionXlsxError, _read_grid, _sheet_members
+from .revision_xlsx import (
+    _MAIN, RevisionInputLimits, RevisionXlsxError, _read_grid, _sheet_members, validated_revision_source,
+)
+from .revision_snapshot import _ALLOWED_RELATIONSHIPS, check_relationships
+
+if TYPE_CHECKING:
+    from .revision_input import PreviousWorkbook
 
 _SHEET_ELEMENTS = {
     "sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData", "autoFilter", "mergeCells",
@@ -29,17 +37,21 @@ _HISTORY_ELEMENTS = _SHEET_ELEMENTS | {
 _RANGE_ELEMENTS = {"dimension", "mergeCell", "autoFilter", "sortState", "sortCondition"}
 _TOP_LEVEL = {f"{_MAIN}{tag}" for tag in _SHEET_ELEMENTS}
 _OPENXML_NAMESPACE = "{http://www.w3.org/XML/1998/namespace}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_X14AC = "{http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac}"
+_XR = "{http://schemas.microsoft.com/office/spreadsheetml/2014/revision}"
+_PASSIVE_PREFIXES = {
+    "x14ac": _X14AC[1:-1], "xr": _XR[1:-1],
+    "xr2": "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2",
+    "xr3": "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3",
+}
+_UID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
 _STYLE_COLLECTIONS = (
     ("fontId", "_fonts"), ("fillId", "_fills"), ("borderId", "_borders"),
     ("alignmentId", "_alignments"), ("protectionId", "_protections"),
 )
 _REFERENCE = re.compile(r"(?:([A-Za-z0-9_]+|'[A-Za-z0-9_]+')!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})(?::(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}))?", re.ASCII)
 _FUNCTIONS = {"ABS", "AND", "AVERAGE", "COUNT", "COUNTA", "IF", "MAX", "MIN", "NOT", "OR", "ROUND", "SUM"}
-_ALLOWED_RELATIONSHIPS = {
-    "officeDocument", "core-properties", "extended-properties", "custom-properties", "worksheet",
-    "styles", "theme", "sharedStrings", "calcChain", "drawing", "image", "table", "comments", "printerSettings",
-    "chart", "chartStyle", "chartColorStyle",
-}
 
 
 def _safe_formula(value: str, historical_names: set[str]) -> bool:
@@ -73,18 +85,22 @@ def _safe_formula(value: str, historical_names: set[str]) -> bool:
 
 
 def _check_relationships(archive: ZipFile) -> None:
-    for name in archive.namelist():
-        if not name.casefold().endswith(".rels"):
-            continue
-        for rel in ET.fromstring(archive.read(name)):
-            kind = rel.get("Type", "").rsplit("/", 1)[-1]
-            if rel.get("TargetMode", "Internal") != "Internal" or kind not in _ALLOWED_RELATIONSHIPS:
-                raise RevisionXlsxError("unsafe_workbook", "XLSX obsahuje externí odkaz nebo nepodporovaný aktivní prvek.")
-    with archive.open("[Content_Types].xml") as stream:
-        for declaration in ET.parse(stream).getroot():
-            content_type = declaration.get("ContentType", "").casefold()
-            if any(part in content_type for part in ("macroenabled", "vbaproject", "activex", "oleobject", "externallink")):
-                raise RevisionXlsxError("unsafe_workbook", "XLSX obsahuje nepovolený aktivní obsah.")
+    check_relationships(archive)
+
+
+def _same_theme(original: bytes | None, target: bytes | None) -> bool:
+    """Excel mění serializaci tématu, nikoli nutně jeho barvy a písma."""
+    if original == target:
+        return True
+    if original is None or target is None:
+        return False
+
+    def content(element: ET.Element) -> tuple:
+        return (element.tag, tuple(sorted(element.attrib.items())), (element.text or "").strip(),
+                (element.tail or "").strip(), tuple(content(child) for child in element))
+
+    # Povolená je jen změna prefixů, pořadí atributů a nevýznamných mezer XML.
+    return content(ET.fromstring(original)) == content(ET.fromstring(target))
 
 
 def _mapped_style(index: str, source: Workbook, target: Workbook, raw_styles: list[ET.Element]) -> str:
@@ -94,8 +110,12 @@ def _mapped_style(index: str, source: Workbook, target: Workbook, raw_styles: li
     original = source._cell_styles[number]
     if raw_styles:
         raw = raw_styles[number]
-        flags = set(raw.attrib).difference(CellStyle.__attrs__)
-        if flags or any(child.tag not in {f"{_MAIN}alignment", f"{_MAIN}protection"} for child in raw):
+        direct = {"applyFont", "applyFill", "applyBorder", "applyNumberFormat"}
+        flags = set(raw.attrib).difference(CellStyle.__attrs__, direct)
+        # Excel výslovně zapisuje zapnuté přímé formáty. openpyxl je aplikuje i bez příznaku.
+        # Vypnuté aplikování by změnilo význam stylu, proto zůstává odmítnuté.
+        if (flags or any(raw.get(flag, "1") not in {"1", "true"} for flag in direct)
+                or any(child.tag not in {f"{_MAIN}alignment", f"{_MAIN}protection"} for child in raw)):
             raise ValueError("Historický styl používá příznak nebo rozšíření, které nelze bezpečně přenést.")
         # openpyxl příznaky applyAlignment a applyProtection odvozuje ze samotného formátování.
         for flag, kind in (("applyAlignment", "alignment"), ("applyProtection", "protection")):
@@ -116,6 +136,7 @@ def _mapped_style(index: str, source: Workbook, target: Workbook, raw_styles: li
 def _history_xml(
     document: ET.Element, sheet: str, source: Workbook, target: Workbook, names: set[str],
     shared: tuple[ET.Element, ...], styles: dict[str, str], raw_styles: list[ET.Element], limits: RevisionInputLimits,
+    errors: list[RevisionXlsxError] | None = None,
 ) -> bytes:
     def unsupported(reason: str) -> RevisionXlsxError:
         return RevisionXlsxError("unsupported_history", reason, sheet=sheet)
@@ -123,16 +144,27 @@ def _history_xml(
     if document.tag != f"{_MAIN}worksheet" or any(element.tag not in _TOP_LEVEL for element in document):
         raise unsupported("Historický list obsahuje objekt, který nelze bezpečně přenést.")
     max_row = max_col = 0
+    passive_used: set[str] = set()
     coordinates = {formula: cell.get("r") for cell in document.iter(f"{_MAIN}c")
                    for formula in cell.findall(f"{_MAIN}f")}
     for element in document.iter():
         # xml:space je součástí přesného textového obsahu.
-        if not element.tag.startswith(_MAIN) or any(
-            "}" in attribute and attribute != f"{_OPENXML_NAMESPACE}space"
-            for attribute in element.attrib
-        ):
+        if not element.tag.startswith(_MAIN):
             raise unsupported("Historický list obsahuje nepodporované rozšíření nebo odkaz.")
         kind = element.tag.removeprefix(_MAIN)
+        for attribute, value in element.attrib.items():
+            if "}" not in attribute or attribute == f"{_OPENXML_NAMESPACE}space":
+                continue
+            if attribute == f"{_MC}Ignorable" and element is document:
+                if not value.split() or not set(value.split()) <= _PASSIVE_PREFIXES.keys():
+                    raise unsupported("Historický list deklaruje neznámé rozšíření.")
+            elif attribute == f"{_XR}uid" and kind in {"worksheet", "autoFilter"} and _UID.fullmatch(value):
+                passive_used.add("xr")
+            elif (attribute == f"{_X14AC}dyDescent" and kind in {"sheetFormatPr", "row"}
+                  and re.fullmatch(r"(?:0(?:\.[0-9]{1,6})?|1(?:\.0{1,6})?)", value)):
+                passive_used.add("x14ac")
+            else:
+                raise unsupported("Historický list obsahuje nepodporované rozšíření nebo odkaz.")
         if kind not in _HISTORY_ELEMENTS or (kind == "c" and {"cm", "vm"}.intersection(element.attrib)):
             raise unsupported("Historický list obsahuje nepřenosný prvek buňky nebo rozvržení.")
         if kind == "sheetView" and element.get("workbookViewId", "0") != "0":
@@ -150,14 +182,19 @@ def _history_xml(
                 raise RevisionXlsxError("xlsx_limit", "Rozsahy historického listu překračují limit buněk.", sheet=sheet)
         if kind == "f":
             if element not in coordinates or element.attrib or not _safe_formula(element.text or "", names):
-                coordinate = coordinates.get(element) or "v listu"
-                raise RevisionXlsxError(
-                    "unsupported_history", f"Nelze bezpečně zachovat význam historického vzorce {coordinate}.",
-                    sheet=sheet, cell=coordinates.get(element), found=f"={element.text or ''}",
+                coordinate = coordinates.get(element)
+                error = RevisionXlsxError(
+                    "unsupported_history", f"Nelze bezpečně zachovat význam historického vzorce {coordinate or 'v listu'}.",
+                    sheet=sheet, row=coordinate_to_tuple(coordinate)[0] if coordinate else None,
+                    cell=coordinate, found=f"={element.text or ''}",
                     expected="A static A1 formula using only preserved historical sheets",
                     user_reason="This historical formula cannot be safely preserved.",
                     remedy="Use an original export with a self-contained formula or fixed historical values.",
                 )
+                if errors is None:
+                    raise error
+                errors.append(error)
+                continue
         if kind == "sortCondition" and "dxfId" in element.attrib:
             raise unsupported("Historický filtr nebo řazení odkazuje na nepřenesený podmíněný styl.")
         attribute = {"c": "s", "row": "s", "col": "style"}.get(kind)
@@ -178,22 +215,52 @@ def _history_xml(
             element.remove(token)
             element.append(inline)
             element.set("t", "inlineStr")
+    # Zachovej známé pasivní atributy včetně jejich významu a platných namespace deklarací.
+    # Nepoužité prefixy v mc:Ignorable nemají obsah a ElementTree je jinak nedeklaruje.
+    if f"{_MC}Ignorable" in document.attrib:
+        if passive_used:
+            document.set(f"{_MC}Ignorable", " ".join(sorted(passive_used)))
+        else:
+            del document.attrib[f"{_MC}Ignorable"]
+    ET.register_namespace("mc", _MC[1:-1])
+    for prefix in passive_used:
+        ET.register_namespace(prefix, _PASSIVE_PREFIXES[prefix])
     return ET.tostring(document, encoding="utf-8")
 
 
 def transfer_history(
-    previous: PreviousWorkbook, target: Workbook, limits: RevisionInputLimits,
+    previous: "PreviousWorkbook", target: Workbook, limits: RevisionInputLimits,
 ) -> dict[str, bytes]:
     """Připraví bezpečné historické listy s jejich přesným obsahem a novými indexy stylů."""
-    with ZipFile(previous.path) as archive:
+    return _process_history(previous.path, previous.history_sheets, target, limits)
+
+
+def inspect_history(path: Path, sheets: tuple[str, ...], limits: RevisionInputLimits, *,
+                    errors: list[RevisionXlsxError] | None = None) -> tuple[RevisionXlsxError, ...]:
+    if errors is None:
+        errors = []
+    target = Workbook()
+    target.loaded_theme = theme_xml.encode("utf-8")  # Stejné téma jako v nově uloženém XLSX.
+    try:
+        _process_history(path, sheets, target, limits, errors)
+    finally:
+        target.close()
+    return tuple(errors)
+
+
+def _process_history(
+    path: Path, sheets: tuple[str, ...], target: Workbook, limits: RevisionInputLimits,
+    errors: list[RevisionXlsxError] | None = None,
+) -> dict[str, bytes]:
+    if not sheets:
+        return {}
+    with validated_revision_source(path, limits) as stream, ZipFile(stream) as archive:
         _check_relationships(archive)
-        if not previous.history_sheets:
-            return {}
         members = _sheet_members(archive)
         workbook_xml = ET.fromstring(archive.read("xl/workbook.xml"))
         sheet_order = workbook_xml.findall(f"{_MAIN}sheets/{_MAIN}sheet")
         history_ids = {str(index) for index, sheet in enumerate(sheet_order)
-                       if sheet.get("name") in previous.history_sheets}
+                       if sheet.get("name") in sheets}
         for defined in workbook_xml.findall(f"{_MAIN}definedNames/{_MAIN}definedName"):
             if defined.get("localSheetId") in history_ids and defined.get("name") != "_xlnm._FilterDatabase":
                 raise RevisionXlsxError("unsupported_history", "Historický list používá nepřenesený definovaný název.")
@@ -204,23 +271,38 @@ def transfer_history(
                 raise RevisionXlsxError("unsupported_history", "Nepodporovaný formát sdílených textů.")
             shared = tuple(table)
         # Ověření mřížky proběhne před načtením stylů a přenosem XML.
-        for name in previous.history_sheets:
-            _read_grid(archive, members[name], limits, name)
+        valid_grids = []
+        for name in sheets:
+            before = len(errors) if errors is not None else 0
+            try:
+                if name not in members:
+                    raise RevisionXlsxError("unsupported_history", "Historická část není běžný datový list.", sheet=name)
+                _read_grid(archive, members[name], limits, name, errors)
+            except (RevisionXlsxError, ET.ParseError, KeyError, ValueError) as error:
+                if errors is None:
+                    raise
+                errors.append(error if isinstance(error, RevisionXlsxError) else RevisionXlsxError(
+                    "invalid_xlsx", "Historický list nelze bezpečně načíst.", sheet=name))
+            else:
+                if errors is None or len(errors) == before:
+                    valid_grids.append(name)
         raw_styles = []
         if "xl/styles.xml" in archive.namelist():
             style_xml = ET.fromstring(archive.read("xl/styles.xml"))
             raw_styles = style_xml.findall(f"{_MAIN}cellXfs/{_MAIN}xf")
-        with previous.path.open("rb") as stream:
-            source = load_workbook(stream, read_only=True, keep_links=False)
+        stream.seek(0)
+        with BytesIO(stream.read()) as styles_stream:
+            source = load_workbook(styles_stream, read_only=True, keep_links=False)
             try:
-                if source.epoch != target.epoch or source.loaded_theme != target.loaded_theme or source._colors != target._colors:
+                if (source.epoch != target.epoch or not _same_theme(source.loaded_theme, target.loaded_theme)
+                        or tuple(source._colors) != tuple(target._colors)):
                     raise RevisionXlsxError("unsupported_history", "Historický sešit používá jiné téma, paletu nebo datumový systém.")
                 if source.calculation and (
                     source.calculation.iterate or source.calculation.fullPrecision is False
                     or source.calculation.refMode == "R1C1"
                 ):
                     raise RevisionXlsxError("unsupported_history", "Historický sešit používá nepodporovaný režim výpočtu.")
-                names = {name.casefold() for name in previous.history_sheets}
+                names = {name.casefold() for name in sheets}
                 try:
                     normal = _mapped_style("0", source, target, raw_styles)
                 except (IndexError, ValueError) as error:
@@ -233,9 +315,18 @@ def transfer_history(
                 )):
                     raise RevisionXlsxError("unsupported_history", "Historický sešit používá odlišný výchozí styl.")
                 payloads = {}
-                for name in previous.history_sheets:
+                for name in valid_grids:
                     document = ET.fromstring(archive.read(members[name]))
-                    payloads[name] = _history_xml(document, name, source, target, names, shared, styles, raw_styles, limits)
+                    try:
+                        payload = _history_xml(document, name, source, target, names, shared, styles, raw_styles, limits, errors)
+                    except RevisionXlsxError as error:
+                        if errors is None:
+                            raise
+                        errors.append(error)
+                        continue
+                    if errors is not None:
+                        continue  # Diagnostika žádný historický list nepřenáší do výsledku.
+                    payloads[name] = payload
                     sheet = target.create_sheet(name)
                     sheet.sheet_state = source[name].sheet_state
                     auto_filter = document.find(f"{_MAIN}autoFilter")

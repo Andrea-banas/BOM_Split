@@ -143,7 +143,7 @@ def check_database(database: Path) -> None:
     try:
         ItemDatabase(database).check_schema()
     except DatabaseSchemaError as error:
-        raise LaunchError(f"Databáze není platná BOM Split SQLite v2: {database}. {error}") from error
+        raise LaunchError(f"Databáze není platná BOM Split SQLite v3: {database}. {error}") from error
     except (OSError, sqlite3.Error) as error:
         raise LaunchError(f"Databázi nelze přečíst: {database}. {error}") from error
 

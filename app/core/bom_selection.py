@@ -5,6 +5,7 @@ from itertools import chain
 from typing import Sequence
 
 from .bom_import import BomImport
+from .export_naming import ExportProject
 from .item_normalization import normalize_item
 
 
@@ -19,6 +20,7 @@ class AssemblyGroup:
     line_number: int
     root_items: tuple[str, ...]
     full_bom_id: str | None = None
+    project: ExportProject | None = None
 
     def __post_init__(self) -> None:
         keys = tuple(normalize_item(item) for item in self.root_items)

@@ -51,7 +51,7 @@ def get_sourcing_database(*, writable: bool = False) -> ItemDatabase:
         database = ItemDatabase(path)
         database.check_schema()
     except DatabaseSchemaError:
-        raise SourcingConfigurationError("Use an existing BOM Split database with schema version 2.") from None
+        raise SourcingConfigurationError("Use an existing BOM Split database with schema version 3.") from None
     except SourcingConfigurationError:
         raise
     except (OSError, sqlite3.Error, ValueError, RuntimeError):

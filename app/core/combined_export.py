@@ -5,9 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Iterable
 
-from .bom_export import BomExportResult, export_bom_workbooks
-from .bom_selection import AssemblyGroup
+from .bom_export import BomExportResult, assembly_group_output_name, export_bom_workbooks
+from .bom_import import import_bom
+from .bom_selection import AssemblyGroup, parse_assembly_groups, select_assembly_groups
 from .cost_export import export_cost_workbook
+from .cost_lookup import CostRowScope
+from .cost_scope import CostScope, verify_saved_cost_scope
 from .sourcing_lookup import SourcingRecord
 
 
@@ -16,8 +19,9 @@ def _publish(staged: tuple[BomExportResult, ...], output: Path) -> tuple[BomExpo
         BomExportResult(output / f"{entry.path.stem.removesuffix('_COST')}.xlsx", entry.precision_warnings)
         for entry in staged
     )
+    existing = {path.name.casefold() for path in output.iterdir()} if output.is_dir() else set()
     for result in results:
-        if result.path.exists() or result.path.is_symlink():
+        if result.path.name.casefold() in existing or result.path.exists() or result.path.is_symlink():
             raise FileExistsError(f"Výstupní soubor již existuje: {result.path}")
 
     output.mkdir(exist_ok=True)
@@ -52,11 +56,26 @@ def export_bom_with_cost(
     """Připraví a ocení celou dávku před zveřejněním finálních souborů."""
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
+    requested = parse_assembly_groups(groups) if isinstance(groups, str) else groups
+    scopes: dict[str, CostRowScope] = {}
+    manifests: dict[str, CostScope] = {}
+    if any(group.full_bom_id is not None for group in requested):
+        # Tentýž původní podstrom určuje BOM, sourcing i kandidáty cen.
+        # Skupinový režim dál používá dosavadní hledání cen v celém TSV.
+        for selected in select_assembly_groups(import_bom(tsv), requested):
+            if selected.group.full_bom_id is not None:
+                manifests[assembly_group_output_name(selected.group)] = CostScope.for_bom(selected.bom)
+                scopes[assembly_group_output_name(selected.group)] = {
+                    Path(tsv): frozenset(row.line_number for row in selected.bom.rows),
+                }
     # Pracovní složka je na stejném svazku jako finální výstup.
     with TemporaryDirectory(prefix=".bom-split-cost-", dir=output.parent, ignore_cleanup_errors=True) as temp:
         splits = export_bom_workbooks(tsv, groups, records, temp, summarize_sourcing_errors=True)
         staged = []
         for split in splits:
-            cost = export_cost_workbook(split.path, tsv)
+            scope = scopes.get(split.path.name)
+            cost = (export_cost_workbook(split.path, tsv, source_lines=scope) if scope is not None
+                    else export_cost_workbook(split.path, tsv))
+            verify_saved_cost_scope(cost.path, manifests.get(split.path.name))
             staged.append(BomExportResult(cost.path, split.precision_warnings + cost.precision_warnings))
         return _publish(tuple(staged), output)

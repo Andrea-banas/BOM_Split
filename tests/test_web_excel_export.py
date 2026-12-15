@@ -63,10 +63,10 @@ def test_workbooks_and_zip_are_downloadable_with_oracle_costs(workflow, tmp_path
     assert page.status_code == 200 and page.cache_control.no_store
     assert "Export completed" in page.text and groups_url in page.text and "New BOM Split" in page.text
     assert page.text.count("Download XLSX") == len(groups)
-    assert page.text.count("Rev. A00") == len(groups)
+    assert page.text.count("Rev. C00") == len(groups)
     downloads = {}
     for index, roots in enumerate(groups, start=1):
-        name = f"BOM_Sourcing_Split_{'_'.join(roots)}_rev.A00.xlsx"
+        name = f"DEMO_BOM_SPLIT_{'_'.join(roots)}_rev.C00.xlsx"
         assert name in page.text
         response = client.get(f"{export.location}/download/{index}", headers=OWNER, buffered=True)
         assert response.status_code == 200 and response.cache_control.no_store
@@ -89,6 +89,7 @@ def test_workbooks_and_zip_are_downloadable_with_oracle_costs(workflow, tmp_path
     if len(groups) > 1:
         assert "Download all (ZIP)" in page.text and bundle.status_code == 200
         assert bundle.mimetype == "application/zip"
+        assert bundle.headers["Content-Disposition"] == "attachment; filename=DEMO_BOM_SPLIT_rev.C00.zip"
         with ZipFile(BytesIO(bundle.data)) as archive:
             assert archive.namelist() == list(downloads)
             assert {name: archive.read(name) for name in archive.namelist()} == downloads

@@ -1,12 +1,11 @@
 """Export jedné ověřené skupiny Oracle BOM do osmilistového XLSX."""
 
 import os
-import re
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterable
+from typing import Callable, Iterable
 
 from openpyxl import Workbook
 from openpyxl.cell import Cell
@@ -19,16 +18,18 @@ from .bom_filtering import filter_documentation
 from .bom_import import BomRow, import_bom
 from .bom_selection import AssemblyGroup, SelectedAssemblyGroup, parse_assembly_groups, select_assembly_groups
 from .bom_split import BomSplitResult, split_bom
+from .cost_scope import CostScope, verify_saved_cost_scope, write_cost_scope
 from .excel_formatting import DATA_BORDER, excel_numeric_value, number_format, style_header
 from .excel_numeric_xml import ExcelNumericValues
+from .export_naming import ExportNameError, split_filename
 from .hsbt_filtering import filter_hsbt
 from .item_normalization import normalize_item
+from .project_metadata import ProjectMetadata, verify_project_metadata, write_project_metadata
 from .sourcing_lookup import (
     SourcingIssueReason, SourcingLookupResult, SourcingRecord, SourcingValidationError, lookup_sourcing,
 )
 
 _SUMMARY_HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
-_UNSAFE_FILENAME = re.compile(r"[^\w.-]+")
 _MIN_COLUMN_WIDTHS = {"Item": 18, "Description": 24, "Material type": 16, "Sourcing": 18}
 
 
@@ -116,13 +117,14 @@ class BomExportSourcingError(BomExportError):
 
 
 def check_group_sourcing(
-    group: SelectedAssemblyGroup, records: Iterable[SourcingRecord],
+    group: SelectedAssemblyGroup, records: Iterable[SourcingRecord], *,
+    diagnostic: Callable[[BomRow, SourcingIssueReason], None] | None = None,
 ) -> tuple[frozenset[str], SourcingLookupResult | None, SourcingValidationError | None]:
     """Ověří stejné položky pro webovou diagnostiku i export."""
     filtered = filter_hsbt(group, filter_documentation(group))
     keys = frozenset(normalize_item(row.item) for row in filtered.filtered_group.bom.rows)
     try:
-        sourcing = lookup_sourcing(filtered, records)
+        sourcing = lookup_sourcing(filtered, records, diagnostic=diagnostic)
     except SourcingValidationError as error:
         return keys, None, error
     if sourcing.missing_items:
@@ -145,18 +147,10 @@ class BomExportResult:
 
 def assembly_group_output_name(group: AssemblyGroup) -> str:
     """Vrátí název výstupního sešitu pro skupinu bez vytváření souboru."""
-    if group.full_bom_id is not None:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,49}", group.full_bom_id):
-            raise BomExportError("Invalid Full BOM output identifier.")
-        return f"BOM_Sourcing_Split_{group.full_bom_id}_FULL_rev.A00.xlsx"
-    parts = tuple(
-        _UNSAFE_FILENAME.sub("_", normalize_item(item)).strip("._")
-        for item in group.root_items
-    )
-    name = f"BOM_Sourcing_Split_{'_'.join(parts)}_rev.A00.xlsx"
-    if not all(parts) or len(name.encode("utf-8")) > 240:
-        raise BomExportError(f"Skupina {group.line_number}: kořeny netvoří bezpečný název souboru.")
-    return name
+    try:
+        return split_filename(group.project, group.root_items, group.full_bom_id)
+    except ExportNameError as error:
+        raise BomExportError(str(error)) from None
 
 
 def _split_headers(headers: tuple[str, ...]) -> tuple[str, ...]:
@@ -258,12 +252,26 @@ def _raw_sheet(
 
 
 def _save_workbook(
-    path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult
+    path: Path, group: SelectedAssemblyGroup, split: BomSplitResult, aggregation: BomAggregationResult,
+    *, cost_scope: CostScope | None = None,
 ) -> tuple[ExcelPrecisionWarning, ...]:
     warnings: list[ExcelPrecisionWarning] = []
     numeric = ExcelNumericValues()
     workbook = Workbook()
     try:
+        if cost_scope is None and group.group.full_bom_id is not None:
+            cost_scope = CostScope.for_bom(group.bom)
+        if cost_scope is not None:
+            cost_scope.validate_roots(tuple(row.item for row in group.bom.rows if row.level == 1))
+            write_cost_scope(workbook, cost_scope)
+        project = group.group.project
+        metadata = None
+        if project is not None:
+            metadata = ProjectMetadata.initial(
+                project, full=group.group.full_bom_id is not None,
+                roots=tuple(normalize_item(row.item) for row in group.bom.rows if row.level == 1),
+            )
+            write_project_metadata(workbook, metadata)
         workbook.remove(workbook.active)
         for category in aggregation.categories:
             _summary_sheet(workbook.create_sheet(category.name), category.items, warnings, numeric)
@@ -276,6 +284,9 @@ def _save_workbook(
             warnings, numeric, normalize=True,
         )
         numeric.save(workbook, path)
+        verify_saved_cost_scope(path, cost_scope)
+        if metadata is not None:
+            verify_project_metadata(path, metadata)
     finally:
         workbook.close()
     return tuple(warnings)
@@ -291,12 +302,13 @@ class PreparedBomGroup:
 def prepare_bom_groups(
     groups: Iterable[SelectedAssemblyGroup], records: tuple[SourcingRecord, ...], *,
     summarize_sourcing_errors: bool = True,
+    diagnostic: Callable[[BomRow, SourcingIssueReason], None] | None = None,
 ) -> tuple[PreparedBomGroup, ...]:
     """Ověří sourcing celé dávky před splitem a agregací."""
     checked: list[tuple[SelectedAssemblyGroup, SourcingLookupResult]] = []
     failures: list[tuple[SelectedAssemblyGroup, SourcingValidationError]] = []
     for group in groups:
-        _, sourcing, error = check_group_sourcing(group, records)
+        _, sourcing, error = check_group_sourcing(group, records, diagnostic=diagnostic)
         if error is not None and summarize_sourcing_errors:
             failures.append((group, error))
             continue
@@ -330,6 +342,7 @@ def export_bom_workbooks(
     records = tuple(sourcing_records)
     directory = Path(output_directory)
     names: set[str] = set()
+    existing = {path.name.casefold() for path in directory.iterdir()} if directory.is_dir() else set()
     targets: list[Path] = []
 
     def checked_targets() -> Iterable[SelectedAssemblyGroup]:
@@ -339,7 +352,7 @@ def export_bom_workbooks(
             if name.casefold() in names:
                 raise BomExportError(f"Kolize názvu výstupního souboru: {name}")
             names.add(name.casefold())
-            if not overwrite and (target.exists() or target.is_symlink()):
+            if not overwrite and (name.casefold() in existing or target.exists() or target.is_symlink()):
                 raise FileExistsError(f"Výstupní soubor již existuje: {target}")
             targets.append(target)
             yield group

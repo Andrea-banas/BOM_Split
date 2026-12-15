@@ -55,7 +55,7 @@ def test_database_check_never_initializes_and_accepts_existing_read_only_v2(tmp_
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA user_version=1")
     original = path.read_bytes()
-    with pytest.raises(launcher.LaunchError, match="SQLite v2"):
+    with pytest.raises(launcher.LaunchError, match="SQLite v3"):
         launcher.check_database(path)
     assert path.read_bytes() == original
 

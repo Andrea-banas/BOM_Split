@@ -18,7 +18,6 @@
   <div class="bom-split__layout bom-split__groups-layout">
     <header class="bom-split__catalog-header">
       <h1 id="bom-split-title">Sourcing Database</h1>
-      <a class="bom-split__action" href="{{ url_for('.index') }}">Back to BOM Split</a>
     </header>
     <nav class="bom-split__catalog-tabs" aria-label="Sourcing database sections">
       <a href="{{ url_for('.sourcing_catalog') }}"{% if not request.endpoint.endswith('.sourcing_audit') %} aria-current="page"{% endif %}>Database</a>

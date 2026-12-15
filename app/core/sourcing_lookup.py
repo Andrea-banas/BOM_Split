@@ -1,7 +1,7 @@
 """Doplnění sourcingu a materiálového typu z předaných záznamů."""
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .bom_import import BomRow
 from .hsbt_filtering import HsbtFilteringResult
@@ -128,7 +128,8 @@ def validate_sourcing_fields(sourcing: str | None, material_type: str | None) ->
 
 
 def lookup_sourcing(
-    filtered: HsbtFilteringResult, records: Iterable[SourcingRecord]
+    filtered: HsbtFilteringResult, records: Iterable[SourcingRecord], *,
+    diagnostic: Callable[[BomRow, SourcingIssueReason], None] | None = None,
 ) -> SourcingLookupResult:
     """Ověří sourcing pro očištěný BOM a vrátí řádky i položky k doplnění."""
     bom_rows = filtered.filtered_group.bom.rows
@@ -170,11 +171,16 @@ def lookup_sourcing(
         key = normalize_item(row.item)
         values = valid_values.get(key)
         if key in invalid_reasons:
+            if diagnostic is not None:
+                for reason in invalid_reasons[key]:
+                    diagnostic(row, reason)
             invalid_rows.setdefault(key, []).append(row)
         elif values is not None:
             found.append(SourcedRow(row, *values))
         elif key not in record_positions:
             # Neúplný záznam zůstává validační chybou i při shodě s BOM.
+            if diagnostic is not None:
+                diagnostic(row, SourcingIssueReason("missing_record", "Chybí sourcingový záznam."))
             missing.setdefault(key, []).append(row)
 
     missing_items = tuple(MissingSourcingItem(key, tuple(rows)) for key, rows in missing.items())

@@ -13,6 +13,7 @@ from werkzeug.datastructures import MultiDict
 
 from app.core.bom_import import import_bom
 from app.core.bom_selection import select_assembly_groups
+from app.core.export_naming import ExportProject
 from app.web import upload_storage
 from app.web.assembly_groups import GroupDraft
 from app.web.bom_split import create_blueprint
@@ -305,6 +306,8 @@ def new_group_page(client, *, items=(" - 0007", "COMPONENT", "0004", "0009")):
 
 
 def edit(client, url, action, version, *, actor="user-a", token=TOKEN, **fields):
+    if action in {"confirm", "confirm_full"}:
+        fields = {"project_id": "DEMO", "oracle_revision": "C00", **fields}
     return client.post(
         url, data=dict(action=action, version=str(version), csrf_token=token, **fields),
         headers={"Synthetic-Actor": actor},
@@ -343,9 +346,9 @@ def test_assembly_groups_start_with_three_and_confirm_only_nonempty_groups(porta
     assert 'value="confirm">Continue to validation' in page
     assert "Group 1 · 2 assemblies" in page and "Group 2 · 1 assembly" in page
     assert "Expected output:</strong> 2 XLSX files" in page
-    assert "BOM_Sourcing_Split_0004_0007_rev.A00.xlsx" in page
-    assert "BOM_Sourcing_Split_0007_rev.A00.xlsx" in page
-    assert "BOM_Sourcing_Split_0009_rev.A00.xlsx" not in page
+    assert "DEMO_BOM_SPLIT_0004_0007_rev.C00.xlsx" in page
+    assert "DEMO_BOM_SPLIT_0007_rev.C00.xlsx" in page
+    assert "DEMO_BOM_SPLIT_0009_rev.C00.xlsx" not in page
 
     source, = tmp_path.glob("*/*/oracle.tsv")
     draft = GroupDraft.read(source.parent)
@@ -370,7 +373,7 @@ def test_group_move_remove_delete_and_stale_request(portal, tmp_path):
     assert edit(client, groups, "remove", 5, source="1", item="0004").status_code == 303
     assert edit(client, groups, "delete", 6, source="1").status_code == 303
     path, = tmp_path.glob("*/*/groups.json")
-    assert GroupDraft.read(path.parent) == GroupDraft(7, (("0007",),), False)
+    assert GroupDraft.read(path.parent) == GroupDraft(7, (("0007",),), False, project=ExportProject("DEMO", "C00"))
 
 
 def test_group_catalog_labels_memberships_and_keeps_actions_in_toolbar(portal):

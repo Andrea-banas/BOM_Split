@@ -19,7 +19,7 @@ python -m venv .venv
 ```
 
 `app.web.dev:create_app` je pouze lokální vývojový náhled. Před spuštěním
-nastavte `BOM_SPLIT_DATABASE_PATH` na existující testovací SQLite v2
+nastavte `BOM_SPLIT_DATABASE_PATH` na existující testovací SQLite v3
 a `BOM_SPLIT_UPLOAD_DIR` na existující soukromou složku. Volitelně lze
 nastavit `BOM_SPLIT_DEV_ALLOW_SOURCING_EDIT=1`; používejte jen se syntetickou
 databází. Vývojová identita je dostupná jen na loopbacku. Tato továrna
@@ -99,7 +99,7 @@ případného prefixu proxy a ochranu statických souborů.
 ## Databáze, cesty a oprávnění
 
 `BOM_SPLIT_DATABASE_PATH` musí být absolutní cesta k existující sourcingové
-SQLite v2. Databáze musí být mimo checkout aplikace, kořen nasazení
+SQLite v3. Databáze musí být mimo checkout aplikace, kořen nasazení
 a veřejné statické soubory. Web při startu databázi neinicializuje ani
 nemigruje. V režimu čtení stačí oprávnění ke čtení; zápis vyžaduje oprávnění
 modulu, zvláštní sourcingové oprávnění, platný CSRF token a zapisovatelnou
@@ -143,7 +143,7 @@ Zástupce ponechá konzoli otevřenou; **Enter** požádá ověřenou instanci
 o bezpečné ukončení. `Start_BOM_Split.cmd` a `Stop_BOM_Split.cmd` jsou
 servisní nástroje.
 
-Launcher používá existující SQLite v2 a její schéma ověřuje bez zápisu.
+Launcher používá existující SQLite v3 a její schéma ověřuje bez zápisu.
 Výchozí cesty jsou:
 
 ```text
@@ -205,12 +205,14 @@ SQLite cesty zůstávají bez prefixu.
 ## Import a záloha sourcingové databáze
 
 Ve webu je **Import Excel** dostupný pouze uživateli s editovacím
-oprávněním nad existující SQLite v2. Náhled databázi nemění. Import proběhne
+oprávněním nad existující SQLite v3. Náhled databázi nemění. Import proběhne
 v jedné transakci jen po validaci celé dávky, přidává nové položky a
 připisuje audit. Rozdílný existující záznam nebo změna relevantního záznamu
 po náhledu dávku odmítne.
 
-CLI import přijímá XLSX a explicitní cestu databáze; `--author` je povinný.
+CLI import přijímá XLSX a explicitní cestu databáze. Pro Item používá
+[stejná pravidla jako webový import](REVISION_SPEC.md#identita-item-v-xlsx).
+Parametr `--author` je povinný.
 Volitelný `--sheet` vybírá list, `--update-existing` výslovně povolí
 aktualizace rozdílných záznamů. Importéru nepředávejte produkční databázi
 bez schváleného provozního postupu:
@@ -222,11 +224,13 @@ bez schváleného provozního postupu:
   --author 'tester'
 ```
 
-Příkaz může vytvořit schéma v2 v nové prázdné databázi, jejíž rodičovská
-složka existuje. Databázi v1 neimportuje ani nemigruje automaticky.
+Příkaz může vytvořit schéma v3 v nové prázdné databázi, jejíž rodičovská
+složka existuje. Databáze v1/v2 se importem nemigruje automaticky.
+Odstraněný Item vždy zablokuje celou dávku, i s `--update-existing`;
+reaktivace je samostatná výslovná operace v katalogu.
 
 Zálohu vytvářejte do nového souboru v existující neveřejné složce. Skript
-ověří schéma v2 a integritu, použije SQLite Backup API včetně potvrzených
+ověří schéma v2 nebo v3 a integritu, použije SQLite Backup API včetně potvrzených
 transakcí z WAL, a zdroj otevře jen pro čtení. Existující cílový soubor
 nepřepisuje:
 
@@ -249,6 +253,62 @@ Rodičovské složky cíle musí předem existovat a cíl včetně souborů SQLi
 žurnálu nesmí existovat. Nekopírujte prostě živý SQLite soubor. Ostrou
 obnovu provádějte až po zastavení zápisů, ověření kandidáta a schválení
 odpovědným správcem.
+
+## Migrace sourcingu v2 → v3
+
+Nový kód vyžaduje schéma v3. Web ani launcher existující v2 automaticky
+nemigrují; stabilní vydání v1.1.0 používá svou původní v2. Migraci nejprve
+nacvičte na syntetických datech. Ostrá změna vyžaduje schválený provozní
+postup a odstavení všech zapisovatelů po dobu zálohování, migrace a ověření.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.migrate_sourcing_db `
+  'D:\ExampleData\synthetic-v2.sqlite3' `
+  --backup 'D:\ExampleBackups\synthetic-before-v3.sqlite3' --confirm-v3
+```
+
+Oba rodičovské adresáře musejí existovat. Záloha musí být nový soubor;
+existující cíl se nepřepíše. Backup API zachová i potvrzené transakce WAL.
+Migrace kontroluje identitu, strukturu a integritu v2 a v jediné transakci
+přidá `is_deleted`, `deleted_at`, `deleted_by`, rozšíří auditní operace o
+`delete` a `reactivate` a nastaví user_version=3. Stávající položky zůstanou
+aktivní, s původním Item, údaji a časovými značkami. ID, autor, časy,
+zdroj a přesný obsah všech starých JSON snímků auditu se zachovají.
+Chyba vrátí všechny změny schématu i dat; ověřená záloha zůstane dostupná.
+Neznámé vlastní auditní indexy/triggery se neodstraňují potichu: migrace
+se zastaví a vyžádá samostatné posouzení. Chybějící databázi nezaloží.
+
+Před povolením zápisů ověřte `PRAGMA user_version` (hodnota `3`), katalog
+a audit v režimu čtení v1.1.1. Uchovejte ověřenou předmigrační zálohu v2
+a konfiguraci v1.1.0 pro případ [návratu](#návrat-na-v110).
+
+Soft delete i reaktivace běží pod `BEGIN IMMEDIATE`, ověří všechny
+`updated_at` verze před zápisem a uloží stav i audit celé dávky atomicky.
+Výběr je omezen na 100 položek na požadavek; katalog zobrazuje stránku po
+50. Aktivní čtení, exporty a sourcingové kontroly vynechávají odstraněné
+záznamy. Historie a pohled Deleted jsou dostupné dál podle stávajících
+oprávnění. Hromadný import nesmí automaticky reaktivovat položku.
+
+### Návrat na v1.1.0
+
+1. Zastavte instanci v1.1.1 a všechny zapisovatele. Pokud už v1.1.1
+   přijímala zápisy, uchovejte ověřený snímek v3 pro jejich pozdější
+   vypořádání. Předmigrační záloha tyto zápisy neobsahuje.
+2. Z předmigrační zálohy obnovte [ověřeného kandidáta](#import-a-záloha-sourcingové-databáze)
+   v nové cestě. Ověřte `PRAGMA user_version` (hodnota `2`) a ve v1.1.0
+   v izolovaném režimu ověřte katalog a historii auditu.
+3. Vraťte aplikaci a konfiguraci v1.1.0, nastavte `BOM_SPLIT_DATABASE_PATH`
+   na ověřenou databázi v2 a ověřte provoz v režimu čtení před opětovným
+   povolením zápisů. U Windows launcheru použijte jeho `database_path`
+   podle [konfigurace launcheru](#windows-launcher).
+
+## Diagnostika publikace BOM Revision
+
+Událost `publication_failed` se zapisuje do neveřejného aplikačního logu
+s typem systémové výjimky, `errno`, `winerror` a fází
+`core.batch_publication` nebo `web.batch_publication`. Uživatelská stránka
+zobrazí obecnou chybu publikace. Neúspěšné atomické přejmenování se
+automaticky neopakuje.
 
 ## Úklid uploadů
 
@@ -288,7 +348,7 @@ Před schválením nasazení správce potvrdí:
 - oddělené produkční a testovací cesty pro databázi, uploady, pracovní
   soubory a zálohy; oprávnění, zamykání a atomické operace cílového úložiště;
 - účet a interval úklidu, TTL, retenční pravidla, monitoring záloh,
-  vlastníka obnovy a schválený rollback postup.
+  vlastníka obnovy a schválený postup [návratu na v1.1.0](#návrat-na-v110).
 
 Ověřte také zákaz přístupu neoprávněných identit, read-only režim,
 konflikty souběžných zápisů, bezpečnost CSRF a vlastnictví uploadů.

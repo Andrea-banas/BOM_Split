@@ -11,6 +11,7 @@ import pytest
 from openpyxl import load_workbook
 
 from app.core.database import ItemData
+from app.core.project_metadata import ProjectMetadata, read_project_metadata, write_project_metadata
 from app.web import revision_routes, revision_storage, upload_storage
 from portal_simulation import DENIED, EDITOR, PREFIX, READER, SECOND_EDITOR, create_portal, synthetic_tsv
 from revision_web_fixtures import MISSING, build_revision_fixture
@@ -63,6 +64,40 @@ def _repair(client, validation, token, expected=""):
 
 def _fill_missing(fixture):
     fixture.database.insert(ItemData(MISSING, sourcing="Buy America", material_type="Synthetic metal"), actor="fixture")
+
+
+def test_revision_project_override_survives_validation_and_export(tmp_path, revision_fixture):
+    portal, fixture = revision_fixture
+    _fill_missing(fixture)
+    client = user(portal, EDITOR)
+    other = user(portal, SECOND_EDITOR)
+    oracle_rows = [bom_row(1, "001001")]
+    oracle = make_tsv(tmp_path, oracle_rows)
+    previous = make_workbook(tmp_path, "project", "C00", oracle_rows)
+    canonical = tmp_path / "DEMO_BOM_SPLIT_001001_rev.C00.xlsx"
+    with closing(load_workbook(previous)) as book:
+        write_project_metadata(book, ProjectMetadata("DEMO", "C00", "C00", "groups", ("001001",)))
+        book.save(canonical)
+    incoming = replace(fixture, oracle=oracle, history=(canonical,))
+    form = client.get(UPLOAD)
+    created = _send(client, incoming, form, oracle_name="unknown.tsv")
+    assert created.status_code == 303
+    validation, token = created.location, csrf(form)
+    page = client.get(validation)
+    assert page.status_code == 422 and "Apply project details" in page.text
+    assert _post(client, validation, "invalid", "project", project_id="DEMO", oracle_revision="D07").status_code == 403
+    assert _post(other, validation, csrf(other.get(UPLOAD)), "project", project_id="DEMO", oracle_revision="D07").status_code == 404
+    assert _post(client, validation, token, "project", project_id=["DEMO", "OTHER"], oracle_revision="D07").status_code == 400
+    assert _post(client, validation, token, "project", project_id="OTHER", oracle_revision="D07").location == validation
+    assert _post(client, validation, token).status_code == 422
+    assert _post(client, validation, token, "project", project_id="DEMO", oracle_revision="d07").location == validation
+    assert 'name="oracle_revision" value="D07"' in client.get(validation).text
+    result = _post(client, validation, token)
+    assert result.status_code == 303
+    response = client.get(result.location + "/workbook/1", buffered=True)
+    assert response.status_code == 200 and "DEMO_BOM_SPLIT_001001_rev.C01.xlsx" in response.headers["Content-Disposition"]
+    with ZipFile(io.BytesIO(response.data)) as archive:
+        assert read_project_metadata(archive) == ProjectMetadata("DEMO", "C01", "D07", "groups", ("001001",))
 
 
 def test_revision_upload_repair_export_download_with_three_workbooks_six_roots_and_legacy_no_cost(revision_fixture):
@@ -195,6 +230,9 @@ def test_changed_upload_and_unsupported_history_return_sanitized_errors(revision
 
     rows = (bom_row(1, "001001", extended="1"),)
     unsafe = make_workbook(fixture.oracle.parent, "Unsafe", "A03", rows, history=("Revision_A01",))
+    with closing(load_workbook(unsafe)) as book:
+        book["Revision_A01"]["B1"] = "=Sourcing!D2"
+        book.save(unsafe)
     second, token, _ = _upload(editor, fixture, history=(unsafe,))
     assert _post(editor, second, token).status_code == 422
     result = _post(editor, second, token)

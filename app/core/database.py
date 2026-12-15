@@ -12,7 +12,7 @@ from typing import Callable, Generic, Iterable, Iterator, TypeVar
 from .item_normalization import normalize_item
 from .sourcing_lookup import ALLOWED_SOURCING, SourcingRecord
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _APPLICATION_ID = 0x424F4D53
 _V1_PRICE_FIELDS = ("unit_cost", "cost_currency", "cost_unit")
 ITEM_SORT_COLUMNS = {
@@ -33,21 +33,27 @@ CREATE TABLE items (
     material_type TEXT,
     special_alert TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+    deleted_at TEXT,
+    deleted_by TEXT CHECK (
+        (is_deleted = 0 AND deleted_at IS NULL AND deleted_by IS NULL) OR
+        (is_deleted = 1 AND deleted_at IS NOT NULL AND deleted_by IS NOT NULL)
+    )
 )
 """
 _AUDIT_SCHEMA = """
 CREATE TABLE item_audit (
     id INTEGER PRIMARY KEY,
     item_key TEXT NOT NULL REFERENCES items (item_key),
-    operation TEXT NOT NULL CHECK (operation IN ('insert', 'update')),
+    operation TEXT NOT NULL CHECK (operation IN ('insert', 'update', 'delete', 'reactivate')),
     changed_at TEXT NOT NULL,
     actor TEXT,
     source TEXT,
     before_json TEXT,
     after_json TEXT NOT NULL,
     CHECK ((operation = 'insert' AND before_json IS NULL) OR
-           (operation = 'update' AND before_json IS NOT NULL))
+           (operation IN ('update', 'delete', 'reactivate') AND before_json IS NOT NULL))
 )
 """
 
@@ -84,6 +90,9 @@ class StoredItem:
     data: ItemData
     created_at: str
     updated_at: str
+    is_deleted: bool = False
+    deleted_at: str | None = None
+    deleted_by: str | None = None
 
     def to_sourcing_record(self) -> SourcingRecord:
         data = self.data
@@ -101,6 +110,16 @@ class ItemVersionConflict(ValueError):
         self.expected_updated_at = expected_updated_at
         self.current = current
         super().__init__(f"Item {self.item_key!r} má novější verzi. Načtěte jeho aktuální stav.")
+
+
+class ItemInactiveError(ValueError):
+    """Odstraněnou položku lze obnovit pouze výslovnou reaktivací."""
+
+
+@dataclass(frozen=True)
+class ItemStateChange:
+    item: str
+    expected_updated_at: str
 
 
 @dataclass(frozen=True)
@@ -131,6 +150,7 @@ class ItemConflict:
     item_key: str
     existing: ItemData
     incoming: ItemData
+    deleted: bool = False
 
 
 @dataclass(frozen=True)
@@ -178,7 +198,7 @@ def _encode(data: ItemData) -> dict[str, str | None]:
 
 def _as_stored(row: sqlite3.Row) -> StoredItem:
     return StoredItem(row["item_key"], ItemData(**{field: row[field] for field in _DATA_FIELDS}),
-                      row["created_at"], row["updated_at"])
+                      row["created_at"], row["updated_at"], bool(row["is_deleted"]), row["deleted_at"], row["deleted_by"])
 
 
 def _as_audit(row: sqlite3.Row) -> ItemAuditEntry:
@@ -231,7 +251,8 @@ def _validate_schema(db: sqlite3.Connection, version: int) -> None:
     )
     if (
         {row["name"] for row in tables} != {"items", "item_audit"}
-        or tuple(row["name"] for row in items) != ("item_key", *_DATA_FIELDS, *price_fields, "created_at", "updated_at")
+        or tuple(row["name"] for row in items) != ("item_key", *_DATA_FIELDS, *price_fields, "created_at", "updated_at",
+                                                 *(("is_deleted", "deleted_at", "deleted_by") if version >= 3 else ()))
         or tuple(row["name"] for row in audit) != (
             "id", "item_key", "operation", "changed_at", "actor", "source", "before_json", "after_json"
         )
@@ -276,9 +297,37 @@ def _migrate_v1(db: sqlite3.Connection) -> None:
     for column in _V1_PRICE_FIELDS:
         # Identifikátory jsou pevnou součástí migrace a SQLite je nepřijímá jako parametry.
         db.execute(f"ALTER TABLE items DROP COLUMN {column}")
-    _validate_schema(db, _SCHEMA_VERSION)
+    _validate_schema(db, 2)
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise DatabaseSchemaError("Databáze obsahuje porušenou vazbu v auditní historii.")
+
+
+def _migrate_v2(db: sqlite3.Connection) -> None:
+    """Zachová původní řádky, ID auditu i přesné JSON snímky v jedné transakci."""
+    _validate_schema(db, 2)
+    if db.execute("PRAGMA quick_check").fetchall()[0][0] != "ok" or db.execute("PRAGMA foreign_key_check").fetchone():
+        raise DatabaseSchemaError("Databáze neprošla kontrolou integrity.")
+    objects = db.execute("SELECT type, name FROM sqlite_schema WHERE tbl_name = 'item_audit' AND type IN ('index', 'trigger')")
+    if any(row["type"] != "index" or row["name"] != "item_audit_item" for row in objects):
+        raise DatabaseSchemaError("Audit používá vlastní index nebo trigger; migrace vyžaduje samostatné posouzení.")
+    index = db.execute("PRAGMA index_info(item_audit_item)").fetchall()
+    if index and [row["name"] for row in index] != ["item_key", "id"]:
+        raise DatabaseSchemaError("Auditní index neodpovídá známému schématu v2.")
+    db.execute("ALTER TABLE items ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1))")
+    db.execute("ALTER TABLE items ADD COLUMN deleted_at TEXT")
+    db.execute("""ALTER TABLE items ADD COLUMN deleted_by TEXT CHECK (
+        (is_deleted = 0 AND deleted_at IS NULL AND deleted_by IS NULL) OR
+        (is_deleted = 1 AND deleted_at IS NOT NULL AND deleted_by IS NOT NULL))""")
+    db.execute(_AUDIT_SCHEMA.replace("CREATE TABLE item_audit", "CREATE TABLE item_audit_v3"))
+    db.execute("INSERT INTO item_audit_v3 SELECT * FROM item_audit")
+    db.execute("DROP TABLE item_audit")
+    db.execute("ALTER TABLE item_audit_v3 RENAME TO item_audit")
+    db.execute("CREATE INDEX item_audit_item ON item_audit (item_key, id)")
+    db.execute("CREATE INDEX items_state_key ON items (is_deleted, item_key)")
+    _validate_schema(db, 3)
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise DatabaseSchemaError("Migrace porušila vazbu auditní historie.")
+    db.execute("PRAGMA user_version = 3")
 
 
 def _now() -> str:
@@ -292,7 +341,7 @@ class ItemDatabase:
         self.path = Path(path).resolve()
 
     @contextmanager
-    def _connection(self, *, write: bool = False, initialize: bool = False) -> Iterator[sqlite3.Connection]:
+    def _connection(self, *, write: bool = False, initialize: bool = False, allow_v2: bool = False) -> Iterator[sqlite3.Connection]:
         mode = "rwc" if initialize else "rw" if write else "ro"
         with closing(sqlite3.connect(f"{self.path.as_uri()}?mode={mode}", uri=True)) as db, db:
             db.row_factory = sqlite3.Row
@@ -300,7 +349,10 @@ class ItemDatabase:
             if write:
                 # Zámek pokryje i čtení předchozí hodnoty pro audit.
                 db.execute("BEGIN IMMEDIATE")
-            if not initialize and self._schema_identity(db) != (_APPLICATION_ID, _SCHEMA_VERSION):
+            allowed = {(_APPLICATION_ID, _SCHEMA_VERSION)}
+            if allow_v2:
+                allowed.add((_APPLICATION_ID, 2))
+            if not initialize and self._schema_identity(db) not in allowed:
                 raise DatabaseSchemaError("Databáze BOM Split není inicializovaná nebo má nepodporované schéma.")
             yield db
 
@@ -309,7 +361,7 @@ class ItemDatabase:
         return db.execute("PRAGMA application_id").fetchone()[0], db.execute("PRAGMA user_version").fetchone()[0]
 
     def initialize(self) -> None:
-        """Vytvoří schéma v2 nebo v jedné transakci migruje známé schéma v1."""
+        """Vytvoří schéma v3. Existující v2 vyžaduje explicitní migraci."""
         with self._connection(write=True, initialize=True) as db:
             self._initialize_schema(db, migrate_v1=True)
 
@@ -320,10 +372,12 @@ class ItemDatabase:
             return
         if identity == (_APPLICATION_ID, 1):
             if not migrate_v1:
-                raise DatabaseSchemaError("Import vyžaduje schéma v2. Nejprve proveďte samostatnou migraci databáze v1.")
+                raise DatabaseSchemaError("Import vyžaduje schéma v3. Nejprve proveďte samostatnou migraci databáze v1.")
             _migrate_v1(db)
-            db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            _migrate_v2(db)
             return
+        if identity == (_APPLICATION_ID, 2):
+            raise DatabaseSchemaError("Databáze v2 vyžaduje explicitní migraci v2 → v3 se zálohou.")
         if identity != (0, 0) or db.execute(
             "SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1"
         ).fetchone():
@@ -331,6 +385,7 @@ class ItemDatabase:
         db.execute(_ITEM_SCHEMA)
         db.execute(_AUDIT_SCHEMA)
         db.execute("CREATE INDEX item_audit_item ON item_audit (item_key, id)")
+        db.execute("CREATE INDEX items_state_key ON items (is_deleted, item_key)")
         # SQLite nepodporuje parametr u těchto PRAGMA. Obě hodnoty jsou pevné konstanty schématu.
         db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
         db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
@@ -339,15 +394,23 @@ class ItemDatabase:
     def _find(db: sqlite3.Connection, item_key: str) -> sqlite3.Row | None:
         return db.execute("SELECT * FROM items WHERE item_key = ?", (item_key,)).fetchone()
 
-    def get(self, item: str) -> StoredItem | None:
+    def get(self, item: str, *, include_deleted: bool = False) -> StoredItem | None:
         with self._connection() as db:
             row = self._find(db, _item_key(item))
-            return _as_stored(row) if row is not None else None
+            return _as_stored(row) if row is not None and (include_deleted or not row["is_deleted"]) else None
 
-    def check_schema(self) -> None:
-        """Ověří existující schéma v2 bez zápisu."""
-        with self._connection() as db:
-            _validate_schema(db, _SCHEMA_VERSION)
+    def check_schema(self, *, allow_v2: bool = False) -> None:
+        """Ověří schéma bez zápisu; v2 je povoleno pouze pro zálohovací nástroj."""
+        with self._connection(allow_v2=allow_v2) as db:
+            _validate_schema(db, self._schema_identity(db)[1])
+
+    def migrate_v2(self) -> None:
+        """Explicitní transakční migrace; soubor musí již existovat."""
+        with self._connection(write=True, allow_v2=True) as db:
+            if self._schema_identity(db)[1] == 3:
+                _validate_schema(db, 3)
+                return
+            _migrate_v2(db)
 
     def search(self, query: str, *, limit: int = 50, offset: int = 0) -> tuple[StoredItem, ...]:
         """Vyhledá doslovnou část Item nebo popisu bez rozlišení velikosti písmen."""
@@ -360,7 +423,7 @@ class ItemDatabase:
         with self._connection() as db:
             _enable_text_search(db)
             rows = db.execute(
-                f"SELECT * FROM items WHERE {condition} ORDER BY item_key LIMIT ? OFFSET ?",
+                f"SELECT * FROM items WHERE is_deleted = 0 AND {condition} ORDER BY item_key LIMIT ? OFFSET ?",
                 (*values, limit, offset),
             )
             return tuple(_as_stored(row) for row in rows)
@@ -368,9 +431,10 @@ class ItemDatabase:
     def item_page(
         self, *, query: str = "", exact: bool = False, sourcing: str = "", material_type: str = "",
         sort: str = "item", descending: bool = False, page: int = 1, limit: int = 50,
+        deleted: bool = False,
     ) -> DatabasePage[StoredItem]:
-        filters: list[str] = []
-        values: list[str] = []
+        filters: list[str] = ["is_deleted = ?"]
+        values: list[str] = [str(int(deleted))]
         if query.strip():
             condition, search_values = _item_search(query if exact else query.strip(), exact=exact)
             filters.append(condition)
@@ -416,7 +480,7 @@ class ItemDatabase:
             return _page(db, "item_audit", "changed_at DESC, id DESC", filters, values, page, limit, _as_audit)
 
     def read_sourcing_records(self) -> tuple[SourcingRecord, ...]:
-        """Přečte sourcing v2 v jedné transakci bez inicializace nebo migrace."""
+        """Přečte aktivní sourcing v3 v jedné transakci bez inicializace nebo migrace."""
         return tuple(item.to_sourcing_record() for item in self.read_sourcing_items())
 
     def read_sourcing_items(self) -> tuple[StoredItem, ...]:
@@ -424,7 +488,7 @@ class ItemDatabase:
         with self._connection() as db:
             db.execute("BEGIN")
             _validate_schema(db, _SCHEMA_VERSION)
-            rows = db.execute("SELECT * FROM items ORDER BY item_key")
+            rows = db.execute("SELECT * FROM items WHERE is_deleted = 0 ORDER BY item_key")
             records: list[StoredItem] = []
             for row in rows:
                 if not isinstance(row["item"], str) or normalize_item(row["item"]) != row["item_key"]:
@@ -456,7 +520,7 @@ class ItemDatabase:
             row = self._find(db, key)
             if row is None:
                 raise KeyError(key)
-            if row["updated_at"] != expected_updated_at:
+            if row["updated_at"] != expected_updated_at or row["is_deleted"]:
                 raise ItemVersionConflict(expected_updated_at, _as_stored(row))
             values = {field: row[field] for field in _DATA_FIELDS}
             values.update(sourcing=sourcing, material_type=material_type)
@@ -485,7 +549,9 @@ class ItemDatabase:
         unchanged = 0
         for key, values in prepared.items():
             row = rows[key]
-            if row is not None and all(row[field] == values[field] for field in _DATA_FIELDS):
+            if row is not None and row["is_deleted"]:
+                conflicts.append(ItemConflict(key, _as_stored(row).data, ItemData(**values), deleted=True))
+            elif row is not None and all(row[field] == values[field] for field in _DATA_FIELDS):
                 unchanged += 1
             elif row is not None and not update_existing:
                 conflicts.append(ItemConflict(key, _as_stored(row).data, ItemData(**values)))
@@ -544,7 +610,7 @@ class ItemDatabase:
             rows = {key: self._find(db, key) for key in prepared}
             for key, change in prepared.items():
                 row = rows[key]
-                if (row["updated_at"] if row is not None else None) != change.expected_updated_at:
+                if (row is not None and row["is_deleted"]) or (row["updated_at"] if row is not None else None) != change.expected_updated_at:
                     raise SourcingWriteConflict(key)
             stored = []
             for key, change in prepared.items():
@@ -563,6 +629,8 @@ class ItemDatabase:
         self, db: sqlite3.Connection, key: str, values: dict[str, str | None], row: sqlite3.Row | None,
         actor: str | None, source: str | None, *, sourcing_only: bool = False,
     ) -> StoredItem:
+        if row is not None and row["is_deleted"]:
+            raise ItemInactiveError("Deleted Item requires explicit reactivation.")
         before = {field: row[field] for field in _DATA_FIELDS} if row is not None else None
         if row is not None and before == values:
             return _as_stored(row)
@@ -609,6 +677,7 @@ class ItemDatabase:
     def _audit(
         db: sqlite3.Connection, key: str, timestamp: str, actor: str | None, source: str | None,
         before: dict[str, str | None] | None, after: dict[str, str | None],
+        operation: str | None = None,
     ) -> None:
         db.execute(
             """
@@ -616,10 +685,60 @@ class ItemDatabase:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                key, "insert" if before is None else "update", timestamp, _optional_text(actor),
+                key, operation or ("insert" if before is None else "update"), timestamp, _optional_text(actor),
                 _optional_text(source), None if before is None else json.dumps(before), json.dumps(after),
             ),
         )
+
+    @staticmethod
+    def _state_selection(changes: Iterable[ItemStateChange]) -> dict[str, str]:
+        selection: dict[str, str] = {}
+        for change in changes:
+            key = _item_key(change.item)
+            if key in selection or not isinstance(change.expected_updated_at, str) or not change.expected_updated_at:
+                raise ValueError("Invalid or duplicate Item selection.")
+            selection[key] = change.expected_updated_at
+        if not 1 <= len(selection) <= 100:
+            raise ValueError("Select between 1 and 100 items.")
+        return selection
+
+    def _state_rows(self, db: sqlite3.Connection, selection: dict[str, str], deleted: bool) -> tuple[StoredItem, ...]:
+        rows = []
+        for key, version in selection.items():
+            row = self._find(db, key)
+            if row is None:
+                raise KeyError(key)
+            stored = _as_stored(row)
+            if stored.updated_at != version or stored.is_deleted == deleted:
+                raise ItemVersionConflict(version, stored)
+            rows.append(stored)
+        return tuple(rows)
+
+    def preview_state(self, changes: Iterable[ItemStateChange], *, deleted: bool) -> tuple[StoredItem, ...]:
+        selection = self._state_selection(changes)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            return self._state_rows(db, selection, deleted)
+
+    def change_state(self, changes: Iterable[ItemStateChange], *, deleted: bool, actor: str, source: str) -> tuple[StoredItem, ...]:
+        """Všechny verze ověří pod write lockem; stav i audit celé dávky jsou atomické."""
+        if type(deleted) is not bool or not _optional_text(actor) or not _optional_text(source):
+            raise ValueError("State change requires a state and audit identity.")
+        selection = self._state_selection(changes)
+        with self._connection(write=True) as db:
+            rows = self._state_rows(db, selection, deleted)
+            result = []
+            for row in rows:
+                timestamp = max(datetime.fromisoformat(_now()), datetime.fromisoformat(row.updated_at) + timedelta(microseconds=1)).isoformat(timespec="microseconds")
+                db.execute("UPDATE items SET is_deleted=?, deleted_at=?, deleted_by=?, updated_at=? WHERE item_key=?",
+                           (int(deleted), timestamp if deleted else None, actor if deleted else None, timestamp, row.item_key))
+                # Stavová operace nesmí čistit ani znovu validovat historická data.
+                # I neplatný legacy sourcing musí jít vyřadit a později výslovně obnovit.
+                values = asdict(row.data)
+                self._audit(db, row.item_key, timestamp, actor, source, values, values,
+                            operation="delete" if deleted else "reactivate")
+                result.append(_as_stored(self._find(db, row.item_key)))
+            return tuple(result)
 
     def history(self, item: str) -> tuple[ItemAuditEntry, ...]:
         with self._connection() as db:

@@ -1,11 +1,15 @@
 import csv
-import re
 from contextlib import closing
 from io import BytesIO, StringIO
+from zipfile import ZipFile
 
 import pytest
 from openpyxl import load_workbook
 
+from app.core.bom_import import _decode
+from app.core.cost_scope import COST_SCOPE_PROPERTY
+from app.core.item_normalization import normalize_item
+from app.core.project_metadata import read_project_metadata
 from app.core.revision_export import export_bom_revision
 from app.core.revision_input import validate_revision_inputs
 from test_oracle_upload import edit, upload
@@ -37,7 +41,29 @@ def tsv_rows(*parts):
 def full(client, content, filename="synthetic.tsv"):
     uploaded = upload(client, content, filename)
     assert uploaded.status_code == 303
-    return uploaded.location, edit(client, uploaded.location, "full", 0)
+    reader = csv.reader(StringIO(_decode(content)), delimiter="\t")
+    next(reader)
+    items = tuple(dict.fromkeys(normalize_item(row[1]) for row in reader if row[0] == "1"))
+    return uploaded.location, confirm_full(client, uploaded.location, 0, items=items)
+
+
+def confirm_full(client, url, version, *, items=("0007", "0004"), **fields):
+    return edit(client, url + "?mode=full", "confirm_full", version, item=list(items), **fields)
+
+
+def test_project_fields_are_prefilled_and_invalid_submission_does_not_confirm(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    content = tsv_rows((1, "0007", "S-SA"), (1, "0004", "S-SA"))
+    url = upload(client, content, "TEST_PROJ_D07_fullBOM.tsv").location
+    preview = client.get(url + "?mode=full", headers=OWNER)
+    assert 'name="project_id" value="TEST_PROJ"' in preview.text
+    assert 'name="oracle_revision" value="D07"' in preview.text
+    rejected = confirm_full(client, url, 0, project_id="../other", oracle_revision="D07")
+    assert rejected.status_code == 400
+    assert 'name="project_id" value="../other"' in rejected.text
+    accepted = confirm_full(client, url, 0, project_id="TEST_PROJ", oracle_revision="d07")
+    assert accepted.status_code == 303
 
 
 def download(client, validation, version):
@@ -62,10 +88,9 @@ def test_full_matches_one_manual_group_and_keeps_cost(workflow, roots):
     options = client.get(groups, headers=OWNER)
     assert "Full BOM Split" in options.text and "Split by groups" in options.text
     validation = client.get(confirmed.location, headers=OWNER)
-    assert "Validation passed" in validation.text and "Back to Split Options" in validation.text
+    assert "Validation passed" in validation.text and "Back to Full BOM Split" in validation.text
     name, data = download(client, confirmed.location, 1)
-    assert re.fullmatch(r"BOM_Sourcing_Split_[A-Za-z0-9_-]+_FULL_rev\.A00\.xlsx", name)
-    assert len(name) <= 86
+    assert name == "DEMO_FULL_BOM_SPLIT_rev.C00.xlsx"
     _, manual_validation, version = prepare(client, content, (roots,))
     manual_name, manual_data = download(client, manual_validation, version)
     assert "_FULL_" not in manual_name
@@ -106,14 +131,41 @@ def test_full_keeps_root_boundaries_aggregates_and_can_be_revised(workflow, tmp_
         assert shared[3] == 0.3 and shared[6] == 2.5 and shared[7].startswith("=")
     previous = tmp_path / name
     previous.write_bytes(data)
-    oracle = tmp_path / "current.tsv"
-    oracle.write_bytes(content)
+    oracle = tmp_path / "DEMO_D07_fullBOM.tsv"
+    reordered_roots = ("ROOT-C", "ROOT-A", "ROOT-B")
+    reordered = tsv_rows(*parts[-2:], *parts[:-2])
+    oracle.write_bytes(reordered)
     validated = validate_revision_inputs(oracle, [previous])
     assert validated.batch is not None, validated.issues
     assert validated.batch.workbooks[0].roots == ("ROOT-A", "ROOT-B", "ROOT-C")
     revised = export_bom_revision(oracle, [previous], db.path, tmp_path / "revision-out")
     assert not revised.issues, revised.issues
-    assert revised.workbooks[0].path.name == name.replace("rev.A00", "rev.A01")
+    first = revised.workbooks[0].path
+    assert first.name == "DEMO_FULL_BOM_SPLIT_rev.C01.xlsx"
+    with ZipFile(first) as archive:
+        metadata = read_project_metadata(archive)
+        assert metadata is not None
+        assert (metadata.project_id, metadata.workbook_revision, metadata.oracle_revision) == ("DEMO", "C01", "D07")
+        assert metadata.export_mode == "full_bom" and metadata.included_roots == reordered_roots
+    second = export_bom_revision(oracle, [first], db.path, tmp_path / "revision-out-2")
+    assert not second.issues, second.issues
+    assert second.workbooks[0].path.name == "DEMO_FULL_BOM_SPLIT_rev.C02.xlsx"
+    with closing(load_workbook(second.workbooks[0].path)) as book:
+        assert book.sheetnames[-2:] == ["Revision_C01", "Revision_C02"]
+    wrong = oracle.with_name("OTHER_D07_fullBOM.tsv")
+    wrong.write_bytes(content)
+    rejected = validate_revision_inputs(wrong, [first])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"oracle_project"}
+    misnamed = tmp_path / "OTHER_FULL_BOM_SPLIT_rev.C01.xlsx"
+    misnamed.write_bytes(first.read_bytes())
+    rejected = validate_revision_inputs(oracle, [misnamed])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"project_metadata"}
+    without_scope = tmp_path / "DEMO_FULL_BOM_SPLIT_rev.C01.xlsx"
+    with closing(load_workbook(first)) as book:
+        del book.custom_doc_props[COST_SCOPE_PROPERTY]
+        book.save(without_scope)
+    rejected = validate_revision_inputs(oracle, [without_scope])
+    assert not rejected.is_valid and {issue.code for issue in rejected.issues} == {"project_metadata"}
 
 
 @pytest.mark.parametrize("parts, message", [
@@ -129,7 +181,8 @@ def test_full_rejects_ambiguous_or_uncovered_rows_but_keeps_manual_mode(workflow
     groups, response = full(client, tsv_rows(*parts))
     assert response.status_code == 400
     assert message in response.text
-    assert "Split by groups" in response.text
+    assert f'href="{groups}">Back to Split Options</a>' in response.text
+    assert "Split by groups" in client.get(groups, headers=OWNER).text
     assert client.get(groups.replace("/groups", "/validation"), headers=OWNER).location == groups
 
 
@@ -139,12 +192,12 @@ def test_full_validates_sourcing_and_guards_mode_changes(workflow):
     seed(db, "0004", material_type=None)
     content = tsv_rows((1, "0007", "S-SA"), (1, "0004", "S-SA"))
     groups = upload(client, content).location
-    assert edit(client, groups, "full", 0, token="invalid").status_code == 403
-    assert edit(client, groups, "full", 0, actor="user-b").status_code == 404
-    assert edit(client, groups, "full", 0, actor="forbidden").status_code == 403
+    assert confirm_full(client, groups, 0, token="invalid").status_code == 403
+    assert confirm_full(client, groups, 0, actor="user-b").status_code == 404
+    assert confirm_full(client, groups, 0, actor="forbidden").status_code == 403
     assert edit(client, groups, "assign", 0, target="1", item="0004").status_code == 303
-    assert edit(client, groups, "full", 0).status_code == 409
-    confirmed = edit(client, groups, "full", 1)
+    assert confirm_full(client, groups, 0).status_code == 409
+    confirmed = confirm_full(client, groups, 1)
     assert confirmed.status_code == 303
     page = client.get(confirmed.location, headers=OWNER)
     assert counts(page.text) == {"Checked items": "2", "Valid": "0", "Missing": "1", "Invalid sourcing": "1"}
@@ -168,11 +221,11 @@ def test_switching_split_modes_preserves_group_assignments(workflow):
     assert f'href="{options_url}">Change split mode</a>' in editor.text
     options = client.get(options_url, headers=OWNER)
     assert 'data-assembly-board' not in options.text
-    full_response = edit(client, options_url, "full", 1)
+    full_response = confirm_full(client, options_url, 1)
     assert full_response.status_code == 303 and full_response.location.endswith("/validation")
     full_validation = client.get(full_response.location, headers=OWNER)
     assert counts(full_validation.text).get("Checked items") == "2"
-    assert f'href="{options_url}">Back to Split Options</a>' in full_validation.text
+    assert f'href="{options_url}?mode=full">Back to Full BOM Split</a>' in full_validation.text
     editor = client.get(group_url, headers=OWNER)
     assert 'data-assembly-item="0004" data-source="2"' in editor.text
     grouped = edit(client, group_url, "confirm", 2)
@@ -180,3 +233,31 @@ def test_switching_split_modes_preserves_group_assignments(workflow):
     grouped_validation = client.get(grouped.location, headers=OWNER)
     assert counts(grouped_validation.text).get("Checked items") == "1"
     assert f'href="{group_url}">Back to Groups</a>' in grouped_validation.text
+
+
+def test_full_bom_selection_requires_explicit_confirmation(workflow):
+    app_for, _ = workflow
+    client = app_for().test_client()
+    options_url = upload(client, tsv_rows(
+        (1, "0007", "S-SA"), (2, "COMPONENT", "Part"), (1, "0004", "S-SA"),
+    )).location
+    preview_url = options_url + "?mode=full"
+    group_url = options_url + "?mode=groups"
+    options = client.get(options_url, headers=OWNER)
+    assert f'href="{preview_url}">Full BOM Split</a>' in options.text
+    assert f'href="{group_url}">Split by groups</a>' in options.text
+
+    preview = client.get(preview_url, headers=OWNER)
+    assert preview.status_code == 200
+    assert 'data-assembly-count>2<' in preview.text and 'data-assembly-count>0<' in preview.text
+    assert 'data-assembly-item="0007" data-source="included"' in preview.text
+    assert 'data-assembly-item="0004" data-source="included"' in preview.text
+    assert 'data-assembly-item="COMPONENT"' not in preview.text
+    assert f'href="{options_url}">Back to Split Options</a>' in preview.text
+    assert "data-transfer-form" not in preview.text
+    assert edit(client, preview_url, "full", 0, token="invalid").status_code == 403
+    assert edit(client, preview_url, "full", 0).status_code == 400
+    assert edit(client, preview_url, "confirm_full", 0).status_code == 400
+    assert client.get(options_url.replace("/groups", "/validation"), headers=OWNER).location == options_url
+    assert confirm_full(client, options_url, 0).status_code == 303
+    assert edit(client, group_url, "assign", 1, target="2", item="0004").status_code == 303
