@@ -259,8 +259,7 @@ odpovědným správcem.
 Nový kód vyžaduje schéma v3. Web ani launcher existující v2 automaticky
 nemigrují; stabilní vydání v1.1.0 používá svou původní v2. Migraci nejprve
 nacvičte na syntetických datech. Ostrá změna vyžaduje schválený provozní
-postup, odstavení zapisovatelů a ověřenou zálohu; při tomto vývoji nebyla
-skutečná databáze migrována ani upravena.
+postup a odstavení všech zapisovatelů po dobu zálohování, migrace a ověření.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -X utf8 -m scripts.migrate_sourcing_db `
@@ -279,12 +278,29 @@ Chyba vrátí všechny změny schématu i dat; ověřená záloha zůstane dostu
 Neznámé vlastní auditní indexy/triggery se neodstraňují potichu: migrace
 se zastaví a vyžádá samostatné posouzení. Chybějící databázi nezaloží.
 
+Před povolením zápisů ověřte `PRAGMA user_version` (hodnota `3`), katalog
+a audit v režimu čtení v1.1.1. Uchovejte ověřenou předmigrační zálohu v2
+a konfiguraci v1.1.0 pro případ [návratu](#návrat-na-v110).
+
 Soft delete i reaktivace běží pod `BEGIN IMMEDIATE`, ověří všechny
 `updated_at` verze před zápisem a uloží stav i audit celé dávky atomicky.
 Výběr je omezen na 100 položek na požadavek; katalog zobrazuje stránku po
 50. Aktivní čtení, exporty a sourcingové kontroly vynechávají odstraněné
 záznamy. Historie a pohled Deleted jsou dostupné dál podle stávajících
 oprávnění. Hromadný import nesmí automaticky reaktivovat položku.
+
+### Návrat na v1.1.0
+
+1. Zastavte instanci v1.1.1 a všechny zapisovatele. Pokud už v1.1.1
+   přijímala zápisy, uchovejte ověřený snímek v3 pro jejich pozdější
+   vypořádání. Předmigrační záloha tyto zápisy neobsahuje.
+2. Z předmigrační zálohy obnovte [ověřeného kandidáta](#import-a-záloha-sourcingové-databáze)
+   v nové cestě. Ověřte `PRAGMA user_version` (hodnota `2`) a ve v1.1.0
+   v izolovaném režimu ověřte katalog a historii auditu.
+3. Vraťte aplikaci a konfiguraci v1.1.0, nastavte `BOM_SPLIT_DATABASE_PATH`
+   na ověřenou databázi v2 a ověřte provoz v režimu čtení před opětovným
+   povolením zápisů. U Windows launcheru použijte jeho `database_path`
+   podle [konfigurace launcheru](#windows-launcher).
 
 ## Diagnostika publikace BOM Revision
 
@@ -332,7 +348,7 @@ Před schválením nasazení správce potvrdí:
 - oddělené produkční a testovací cesty pro databázi, uploady, pracovní
   soubory a zálohy; oprávnění, zamykání a atomické operace cílového úložiště;
 - účet a interval úklidu, TTL, retenční pravidla, monitoring záloh,
-  vlastníka obnovy a schválený rollback postup.
+  vlastníka obnovy a schválený postup [návratu na v1.1.0](#návrat-na-v110).
 
 Ověřte také zákaz přístupu neoprávněných identit, read-only režim,
 konflikty souběžných zápisů, bezpečnost CSRF a vlastnictví uploadů.

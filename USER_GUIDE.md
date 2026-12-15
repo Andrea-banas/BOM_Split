@@ -7,7 +7,7 @@ databáze řeší [INTEGRATION.md](INTEGRATION.md).
 ## Spuštění a ukončení
 
 Na novém počítači nejprve připravte checkout a `.venv` podle
-[README.md](README.md), ověřte dostupnost existující SQLite v2 podle
+[README.md](README.md), ověřte dostupnost existující SQLite v3 podle
 [INTEGRATION.md](INTEGRATION.md#windows-launcher) a v PowerShellu vytvořte
 jeden zástupce na ploše. V příkazu nahraďte `C:\Projects\BOM_Split`
 skutečnou cestou k checkoutu:
