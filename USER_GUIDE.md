@@ -82,8 +82,9 @@ pořadí řádků a strukturu sestav.
 Pro **Import Excel** použijte běžný XLSX bez maker, externích odkazů a vzorců
 v importovaných polích. Hlavičky jsou v prvním řádku, jejich pořadí je
 libovolné. Povinné jsou `Item`, `Sourcing` a `Material type`; volitelné jsou
-`Description`, `Type` a `Special alert`. Zachování počátečních nul u Item
-zajistíte textovou buňkou nebo číselným formátem, například `000000`.
+`Description`, `Type` a `Special alert`. Item zadávejte jako text. Pro
+číselné buňky platí [pravidla pro nulové masky a přesnost](REVISION_SPEC.md#identita-item-v-xlsx).
+Pokud Excel číslice ztratil, zadejte ověřený Item z původního zdroje znovu jako text.
 Webový import přijímá soubor do 8 MiB.
 
 ## New BOM Split

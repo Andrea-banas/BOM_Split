@@ -15,10 +15,11 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.workbook.workbook import Workbook
 
-from .sourcing_import import _item_text
 from .cost_scope import CostScope, CostScopeError, read_cost_scope
+from .excel_numeric_xml import read_numeric_values
 from .project_metadata import ProjectMetadata, read_project_metadata
 from .revision_snapshot import RevisionXlsxError, data_snapshot
+from .xlsx_item import XlsxItemError, read_xlsx_item
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _OFFICE_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -90,6 +91,10 @@ def _sheet_members(archive: ZipFile) -> dict[str, str]:
     return members
 
 
+def read_item_numbers(archive: ZipFile, sheet: str, column: int) -> dict[str, str]:
+    return read_numeric_values(archive, _sheet_members(archive)[sheet], sheet=sheet, column=column)
+
+
 @dataclass(frozen=True)
 class _SheetGrid:
     rows: int
@@ -156,6 +161,7 @@ class XlsxRow:
     values: tuple[object, ...]
     item_text: str
     formula_columns: frozenset[int]
+    item_error: XlsxItemError | None = None
 
 
 class RevisionXlsxReader:
@@ -185,8 +191,13 @@ class RevisionXlsxReader:
                 for cell in cells
             )
             formula_columns = frozenset(index for index, cell in enumerate(cells) if cell.data_type == "f")
-            item = _item_text(cells[item_column]) if item_column < len(cells) else ""
-            yield XlsxRow(row_number, values, item, formula_columns)
+            item, item_error = "", None
+            if row_number > 1 and item_column < len(cells) and item_column not in formula_columns:
+                try:
+                    item = read_xlsx_item(cells[item_column], numbers=grid.numbers)
+                except XlsxItemError as error:
+                    item_error = error
+            yield XlsxRow(row_number, values, item, formula_columns, item_error)
 
 
 @contextmanager

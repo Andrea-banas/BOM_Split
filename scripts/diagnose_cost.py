@@ -4,21 +4,22 @@ import argparse
 import sys
 from pathlib import Path
 from typing import Sequence
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from app.core.cost_lookup import UnitCostLookupError, lookup_unit_costs
 from app.core.item_normalization import normalize_item
-from app.core.sourcing_import import _item_text
+from app.core.revision_xlsx import read_item_numbers
+from app.core.xlsx_item import XlsxItemError, read_xlsx_item
 
 _HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
 
 
 def _read_items(path: Path) -> tuple[str, ...]:
     with path.open("rb") as stream:
-        book = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+        book = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
         try:
             if "Sourcing" not in {sheet.title for sheet in book.worksheets}:
                 raise ValueError("Chybí list Sourcing.")
@@ -27,8 +28,17 @@ def _read_items(path: Path) -> tuple[str, ...]:
             if header != _HEADERS:
                 raise ValueError("List Sourcing má neplatnou hlavičku v A1:F1.")
 
-            items = (_item_text(cell) for (cell,) in sheet.iter_rows(min_row=2, max_col=1))
-            return tuple(item for item in items if normalize_item(item))
+            with ZipFile(stream) as archive:
+                numbers = read_item_numbers(archive, sheet.title, 1)
+            items = []
+            for (cell,) in sheet.iter_rows(min_row=2, max_col=1):
+                try:
+                    item = read_xlsx_item(cell, numbers=numbers)
+                except XlsxItemError as error:
+                    raise ValueError(error.describe(path.name)) from error
+                if normalize_item(item):
+                    items.append(item)
+            return tuple(items)
         finally:
             book.close()
 

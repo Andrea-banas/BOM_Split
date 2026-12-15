@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Mapping
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -12,6 +13,7 @@ from openpyxl.workbook.workbook import Workbook
 
 from .bom_import import BomImport
 from .item_normalization import normalize_item
+from .xlsx_item import read_xlsx_item
 
 COST_SCOPE_PROPERTY = "BOMSplit.CostScope"
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -201,7 +203,7 @@ def write_cost_scope(book: Workbook, scope: CostScope) -> None:
     book.custom_doc_props.append(StringProperty(name=COST_SCOPE_PROPERTY, value=scope.to_json()))
 
 
-def workbook_roots(book: Workbook) -> tuple[str, ...]:
+def workbook_roots(book: Workbook, *, numbers: Mapping[str, str] | None = None) -> tuple[str, ...]:
     """Načte kořeny v pořadí listu BOMs pro ověření vlastností sešitu."""
     if "BOMs" not in book.sheetnames:
         raise _invalid("Označenému sešitu chybí list BOMs.")
@@ -220,15 +222,16 @@ def workbook_roots(book: Workbook) -> tuple[str, ...]:
         if not level.is_finite() or level < 0 or level != level.to_integral_value():
             raise _invalid("List BOMs obsahuje neplatný Level.")
         if level == 1:
-            if item_cell.data_type == "f" or type(item_cell.value) is not str:
-                raise _invalid("Item označeného kořene musí být text.")
-            roots.append(item_cell.value)
+            item = read_xlsx_item(item_cell, numbers=numbers)
+            if not item:
+                raise _invalid("Označenému kořeni chybí Item.")
+            roots.append(item)
     return tuple(roots)
 
 
-def validate_workbook_scope(book: Workbook, scope: CostScope) -> None:
+def validate_workbook_scope(book: Workbook, scope: CostScope, *, numbers: Mapping[str, str] | None = None) -> None:
     """Také samostatný COST nesmí přenést značku k jinému obsahu BOMs."""
-    scope.validate_roots(workbook_roots(book))
+    scope.validate_roots(workbook_roots(book, numbers=numbers))
 
 
 def verify_saved_cost_scope(path: Path, expected: CostScope | None) -> None:

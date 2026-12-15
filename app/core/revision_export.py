@@ -192,7 +192,7 @@ def _price_issue(issue, book: str, source: str) -> RevisionIssue:
 
 def _cost_data_issue(error: CostDataError, book: str) -> RevisionIssue:
     return RevisionIssue("workbook_export", str(error), book, sheet=error.sheet, row=error.row,
-                         item=error.item, source=error.source, cell=error.cell, found=error.found,
+                         item=error.item, source=error.workbook or error.source, cell=error.cell, found=error.found,
                          expected=error.expected, user_reason=error.reason, remedy=error.remedy)
 
 

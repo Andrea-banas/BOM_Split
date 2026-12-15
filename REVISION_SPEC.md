@@ -81,6 +81,29 @@ sloupce A–G musí obsahovat pevné hodnoty. Revizní listy
 `Revision_<písmeno><NN>` se zachovají. Nepodporované objekty, externí odkazy
 nebo nebezpečný obsah archivu dávku zastaví.
 
+### Identita Item v XLSX
+
+Item se páruje jako text včetně počátečních nul. Například `9150006125`
+a `09150006125` označují různé položky. Numerický Item je přípustný jako
+nezáporná celočíselná hodnota s nejvýše 15 číslicemi a jednoduchou maskou
+ze 2 až 255 nul, která pokryje všechny číslice hodnoty. Maska `000000`
+změní zobrazení hodnoty `7` na identifikátor `000007`. Limit se vztahuje
+na hodnotu v buňce včetně jejích koncových nul. Úvodní nuly z masky se do
+něj nepočítají.
+
+Formát `General`, samotné `0`, krátká či složená maska a hodnota s více než
+15 číslicemi blokují zpracování. Stejné pravidlo platí v historických
+listech `BOMs`, `BOMs_Split` a `Sourcing`, při sourcingovém importu z XLSX
+a při čtení Item pro COST. Revize skončí před párováním, import před
+zápisem dávky a COST před oceněním. Diagnostika uvádí soubor, list,
+buňku, důvod a nápravu. Zadejte přesný Item z původního zdroje znovu jako
+text. Samotná změna formátu na text ztracené číslice neobnoví.
+
+Při čtení přesných hodnot z XML musí každá souřadnice označovat jedinou
+buňku ve správném řádku. Opakované nebo neuspořádané řádky, duplicitní
+adresy buněk a adresy mimo jejich řádek zastaví sourcingový import i
+diagnostiku a export COST.
+
 ### Běžné uložení a povolené ruční úpravy v Excelu
 
 Párování ponechaných výskytů připouští pro O/R přesný původní zápis,

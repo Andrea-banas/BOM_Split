@@ -210,7 +210,9 @@ v jedné transakci jen po validaci celé dávky, přidává nové položky a
 připisuje audit. Rozdílný existující záznam nebo změna relevantního záznamu
 po náhledu dávku odmítne.
 
-CLI import přijímá XLSX a explicitní cestu databáze; `--author` je povinný.
+CLI import přijímá XLSX a explicitní cestu databáze. Pro Item používá
+[stejná pravidla jako webový import](REVISION_SPEC.md#identita-item-v-xlsx).
+Parametr `--author` je povinný.
 Volitelný `--sheet` vybírá list, `--update-existing` výslovně povolí
 aktualizace rozdílných záznamů. Importéru nepředávejte produkční databázi
 bez schváleného provozního postupu:

@@ -161,7 +161,13 @@ def test_structure_damage_does_not_pass_editable_price_matching(tmp_path, edit):
         book.save(previous)
     result = validate_revision_inputs(oracle, [previous])
     assert not result.is_valid
-    assert result.issues[0].code in {"unmatched_occurrence", "ambiguous_occurrence", "invalid_value"}
+    if edit == "item":
+        issue, = result.issues
+        assert (issue.code, issue.workbook, issue.sheet, issue.cell) == (
+            "ambiguous_item", previous.name, "BOMs_Split", "B3",
+        )
+    else:
+        assert result.issues[0].code in {"unmatched_occurrence", "ambiguous_occurrence", "invalid_value"}
 
 
 @pytest.mark.parametrize("remove_one", [False, True])

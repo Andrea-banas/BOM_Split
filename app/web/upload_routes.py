@@ -481,7 +481,8 @@ def register_upload_routes(
                                 ), 422
                             except CostDataError as failure:
                                 error, status = input_error(
-                                    failure.reason, file=receipt.filename if failure.source else None, sheet=failure.sheet,
+                                    failure.reason, file=failure.workbook or (receipt.filename if failure.source else None),
+                                    sheet=failure.sheet,
                                     cell=failure.cell, row=failure.row, item=failure.item, found=failure.found,
                                     expected=failure.expected, remedy=failure.remedy,
                                 ), 422

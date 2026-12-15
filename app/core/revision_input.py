@@ -29,6 +29,7 @@ from .item_normalization import normalize_item
 from .project_metadata import ProjectMetadata, ProjectMetadataError
 from .revision_history import inspect_history
 from .revision_xlsx import RevisionInputLimits, RevisionXlsxError, XlsxRow, read_revision_xlsx
+from .xlsx_item import XlsxItemError
 
 _BASE_SHEETS = frozenset({
     "Buy America", "Assembly in America", "Noble part", "Buy Secheron USA", "Assemble + Buy Secheron",
@@ -353,6 +354,12 @@ def _header(rows: Iterator[XlsxRow], sheet: str, errors: list[RevisionIssue]) ->
     return tuple(map(_text, first.values))
 
 
+def _item_issue(error: XlsxItemError) -> RevisionIssue:
+    return RevisionIssue(error.code, str(error), sheet=error.sheet, row=error.row, cell=error.cell,
+                         found=error.found, expected=error.expected,
+                         user_reason=error.user_reason, remedy=error.remedy)
+
+
 def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str,
                      unit_cost_column: int | None = None,
                      usable: frozenset[int] = frozenset({0, 1, 14, 17}), *,
@@ -383,9 +390,12 @@ def _historical_rows(rows: Iterator[XlsxRow], width: int, sheet: str,
             errors.append(_InvalidInput("invalid_level", "Historická hodnota Level není nezáporné celé číslo.",
                                 sheet=sheet, row=row.number, item=key or None, cell=f"A{row.number}", found=raw_level,
                                 expected="A non-negative integer", remedy="Use the original Oracle Level from the exported BOM.").issue)
-        if 1 in usable and 1 not in row.formula_columns and (not key.strip() or not isinstance(values[1], (str, Decimal))):
-            errors.append(_InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number, cell=f"B{row.number}",
-                                found=row.item_text, expected="A valid Item", remedy="Restore the original Item from the prior export.").issue)
+        if 1 in usable and 1 not in row.formula_columns:
+            if row.item_error is not None:
+                errors.append(_item_issue(row.item_error))
+            elif not key.strip() or not isinstance(values[1], (str, Decimal)):
+                errors.append(_InvalidInput("invalid_item", "Chybí platný Item.", sheet=sheet, row=row.number, cell=f"B{row.number}",
+                                    found=row.item_text, expected="A valid Item", remedy="Restore the original Item from the prior export.").issue)
         numbers = {}
         fields = [(14, "Quantity", False), (17, "Extended Quantity", False)]
         if unit_cost_column is not None:
@@ -570,10 +580,13 @@ def _read_sourcing(rows: Iterator[XlsxRow], errors: list[RevisionIssue]) -> dict
             continue
         item = normalize_item(row.item_text) if item_column_valid and 0 not in row.formula_columns else ""
         start = len(errors)
-        if item_column_valid and 0 not in row.formula_columns and (not item.strip() or not isinstance(row.values[0], (str, Decimal))):
-            errors.append(_InvalidInput("invalid_value", "Historický sourcing vyžaduje Item.",
-                                sheet=sheet, row=row.number, item=item or None, cell=f"A{row.number}",
-                                expected="A valid Item", remedy="Restore the original Item in this sourcing row.").issue)
+        if item_column_valid and 0 not in row.formula_columns:
+            if row.item_error is not None:
+                errors.append(_item_issue(row.item_error))
+            elif not item.strip() or not isinstance(row.values[0], (str, Decimal)):
+                errors.append(_InvalidInput("invalid_value", "Historický sourcing vyžaduje Item.",
+                                    sheet=sheet, row=row.number, item=item or None, cell=f"A{row.number}",
+                                    expected="A valid Item", remedy="Restore the original Item in this sourcing row.").issue)
         for column in sorted(row.formula_columns - {7}):
             errors.append(_InvalidInput("invalid_value", "Historický sourcing vyžaduje konstanty ve sloupcích A–G.",
                                 sheet=sheet, row=row.number, item=item or None,

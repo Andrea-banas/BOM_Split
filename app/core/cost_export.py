@@ -26,9 +26,9 @@ from .project_metadata import ProjectMetadataError, read_project_metadata, verif
 from .excel_formatting import (
     DATA_BORDER, GENERAL_NUMBER_FORMAT, excel_display_value, excel_numeric_value, number_format, style_header,
 )
-from .excel_numeric_xml import ExcelNumericValues
+from .excel_numeric_xml import ExcelNumericValues, XlsxCoordinatesError
 from .item_normalization import normalize_item
-from .sourcing_import import _item_text
+from .xlsx_item import XlsxItemError, read_xlsx_item
 
 _HEADERS = ("Item", "Description", "Type", "Total", "Material type", "Sourcing")
 _COST_HEADERS = ("Unit cost", "Total cost")
@@ -51,13 +51,14 @@ class CostExportError(ValueError):
 
 class CostDataError(CostExportError):
     def __init__(
-        self, message: str, *, reason: str, item: str, cell: str, found: object, expected: object,
-        remedy: str, row: int, source: str | None = None, sheet: str | None = None,
+        self, message: str, *, reason: str, item: str | None, cell: str, found: object, expected: object,
+        remedy: str, row: int, source: str | None = None, sheet: str | None = None, workbook: str | None = None,
     ) -> None:
         super().__init__(message)
         self.reason, self.item, self.cell = reason, item, cell
         self.found, self.expected, self.remedy = found, expected, remedy
         self.row, self.source, self.sheet = row, source, sheet
+        self.workbook = workbook
 
 
 class CostValidationError(CostExportError):
@@ -199,19 +200,21 @@ def export_cost_workbook(
         raise CostExportError("Zadejte alespoň jeden Oracle TSV se sloupcem Unit Cost.")
 
     warnings: list[ExcelPrecisionWarning] = []
-    with ZipFile(source) as archive:
-        scope = read_cost_scope(archive)
-        project = read_project_metadata(archive)
-        if name is not None and name.requires_project and project is None:
-            raise ProjectMetadataError()
     with source.open("rb") as stream:
+        with ZipFile(stream) as archive:
+            scope = read_cost_scope(archive)
+            project = read_project_metadata(archive)
+            if name is not None and name.requires_project and project is None:
+                raise ProjectMetadataError()
         book = load_workbook(stream)
         try:
+            numeric = ExcelNumericValues()
+            numeric.preserve_from(stream)
             if project is not None:
-                roots = tuple(normalize_item(root) for root in workbook_roots(book))
+                roots = tuple(normalize_item(root) for root in workbook_roots(book, numbers=numeric.numbers_for("BOMs")))
                 project.validate(source.name, roots, scoped=scope is not None)
             if scope is not None:
-                validate_workbook_scope(book, scope)
+                validate_workbook_scope(book, scope, numbers=numeric.numbers_for("BOMs"))
                 # Značka platí i při samostatném přecenění přes CLI.
                 expected_lines = {}
                 for path in paths:
@@ -226,10 +229,11 @@ def export_cost_workbook(
             if tuple(sheet.cell(1, col).value for col in range(1, 7)) != _HEADERS:
                 raise CostExportError("List Sourcing má neplatnou hlavičku v A1:F1.")
 
+            numbers = numeric.numbers_for("Sourcing")
             items = {
                 cell.row: item
                 for (cell,) in sheet.iter_rows(min_row=2, max_col=1)
-                if (item := normalize_item(_item_text(cell)))
+                if (item := normalize_item(read_xlsx_item(cell, numbers=numbers)))
             }
             def metadata_errors(keys, *, valid_prices_only=False):
                 result = []
@@ -253,8 +257,6 @@ def export_cost_workbook(
                     raise CostValidationError(None, metadata)
             elif priced:
                 _validate_price_metadata(paths, lookup.prices, source_lines)
-            numeric = ExcelNumericValues()
-            numeric.preserve_from(source)
             _extend_cost_columns(sheet)
 
             for row, item in items.items():
@@ -299,6 +301,14 @@ def export_cost_workbook(
                     os.rename(pending, target)
                 else:
                     os.link(pending, target)
+        except XlsxCoordinatesError as error:
+            raise CostExportError(f"{source.name} · {error}") from error
+        except XlsxItemError as error:
+            raise CostDataError(
+                error.describe(source.name), reason=error.user_reason, item=None, cell=error.cell,
+                found=error.found, expected=error.expected, remedy=error.remedy, row=error.row,
+                sheet=error.sheet, workbook=source.name,
+            ) from error
         finally:
             book.close()
     return CostExportResult(target, tuple(warnings), lookup.prices)

@@ -171,7 +171,9 @@ def register_sourcing_import_routes(blueprint, actor_for_request, csrf_token, ch
                     return sourcing_import_page(status=409, error="Create a new preview before importing.", **context)
 
                 content = store.read_content(directory, receipt)
-                workbook = import_sourcing_xlsx(content, sheet_name=sheet, bounds=receipt.sheets[sheet], literal_only=True)
+                workbook = import_sourcing_xlsx(
+                    content, sheet_name=sheet, bounds=receipt.sheets[sheet], literal_only=True, filename=receipt.filename,
+                )
                 prepared = prepare_sourcing_import(workbook, english=True)
                 if time() >= receipt.expires_at:
                     store.retire_replaced_upload(directory)
