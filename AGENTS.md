@@ -1,5 +1,33 @@
 # Pravidla vývoje projektu
 
+## Kontinuita, rozsah a schvalování změn
+
+- Před prací načti `STATUS.md`, `PROJECT.md` a relevantní rozhodnutí v
+  `DECISIONS.md`. Navaž na poslední ověřený stav. Po dokončení práce, která
+  mění stav projektu, zapiš do `STATUS.md` ověřený commit, výsledky ověření,
+  otevřené body a nejbližší úkol.
+- Používej jedinou pracovní kopii určenou pro projekt a její existující
+  `.venv`.
+  Bez výslovného schválení nevytvářej další klon, worktree ani prostředí.
+  Pracuj na zadané větvi a v existujícím PR, pokud k úkolu patří.
+- Omez změny na zadaný účel a před předáním projdi celý diff. U
+  dokumentačního úkolu upravuj jen zadanou nebo výslovně schválenou
+  dokumentaci. Změnu rozsahu nejprve předlož uživateli ke schválení.
+  Rozpracované změny uživatele zachovej.
+- Na začátku ověř pracovní strom, větev, `HEAD`, upstream a jejich vztah
+  ke vzdálené větvi. Před pushem znovu ověř, že vzdálená větev odpovídá
+  očekávanému stavu. Odchylku vyřeš před zápisem do vzdáleného repozitáře
+  a zachovej existující historii. Po pushi ověř čistotu pracovního stromu
+  a shodu lokálního a vzdáleného commitu.
+- Před commitem a pushem předlož uživateli ke schválení diff, rozsah změn,
+  výsledek ověření a cílovou větev. Vyčkej na výslovné schválení, které
+  může pokrýt obě operace. Pokud se schválený diff nebo cíl
+  změní, předlož změnu znovu. Force-push, sloučení PR, odstranění větve
+  a vytvoření, změna či odstranění tagu nebo GitHub Release vyžadují
+  samostatné výslovné schválení.
+
+## Chování, testování a bezpečnost
+
 - Zachovávej chování a omezení uvedená v `docs/ROADMAP_v1.1.0.md`,
   `REVISION_SPEC.md`, `README.md` a `INTEGRATION.md`. Při změně chování
   aktualizuj související dokumentaci.
@@ -33,5 +61,3 @@
 - Ověřuj popsané příkazy, konfigurační klíče, cesty, názvy ovládacích prvků
   a pravidla výstupů podle aktuálního zdrojového kódu a šablon. Udržuj
   roadmapu v souladu se skutečným stavem GitHub PR a jeho sloučení.
-- Pracuj na zadané existující větvi a PR. Bez výslovného požadavku
-  neprováděj force-push ani neslučuj PR.

@@ -1,10 +1,11 @@
 # BOM Split – technická rozhodnutí
 
-Přehled platných pravidel vycházejících z dokumentace a schváleného směru projektu k 2026-12-15. Podrobné kontrakty zůstávají v odkazovaných dokumentech. Otevřené návrhy nejsou platná rozhodnutí.
+Přehled platných rozhodnutí po vydání v1.1.1 dne 15. 12. 2026. Podrobnosti jsou v odkazovaných dokumentech.
 
 | Rozhodnutí | Důvod a důsledek | Zdroj |
 |---|---|---|
-| Jedna určená lokální pracovní kopie, existující venv a zadaná větev/PR; bez dalších klonů, force-push či merge bez schválení. | Zachování kontinuity, omezení rozcházejících se verzí a nákladů na opakovanou práci. Výjimky pro testovací dočasné adresáře určuje AGENTS. | [AGENTS](AGENTS.md), pracovní dohoda |
+| Práce navazuje v jediné určené pracovní kopii s existující `.venv` a ověřeným Git stavem. Rozsah změn se kontroluje a diff se předkládá ke schválení před commitem a pushem. | Zachovat kontinuitu a dohledatelnost schválených změn. | [AGENTS](AGENTS.md#kontinuita-rozsah-a-schvalování-změn) |
+| Vývoj v1.1.1 je uzavřen. Podkladem pro předání správci je publikovaný tag `v1.1.1`. | Správce zajišťuje provozní ověření, schválení migrace a připravenost návratu. | [STATUS](STATUS.md#předání-správci-k-nasazení), [INTEGRATION](INTEGRATION.md) |
 | Flask Blueprint v existujícím portálu; identita, oprávnění a CSRF z portálu. | Nedublovat autentizaci; oddělit lokální náhled od produkční integrace. | [INTEGRATION](INTEGRATION.md) |
 | Skutečná sourcingová DB mimo checkout a při vývoji pouze pro čtení; automatické testy pouze syntetické. | Ochrana firemních dat a reprodukovatelnost. Schéma se nemigruje automaticky. | [AGENTS](AGENTS.md), [INTEGRATION](INTEGRATION.md) |
 | Item je textový identifikátor; počáteční nuly a vnitřní znaky jsou významné. | Zabránit záměně různých položek. Normalizace odstraňuje jen úvodní mezery a pomlčky; ztracené nuly se nesmějí odhadovat. | [REVISION_SPEC](REVISION_SPEC.md), `app/core/item_normalization.py` |

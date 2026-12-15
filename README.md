@@ -1,9 +1,13 @@
-# BOM Split v1.1.1 (vývojová větev)
+# BOM Split v1.1.1
 
 BOM Split zpracovává Oracle kusovníky, vytváří oceněné sešity BOM Split + COST,
 porovnává jejich revize a spravuje sourcingovou SQLite databázi. Webové
 rozhraní je v angličtině; uživatelský návod je v
 [USER_GUIDE.md](USER_GUIDE.md).
+
+[Vydání v1.1.1](https://github.com/Andrea-banas/BOM_Split/releases/tag/v1.1.1)
+je publikované. Vývoj této verze je uzavřen. Stav ověření, známá omezení
+a předání správci k nasazení eviduje [STATUS.md](STATUS.md).
 
 ## Požadavky a příprava
 
